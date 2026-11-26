@@ -342,7 +342,7 @@ mod wp3 {
     pub mod haptic {
         use super::M;
         use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-        use wp2_core::pwm::{decide, haptic_step, haptic_strength, mark_on, over_cap, E_LOCKED, HAPTIC_CONTINUOUS};
+        use wp2_core::pwm::{decide, haptic_step, haptic_strength, mark_on, over_cap, E_LOCKED, E_PAUSED, HAPTIC_CONTINUOUS};
 
         const VIBRATE: u32 = super::req(M.stock_vibrate);
         static WANT: AtomicU32 = AtomicU32::new(0);
@@ -369,10 +369,11 @@ mod wp3 {
                 Ok(Some(_)) => {
                     mark_on(&ON_SINCE, crate::app::millis());
                     WANT.store(haptic_strength(duty_permille).into(), Ordering::Release);
-                    // a cut (cap, pause) ran since the checks above
-                    if LOCKED.load(Ordering::Acquire) {
+                    // a cut (cap, pause) ran since the checks above: it cleared ON_SINCE, so without this the wish
+                    // just stored would run with no cap
+                    if ON_SINCE.load(Ordering::Acquire) == 0 || paused() || LOCKED.load(Ordering::Acquire) {
                         off();
-                        return E_LOCKED;
+                        return if LOCKED.load(Ordering::Acquire) { E_LOCKED } else { E_PAUSED };
                     }
                     0
                 }
@@ -397,7 +398,10 @@ mod wp3 {
         /// UI thread, every 20 ms: the cap, the pause cut, then the chip.
         pub fn tick() {
             let since = ON_SINCE.load(Ordering::Acquire);
-            if since != 0 {
+            if since == 0 {
+                // a wish with no start time has no cap (a motor() call that raced a cut): never let it run
+                WANT.store(0, Ordering::Release);
+            } else {
                 if over_cap(crate::app::millis(), since) {
                     LOCKED.store(true, Ordering::Release);
                     off();
