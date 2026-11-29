@@ -145,14 +145,25 @@ jobs:
         run: |
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          # a GitHub release per tag is the changelog FMC Companion shows: the description, then the commits since the
+          # previous tag of the same kind and model. The firmware's has no file (the image is the vendor's: FMC only)
+          release() {  # tag title notes-file [gh release create args: files, flags]
+            k=${1#wp3-}; pre=${1%"$k"}${k%%[0-9]*}  # stub-v, loader-, wp3-stub-v, wp3-loader-
+            prev=$(git tag --list "$pre*" --sort=-creatordate | grep -vx "$1" | head -1)
+            gh release create "$1" "${@:4}" --title "$2" --notes-file "$3" --generate-notes \
+              ${prev:+--notes-start-tag "$prev"}
+          }
+          git fetch --quiet --tags origin
           # the list on fd 3, so a command in the loop can never read it from stdin
           while read -r m kind id sha <&3; do
             [ -n "$id" ] || continue
             tag=$(scripts/publish-fmc promote "$id" "$sha" out "$m")
             git tag "$tag" "$GITHUB_SHA" && git push origin "$tag"
+            suffix=""; [ "$m" = wp3 ] && suffix=" (Watch 3 Pro)"
             if [ "$kind" = loader ]; then
               f=out/loader.wp2app; [ "$m" = wp3 ] && f=out/loader-wp3.wp2app
-              name="App Loader"; [ "$m" = wp3 ] && name="App Loader (Watch 3 Pro)"
-              gh release create "$tag" "$f" --title "$name $tag" --notes "Built from $GITHUB_SHA."
+              release "$tag" "App Loader$suffix $tag" out/loader-notes.md "$f"
+            else  # Latest stays the loader
+              release "$tag" "Patched firmware$suffix, stub ${tag##*stub-v}" out/patched-notes.md --latest=false
             fi
           done 3< <(tr ';' '\n' <<< "$DRAFTS")
