@@ -1,4 +1,4 @@
-"""scripts/publish-fmc: the per-model record lookup (no network)."""
+"""scripts/publish-fmc: the per-model record lookup and the release notes (no network)."""
 import importlib.machinery
 import importlib.util
 import os
@@ -41,6 +41,31 @@ class PublishFmcModels(unittest.TestCase):
     def test_unknown_model_refused(self):
         with self.assertRaises(SystemExit):
             load({}).live_id("wp9", "patched")
+
+
+fmc = load({})
+
+
+class ReleaseNotes(unittest.TestCase):
+    def test_note_from_subject(self):
+        self.assertEqual(fmc.note("feat(loader,sdk): GPS for apps (#21)"), "- GPS for apps.")
+        self.assertEqual(fmc.note("Widget templates: columns cards (#23)"), "- Widget templates: columns cards.")
+        self.assertEqual(fmc.note("fix: done."), "- Done.")
+
+    def test_changelog_prepends_and_replaces_same_version(self):
+        live = {"kind": "patched", "changelog": [{"version": "v2", "stub": 9, "notes": "old"},
+                                                 {"version": "v1", "stub": 8, "notes": "x"}]}
+        self.assertEqual(fmc.changelog(live, "v2", 10, "new"),
+                         [{"version": "v2", "notes": "new", "stub": 10}, {"version": "v1", "stub": 8, "notes": "x"}])
+        self.assertEqual(fmc.changelog({"kind": "loader"}, "d", 0, "n"), [{"version": "d", "notes": "n"}])
+
+    def test_tags_and_sources_per_model(self):
+        rec = {"kind": "patched", "stub": 3}
+        self.assertEqual(fmc.tag_of(rec), "stub-v3")
+        self.assertEqual(fmc.tag_of(rec, "wp3"), "wp3-stub-v3")
+        self.assertEqual(fmc.tag_of({"kind": "loader", "version": "2026-11-29-abc1234"}, "wp3"),
+                         "wp3-loader-2026-11-29-abc1234")
+        self.assertEqual(fmc.PATHS["wp3"]["patched"][0], "fw/wp3-stub")
 
 
 if __name__ == "__main__":

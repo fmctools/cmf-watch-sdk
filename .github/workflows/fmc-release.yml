@@ -23,6 +23,10 @@ on:
         description: Store description, markdown (\n for a line break; empty keeps the live text; `both` gives it to both records)
         type: string
         required: false
+      notes:
+        description: What's new in FMC Companion, markdown (\n for a line break; empty generates it from the commits since the live release's tag)
+        type: string
+        required: false
 
 concurrency: fmc-release
 
@@ -35,6 +39,8 @@ jobs:
       drafts: ${{ steps.publish.outputs.drafts }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the release tags: generated release notes start at the live release's tag
       # AGPL, used as an external tool only; the commit pyproject.toml's fwkit pin points at
       - uses: actions/checkout@v4
         with:
@@ -95,10 +101,12 @@ jobs:
           FMC_LIVE_PATCHED_WP3: ${{ vars.FMC_LIVE_PATCHED_WP3 }}
           FMC_LIVE_LOADER_WP3: ${{ vars.FMC_LIVE_LOADER_WP3 }}
           FMC_DESCRIPTION: ${{ inputs.description }}
+          FMC_NOTES: ${{ inputs.notes }}
           WHAT: ${{ inputs.what }}
           MODEL: ${{ inputs.model }}
         run: |
           FMC_DESCRIPTION=$(printf '%b' "$FMC_DESCRIPTION")
+          FMC_NOTES=$(printf '%b' "$FMC_NOTES")
           models=$([ "$MODEL" = both ] && echo "wp2 wp3" || echo "$MODEL")
           # the Watch 3 Pro records must exist before anything is uploaded (with `both`, a refusal after the wp2
           # drafts would leave those on FMC)
@@ -108,6 +116,10 @@ jobs:
             fi
             if [ "$WHAT" != firmware ] && [ -z "$FMC_LIVE_LOADER_WP3" ]; then
               echo "refused: set the repository variable FMC_LIVE_LOADER_WP3 (docs/ota.md)" >&2; exit 1
+            fi
+            # the first Watch 3 Pro release has no tag to generate its notes from
+            if [ -z "$FMC_NOTES" ] && [ -z "$(git tag --list 'wp3-*')" ]; then
+              echo "refused: the first Watch 3 Pro release needs the notes input" >&2; exit 1
             fi
           fi
           # ponytail: a draft refused for another reason fails the run after earlier drafts are up; those stay on
@@ -145,8 +157,9 @@ jobs:
         run: |
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          # a GitHub release per tag is the changelog FMC Companion shows: the description, then the commits since the
-          # previous tag of the same kind and model. The firmware's has no file (the image is the vendor's: FMC only)
+          # a GitHub release per tag (FMC Companion reads firmwares.changelog, not these): the description, then the
+          # commits since the previous tag of the same kind and model. The firmware's has no file (the image is the
+          # vendor's: FMC only)
           release() {  # tag title notes-file [gh release create args: files, flags]
             k=${1#wp3-}; pre=${1%"$k"}${k%%[0-9]*}  # stub-v, loader-, wp3-stub-v, wp3-loader-
             prev=$(git tag --list "$pre*" --sort=-creatordate | grep -vx "$1" | head -1)
