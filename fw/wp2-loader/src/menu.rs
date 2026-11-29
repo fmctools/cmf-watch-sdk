@@ -84,7 +84,7 @@ pub fn scan() -> [Option<Entry>; ROWS] {
         fs::close(&mut file);
     }
     let order = order();
-    // ponytail: insertion sort, core's sort costs ~7 KiB of the 64 KiB loader region
+    // ponytail: insertion sort, core's sort costs ~7 KiB of the loader region
     for i in 1..n {
         let mut j = i;
         while j > 0 && found[j].0.map(|e| rank(&e, order)) < found[j - 1].0.map(|e| rank(&e, order)) {
