@@ -23,7 +23,8 @@ def cmd_pack(args):
     if args.widget_icons and not icons:
         raise ValueError(f"no PNG in {args.widget_icons}")
     data = package.pack(image, name=args.name, version=args.version, kind=kind, entry=entry,
-                        relocs=package.relocations(elf), abi_minor=package.abi_minor(image, elf), widget_icons=icons)
+                        relocs=package.relocations(elf), abi_minor=package.abi_minor(image, elf), widget_icons=icons,
+                        model=args.model)
     with args.output.open("xb") as out:
         out.write(data)
 
@@ -35,7 +36,7 @@ def cmd_info(args):
         "relocs": len(pkg.relocs), "entry": pkg.entry,
         "image_size": len(pkg.image), "crc32": f"{zlib.crc32(pkg.image):#010x}",
         "icon": icon.parse(pkg.image) is not None, "features": package.features(pkg.image),
-        "widget_icons": len(pkg.widget_icons),
+        "widget_icons": len(pkg.widget_icons), "model": pkg.model,
     }, indent=2))
 
 
@@ -53,10 +54,11 @@ def cmd_firmware(args):
         if not stub or args.motor_only or args.motor != 1000:
             raise ValueError("--model wp3 takes only --stub (target/wp3-stub.bin)")
         with args.output.open("xb") as out:
-            out.write(firmware.patch_wp3(paths.stock_app_wp3(), stub))
+            out.write(firmware.patch_wp3(paths.stock_app_wp3(), stub, label=not args.no_fmc_label))
         return
     motor = None if args.motor == 1000 else args.motor
-    data = firmware.patch(paths.stock_app(), stub, motor=motor, reserve=not args.motor_only, weak=None if args.motor_only else args.weak or None)
+    data = firmware.patch(paths.stock_app(), stub, motor=motor, reserve=not args.motor_only, weak=None if args.motor_only else args.weak or None,
+                          label=not (args.no_fmc_label or args.motor_only))
     with args.output.open("xb") as out:
         out.write(data)
 
@@ -225,7 +227,8 @@ def cmd_list(args):
         return stub, await install.listing(s, install.slots(stub))
 
     stub, found = asyncio.run(with_watch(args, both))
-    print(json.dumps({"stub": {"version": stub.version, "abi_minor": stub.abi_minor}, "slots": {slot_name(n): {"name": h.name, "version": h.version, "kind": h.kind,
+    print(json.dumps({"stub": {"version": stub.version, "abi_minor": stub.abi_minor,
+                               "model": install.MODEL_NAMES[stub.model]}, "slots": {slot_name(n): {"name": h.name, "version": h.version, "kind": h.kind,
                                                "abi_minor": h.abi_minor, "icon": h.icon}
                                 for n, h in found.items()}}))
 
@@ -234,6 +237,15 @@ def cmd_send(args):
     data = bytes.fromhex(args.data) if args.hex else args.data.encode()
     asyncio.run(with_watch(args, lambda s: channel.send(s, data, args.slot, args.wait), resume=True))
     print(json.dumps({"sent": len(data)}))
+
+
+def cmd_play(args):
+    from . import play
+    samples = play.pcm16k(args.file, args.start, args.seconds)
+    title = args.title or args.file.stem
+    print(json.dumps({"file": args.file.name, "seconds": round(len(samples) / play.RATE, 1)}), flush=True)
+    result = asyncio.run(with_watch(args, lambda s: play.play(s, samples, title, args.volume), resume=True))
+    print(json.dumps(result))
 
 
 def cmd_listen(args):
@@ -336,6 +348,8 @@ def parser():
     pack.add_argument("--output", type=Path, required=True)
     pack.add_argument("--elf", type=Path, required=True, help="Linked ELF: entry/length check and relocation table")
     pack.add_argument("--kind", choices=("app", "loader"), default="app")
+    pack.add_argument("--model", choices=tuple(package.LOADER_MODELS), default="wp2",
+                      help="the watch a loader is built for (header byte 0x38); apps run on every model")
     pack.add_argument("--widget-icons", type=Path, metavar="DIR",
                       help="40x40 RGBA PNGs, file name order = icon index (docs/app-icons.md)")
     pack.set_defaults(handler=cmd_pack)
@@ -357,7 +371,10 @@ def parser():
     fw.add_argument("--weak", type=int, default=350, metavar="PERMILLE",
                     help="a fourth vibration level in Settings at this share (default 350; 0: none)")
     fw.add_argument("--motor-only", action="store_true",
-                    help="only the motor patch: no heap reservation, no stub, stock app.bin size")
+                    help="only the motor patch: no heap reservation, no stub, no label, stock app.bin size")
+    fw.add_argument("--no-fmc-label", action="store_true",
+                    help="keep the stock About page; by default Settings > About shows '<version>-fmc' "
+                         "(AT GETVERSION and every other version stay stock)")
     fw.add_argument("--output", type=Path, required=True)
     fw.set_defaults(handler=cmd_firmware)
     ota = commands.add_parser("ota-image", help="Full stock firmware image carrying a patched app.bin")
@@ -379,6 +396,7 @@ def parser():
                                  ("list", cmd_list, "List installed packages"),
                                  ("send", cmd_send, "Send one message to the running app (ABI 1.1)"),
                                  ("listen", cmd_listen, "Print the running app's messages as JSON lines"),
+                                 ("play", cmd_play, "Stream an audio file to the Speaker app (16 kHz IMA ADPCM)"),
                                  ("chat", cmd_chat, "Type lines to the running app, print what it sends back"),
                                  ("push", cmd_push, "Set an app's widget text or start blob while it does not run "
                                   "(stub 8, docs/widget-push.md); no --title/--blob clears the widget")):
@@ -401,6 +419,12 @@ def parser():
             sub.add_argument("data")
             sub.add_argument("--hex", action="store_true", help="DATA is hex, not UTF-8 text")
             sub.add_argument("--wait", type=float, default=10.0, help="seconds to retry a full or paused inbox")
+        if name == "play":
+            sub.add_argument("file", type=Path, help="any file macOS plays (MP3, M4A, WAV, AIFF, FLAC)")
+            sub.add_argument("--title", help="shown on the watch (default: the file name)")
+            sub.add_argument("--volume", type=int, help="0..100 percent (default: the app's 70)")
+            sub.add_argument("--start", type=float, default=0.0, help="seconds into the file")
+            sub.add_argument("--seconds", type=float, help="how much to play (default: all)")
         if name == "listen":
             sub.add_argument("--count", type=int)
             sub.add_argument("--seconds", type=float)

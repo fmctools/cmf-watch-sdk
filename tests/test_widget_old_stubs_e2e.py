@@ -4,7 +4,7 @@ before the stub 10 OTA.
 
 Needs WP2_STUB8_APP and WP2_STUB9_APP, patched app.bin files built from tag stub-v8 and from 516990f (`git archive`,
 its scripts/build-fw, target/app-wp2.bin); for the older loaders also WP2_OLD_LOADERS, their release assets separated by ':'
-(`gh release download loader-...`). Besides them target/app-wp2.bin (stub 10), target/loader.wp2app and widget-columns.
+(`gh release download loader-...`). Besides them target/app-wp2.bin (this build's stub), target/loader.wp2app and widget-columns.
 Frames go to runs/widget-old-stubs/."""
 import asyncio
 from contextlib import contextmanager
@@ -115,10 +115,10 @@ class OldStubsTest(unittest.TestCase):
     @skipUnless(OLD_LOADERS, "set WP2_OLD_LOADERS (released loader packages)")
     def test_released_loaders_run_the_app_and_answer_22(self):
         for loader in OLD_LOADERS:
-            for stub in (*OLD_STUBS, 11):  # 11 (this build): after the OTA, before the loader update, with the trailer on NAND
+            for stub in (*OLD_STUBS, 12):  # 12 (this build): after the OTA, before the loader update, with the trailer on NAND
                 name = f"stub{stub}-{loader.stem}"
                 with self.subTest(name), watch(stub, loader, name) as (emu, port):
-                    session(port, lambda s: install.upload(s, 0, self.full if stub == 11 else self.plain))
+                    session(port, lambda s: install.upload(s, 0, self.full if stub == 12 else self.plain))
                     self.falls_back(emu, name)
 
 

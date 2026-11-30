@@ -16,6 +16,8 @@ const STYLE_STATES: [u32; 5] = [0, 0x01, 0x02, 0x20, 0x80];
 
 pub const MAX_OBJS: usize = 192;
 pub const MAX_FONTS: u8 = 4;
+/// Image objects alive at once: the loader keeps one `lv_img_dsc_t` for each (docs/bitmap-assets.md).
+pub const MAX_IMAGES: usize = 8;
 pub const FONT_FILES: u8 = 16;
 pub const MAX_TEXT: usize = 128;
 pub const MAX_OPTIONS: usize = 240;
@@ -51,6 +53,9 @@ pub enum Class {
     /// "No music", previous / play-pause / next and volume, with the stock images and fonts. The loader fills it
     /// from the phone and sends the keys itself. One at a time. Loader of 2026-11-16; an older loader answers `-22`.
     Music = 11,
+    /// A bitmap the app carries: `lv_img` over pixels in the app block (docs/bitmap-assets.md). Set with the
+    /// IMAGE_SRC record. Loader with bitmaps; an older one refuses CREATE (`-22`).
+    Image = 12,
 }
 
 impl Class {
@@ -68,6 +73,7 @@ impl Class {
             9 => Class::Page,
             10 => Class::PagerH,
             11 => Class::Music,
+            12 => Class::Image,
             _ => return None,
         })
     }
@@ -112,6 +118,9 @@ pub enum Rec<'a> {
     Focus { h: u16, icon: u16 },
     LongMode { h: u16, mode: u8 },
     AppIcon { h: u16, slot: u8, side: u8 },
+    /// Pixels in the app block as an `lv_img_dsc_t` source (`IMAGE_SRC`, opcode 0x19): `ptr` points at `w * hh`
+    /// RGB565 pixels (`cf` 4) that must lie inside the running app's image (checked in `lv::submit`).
+    Image { h: u16, ptr: u32, w: u16, hh: u16, cf: u8 },
 }
 
 /// Handle table: class per handle (`0xFF` = free; 0 is the root, class Obj) and the parent
@@ -261,6 +270,10 @@ fn decode<'a>(buf: &mut &'a [u8]) -> Result<Rec<'a>, Error> {
             need(2)?;
             Rec::AppIcon { h, slot: p[0], side: p[1] }
         }
+        0x19 => {
+            need(9)?;
+            Rec::Image { h, ptr: u32le(p), w: u16le(&p[4..]), hh: u16le(&p[6..]), cf: p[8] }
+        }
         0x12 => {
             need(1)?;
             Rec::LongMode { h, mode: p[0] }
@@ -348,6 +361,7 @@ fn check(t: &Table, fonts: &mut u8, r: &Rec) -> Result<(), Error> {
             }
             // the loader keeps one music tile's images, fonts and objects
             bad(class == Class::Music && t.has(Class::Music))?;
+            bad(class == Class::Image && t.class[1..].iter().filter(|&&c| c == Class::Image as u8).count() >= MAX_IMAGES)?;
         }
         Rec::Del(h) => {
             // a bar goes with its target: the target keeps callbacks into the bar (Ruling 13). A page goes with its
@@ -435,6 +449,10 @@ fn check(t: &Table, fonts: &mut u8, r: &Rec) -> Result<(), Error> {
         Rec::AppIcon { h, slot, side } => {
             want(t, h, &[Class::Obj])?;
             bad(slot >= crate::layout::SLOTS || !matches!(side, 64 | 96))?;
+        }
+        Rec::Image { h, w, hh, cf, .. } => {
+            want(t, h, &[Class::Image])?;
+            bad(!(1..=466).contains(&w) || !(1..=466).contains(&hh) || cf != 4)?;
         }
         Rec::LongMode { h, mode } => {
             want(t, h, &[Class::Label])?;
@@ -549,6 +567,41 @@ pub fn widget(buf: &[u8]) -> Option<&[u8]> {
     }
 }
 
+/// BLIT record (op 0x1B, handle 0, payload `ptr u32, x i16, y i16, w u16, h u16`), alone in a batch: the loader
+/// copies `w * h` RGB565 pixels from the app block into the framebuffer (docs/bitmap-assets.md). It runs on the app
+/// thread before LVGL, like SENSOR, so a canvas app may send it. Inside a longer batch, and on an older loader,
+/// op 0x1B is `None` and the batch falls through to the LVGL path (`Malformed`, -22). An odd `ptr` is `None` too:
+/// the loader reads the pixels as `u16`.
+pub fn blit(buf: &[u8]) -> Option<(u32, i16, i16, u16, u16)> {
+    match *buf {
+        [0x1B, 12, 0, 0, p0, p1, p2, p3, x0, x1, y0, y1, w0, w1, h0, h1]
+            if p0 & 1 == 0
+                && (1..=466).contains(&u16::from_le_bytes([w0, w1]))
+                && (1..=466).contains(&u16::from_le_bytes([h0, h1])) => {
+            Some((u32::from_le_bytes([p0, p1, p2, p3]), i16::from_le_bytes([x0, x1]), i16::from_le_bytes([y0, y1]),
+                  u16::from_le_bytes([w0, w1]), u16::from_le_bytes([h0, h1])))
+        }
+        _ => None,
+    }
+}
+
+/// Whether every IMAGE_SRC source in `buf` points at `w * hh * 2` pixel bytes, 2-aligned, inside
+/// `[block, block + size)` (the running app's image). The batch itself is range-checked in `lv::submit`; this is the same check for the
+/// pixels it names, so a record can never make the loader render memory outside the app. A malformed record returns
+/// `true`: the batch validator rejects the batch before any record runs.
+pub fn image_src_in(buf: &[u8], block: u32, size: u32) -> bool {
+    for r in records(buf) {
+        // cf is 4 (RGB565) only: `check` refuses the rest, so 2 bytes per pixel
+        let Ok(Rec::Image { ptr, w, hh, .. }) = r else { continue };
+        let (start, end) = (u64::from(ptr), u64::from(ptr) + u64::from(w) * u64::from(hh) * 2);
+        let (lo, hi) = (u64::from(block), u64::from(block) + u64::from(size));
+        if ptr & 1 != 0 || start < lo || end > hi {
+            return false;
+        }
+    }
+    true
+}
+
 /// PAGE query (op 0x15, handle 0, no payload), alone in a batch: 1 when the app runs as its page next to the watch
 /// face (docs/app-guide.md, "Page"), else 0. On an older loader op 0x15 is `Malformed`.
 pub fn page_query(buf: &[u8]) -> bool {
@@ -561,6 +614,42 @@ pub fn page_query(buf: &[u8]) -> bool {
 pub fn sensor(buf: &[u8]) -> Option<(u8, bool)> {
     match *buf {
         [0x13, 2, 0, 0, sensor, on @ (0 | 1)] => Some((sensor, on == 1)),
+        _ => None,
+    }
+}
+
+/// FILE record (op 0x16, handle 0), alone in a batch: the app's own files on NAND, for data bigger than the 4 KiB
+/// blob (offline map tiles). `[0x16, 0, 0, 0, cmd, name_len, name…, rest…]`: cmd 1 read, rest = `skip: u32` LE → bytes
+/// read, which land in the record itself from its first byte (as many as the record is long); 2 write (replaces), 3 append, rest = the data → bytes written;
+/// 4 delete. Names: 1..=FILE_NAME_MAX of `[a-z0-9_.]`. On an older loader op 0x16 is `Malformed` (-22).
+#[derive(Debug, PartialEq)]
+pub enum FileCmd<'a> {
+    Read { name: &'a [u8], skip: u32 },
+    Write { name: &'a [u8], data: &'a [u8], append: bool },
+    Delete { name: &'a [u8] },
+    /// The stock emoji font (`/NAND:C/emoji28.font`, read-only: the 52 emoji the stock notifications draw), from
+    /// byte `skip`. Op 5 with the name `emoji`; an older loader refuses it (-22).
+    Emoji { skip: u32 },
+}
+
+pub const FILE_NAME_MAX: usize = 20;
+
+pub fn file(buf: &[u8]) -> Option<FileCmd<'_>> {
+    let [0x16, 0, 0, 0, cmd, n, rest @ ..] = buf else { return None };
+    let n = usize::from(*n);
+    if n == 0 || n > FILE_NAME_MAX || rest.len() < n {
+        return None;
+    }
+    let (name, rest) = rest.split_at(n);
+    if !name.iter().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.')) || name[0] == b'.' {
+        return None;
+    }
+    let u = |i: usize| u32::from_le_bytes([rest[i], rest[i + 1], rest[i + 2], rest[i + 3]]);
+    match cmd {
+        1 if rest.len() >= 4 => Some(FileCmd::Read { name, skip: u(0) }),
+        2 | 3 => Some(FileCmd::Write { name, data: rest, append: *cmd == 3 }),
+        4 if rest.is_empty() => Some(FileCmd::Delete { name }),
+        5 if rest.len() >= 4 && name == b"emoji" => Some(FileCmd::Emoji { skip: u(0) }),
         _ => None,
     }
 }
@@ -684,6 +773,113 @@ pub fn media_info(buf: &[u8; 0x82]) -> (&[u8], &[u8]) {
     (field(&buf[..0x40]), field(&buf[0x41..0x81]))
 }
 
+/// AUDIO record (op 0x18, handle 0), alone in a batch: the speaker (docs/abi-1.4.md, "Audio"). `[0x18, n, 0, 0,
+/// cmd, …]`: 1 OPEN `[rate_khz]` (8, 16, 24, 32 or 48; 16-bit mono PCM), 2 WRITE `[ptr u32, len u32]` (LE, a
+/// buffer in the app block; even len) → bytes taken, 3 CLOSE, 4 VOLUME `[percent]` (0..=100), 5 STATE → bytes
+/// still queued, or a negative error. On an older loader op 0x18 is `Malformed` (-22).
+#[derive(Debug, PartialEq)]
+pub enum AudioCmd {
+    Open { rate_khz: u8 },
+    Write { ptr: u32, len: u32 },
+    Close,
+    Volume { percent: u8 },
+    State,
+    /// The mic: 16 kHz mono 16-bit PCM while open (mic.rs).
+    MicOpen,
+    MicRead { ptr: u32, len: u32 },
+    MicClose,
+}
+
+pub const AUDIO_RATES_KHZ: [u8; 5] = [8, 16, 24, 32, 48];
+
+pub fn audio(buf: &[u8]) -> Option<AudioCmd> {
+    let u = |b: &[u8]| u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    match *buf {
+        [0x18, 2, 0, 0, 1, rate_khz] if AUDIO_RATES_KHZ.contains(&rate_khz) => Some(AudioCmd::Open { rate_khz }),
+        [0x18, 9, 0, 0, 2, ref rest @ ..] if rest.len() == 8 && u(&rest[4..]) % 2 == 0 => {
+            Some(AudioCmd::Write { ptr: u(&rest[..4]), len: u(&rest[4..]) })
+        }
+        [0x18, 1, 0, 0, 3] => Some(AudioCmd::Close),
+        [0x18, 2, 0, 0, 4, percent @ 0..=100] => Some(AudioCmd::Volume { percent }),
+        [0x18, 1, 0, 0, 5] => Some(AudioCmd::State),
+        [0x18, 1, 0, 0, 6] => Some(AudioCmd::MicOpen),
+        [0x18, 9, 0, 0, 7, ref rest @ ..] if rest.len() == 8 => Some(AudioCmd::MicRead { ptr: u(&rest[..4]), len: u(&rest[4..]) }),
+        [0x18, 1, 0, 0, 8] => Some(AudioCmd::MicClose),
+        _ => None,
+    }
+}
+
+/// The stock volume level for `percent` of `max` (0 only for 0 %).
+pub fn audio_level(percent: u8, max: u8) -> u8 {
+    if percent == 0 || max == 0 {
+        return 0;
+    }
+    ((u32::from(percent.min(100)) * u32::from(max)).div_ceil(100)) as u8
+}
+
+#[cfg(test)]
+mod audio_tests {
+    use super::*;
+
+    #[test]
+    fn audio_records() {
+        assert_eq!(audio(&[0x18, 2, 0, 0, 1, 16]), Some(AudioCmd::Open { rate_khz: 16 }));
+        assert_eq!(audio(&[0x18, 2, 0, 0, 1, 11]), None, "11 kHz is not a DAC rate here");
+        let mut w = std::vec![0x18, 9, 0, 0, 2];
+        w.extend(0x3800_1000u32.to_le_bytes());
+        w.extend(640u32.to_le_bytes());
+        assert_eq!(audio(&w), Some(AudioCmd::Write { ptr: 0x3800_1000, len: 640 }));
+        w[9] = 1; // odd: half a sample
+        assert_eq!(audio(&w), None);
+        assert_eq!(audio(&[0x18, 1, 0, 0, 3]), Some(AudioCmd::Close));
+        assert_eq!(audio(&[0x18, 2, 0, 0, 4, 100]), Some(AudioCmd::Volume { percent: 100 }));
+        assert_eq!(audio(&[0x18, 2, 0, 0, 4, 101]), None);
+        assert_eq!(audio(&[0x18, 1, 0, 0, 5]), Some(AudioCmd::State));
+        assert_eq!(audio(&[0x18, 1, 0, 0, 6]), Some(AudioCmd::MicOpen));
+        assert_eq!(audio(&[0x18, 1, 0, 0, 8]), Some(AudioCmd::MicClose));
+        w[4] = 7;
+        assert_eq!(audio(&w), Some(AudioCmd::MicRead { ptr: 0x3800_1000, len: 0x201 }));
+        assert_eq!(audio(&[0x18, 1, 1, 0, 3]), None, "handle 0 only");
+        assert_eq!(audio(&[0x18, 1, 0, 0, 3, 0x02, 0, 1, 0]), None, "alone in its batch");
+        assert_eq!(validate(&[0x18, 1, 0, 0, 3], &Table::new(), 0), Err(Error::Malformed), "op 0x18 is not an LVGL record");
+    }
+
+    #[test]
+    fn audio_levels() {
+        assert_eq!(audio_level(0, 16), 0);
+        assert_eq!(audio_level(1, 16), 1, "never muted above 0 %");
+        assert_eq!(audio_level(50, 16), 8);
+        assert_eq!(audio_level(100, 16), 16);
+        assert_eq!(audio_level(100, 0), 0);
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn file_records() {
+        let mut r = std::vec![0x16, 0, 0, 0, 1, 3, b'a', b'_', b'1'];
+        r.extend(4096u32.to_le_bytes());
+        r.extend([0; 32]);
+        assert_eq!(file(&r), Some(FileCmd::Read { name: b"a_1", skip: 4096 }));
+        assert_eq!(file(&[0x16, 0, 0, 0, 3, 1, b't', 9, 9]), Some(FileCmd::Write { name: b"t", data: &[9, 9], append: true }));
+        assert_eq!(file(&[0x16, 0, 0, 0, 4, 2, b'm', b'p']), Some(FileCmd::Delete { name: b"mp" }));
+        let mut e = std::vec![0x16, 0, 0, 0, 5, 5];
+        e.extend_from_slice(b"emoji");
+        e.extend_from_slice(&16u32.to_le_bytes());
+        assert_eq!(file(&e), Some(FileCmd::Emoji { skip: 16 }));
+        e[6] = b'x';
+        assert_eq!(file(&e), None);
+        // no paths, no hidden names, no upper case, no empty names
+        assert_eq!(file(&[0x16, 0, 0, 0, 4, 2, b'.', b'.']), None);
+        assert_eq!(file(&[0x16, 0, 0, 0, 4, 3, b'a', b'/', b'b']), None);
+        assert_eq!(file(&[0x16, 0, 0, 0, 4, 1, b'A']), None);
+        assert_eq!(file(&[0x16, 0, 0, 0, 4, 0]), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,6 +908,55 @@ mod tests {
         assert_eq!(check(&[create(1, 0, 0), r(0x1A, 1, &[0, 65])]), Err(Error::BadValue));
         assert_eq!(check(&[create(1, 1, 0), r(0x1A, 1, &[0, 96])]), Err(Error::BadClass));
         assert_eq!(check(&[r(0x1A, 1, &[0, 96])]), Err(Error::BadHandle));
+    }
+    #[test]
+    fn image_records() {
+        let src = |h: u16, w: u16, hh: u16, cf: u8| {
+            let mut p = 0x0010_0000u32.to_le_bytes().to_vec();
+            p.extend_from_slice(&w.to_le_bytes());
+            p.extend_from_slice(&hh.to_le_bytes());
+            p.push(cf);
+            r(0x19, h, &p)
+        };
+        assert!(matches!(decode(&mut &src(12, 64, 32, 4)[..]),
+                         Ok(Rec::Image { h: 12, ptr: 0x0010_0000, w: 64, hh: 32, cf: 4 })));
+        assert!(decode(&mut &src(12, 64, 0, 4)[..]).is_ok(), "dims are checked, not decoded");
+        let image = |w: u16, hh: u16, cf: u8| vec![create(12, Class::Image as u8, 0), src(12, w, hh, cf)];
+        assert_eq!(check(&image(64, 32, 4)), Ok(()));
+        assert_eq!(check(&image(0, 32, 4)), Err(Error::BadValue));
+        assert_eq!(check(&image(467, 32, 4)), Err(Error::BadValue));
+        assert_eq!(check(&image(64, 32, 5)), Err(Error::BadValue), "alpha waits");
+        assert_eq!(check(&[src(1, 64, 32, 4)]), Err(Error::BadHandle));
+        let mut many: Vec<Vec<u8>> = (1..=MAX_IMAGES as u16).map(|h| create(h, Class::Image as u8, 0)).collect();
+        assert_eq!(check(&many), Ok(()));
+        many.push(create(20, Class::Image as u8, 0));
+        assert_eq!(check(&many), Err(Error::BadValue), "one descriptor per image in the loader");
+    }
+    #[test]
+    fn blit_record_alone() {
+        let good = [0x1B, 12, 0, 0, 0x00, 0x00, 0x10, 0x00, 0x10, 0xFF, 0x20, 0xFF, 64, 0, 32, 0];
+        assert_eq!(blit(&good), Some((0x0010_0000, -240, -224, 64, 32)));
+        assert_eq!(blit(&[0x1B, 12, 0, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 32, 0]), None, "w 0");
+        assert_eq!(blit(&[0x1B, 12, 0, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 64, 0]), None, "short");
+        assert_eq!(blit(&[0x1B, 12, 0, 0, 1, 0, 0x10, 0, 0, 0, 0, 0, 64, 0, 32, 0]), None, "odd ptr");
+        let mut longer = good.to_vec();
+        longer.extend_from_slice(&[0x13, 2, 0, 0, 1, 1]);
+        assert_eq!(blit(&longer), None, "alone in its batch");
+    }
+    #[test]
+    fn image_sources_stay_in_the_app_block() {
+        let src = |ptr: u32| {
+            let mut p = ptr.to_le_bytes().to_vec();
+            p.extend_from_slice(&4u16.to_le_bytes());
+            p.extend_from_slice(&4u16.to_le_bytes());
+            p.push(4);
+            r(0x19, 12, &p)
+        };
+        assert!(image_src_in(&src(0x1000), 0x1000, 32), "4*4*2 = 32 B, exact fit");
+        assert!(!image_src_in(&src(0x0FFE), 0x1000, 32), "starts before");
+        assert!(!image_src_in(&src(0x1000), 0x1000, 31), "runs past");
+        assert!(!image_src_in(&src(0x1001), 0x1000, 64), "odd: the pixels are u16");
+        assert!(image_src_in(&[0x99, 3], 0x1000, 1), "malformed: the validator rejects it");
     }
     fn create(h: u16, class: u8, parent: u16) -> Vec<u8> {
         let mut p = vec![class];
@@ -1031,7 +1276,7 @@ mod tests {
         assert_eq!(v(&[value(1, -1)]), Err(Error::BadValue));
         assert_eq!(v(&[value(1, 193)]), Err(Error::BadValue));
         assert_eq!(v(&[value(2, 0)]), Err(Error::BadClass));
-        assert_eq!(v(&[r(1, 4, &[12, 0, 0])]), Err(Error::BadValue), "no class 12");
+        assert_eq!(v(&[r(1, 4, &[13, 0, 0])]), Err(Error::BadValue), "no class 13");
     }
 
     #[test]

@@ -20,14 +20,17 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 9 = watch face guard: a face that takes the watch down, booted or picked, gives way to a built-in (wfguard.rs)
 // 10 = widget templates: v2 `.wgt` records (`text`, `columns`), widget icons from the package trailer, PUSH kind 00
 //     takes v2 records (wp2_core::widget, docs/widget-push.md)
-// 11 = Watch 3 Pro faces: widget types 4..7 are drawn, an unknown one is skipped (wfproc.rs), ETC2 images (wfimg.rs),
+// 11 = LOADER_SIZE 64 -> 128 KiB (docs/abi-1.4.md, "Stub version")
+// 12 = Watch 3 Pro faces: widget types 4..7 are drawn, an unknown one is skipped (wfproc.rs), ETC2 images (wfimg.rs),
 //      the theme source 0x99 (wfsrc.rs)
-pub const STUB_VERSION: u32 = 11;
+pub const STUB_VERSION: u32 = 12;
 // INFO for this slot answers the stub's version instead of a package header; an older stub answers BadRequest
 pub const STUB_SLOT: u8 = 0xFE;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
-pub const LOADER_SIZE: u32 = 0x1_0000;
+// stub 11: 128 KiB. A budget, not a reserve: the stub allocates exactly the image from ResFbHeap, and only while the
+// loader's view is open. Stubs up to 10 take 64 KiB and refuse a bigger loader (END Invalid).
+pub const LOADER_SIZE: u32 = 0x2_0000;
 pub const APP_SIZE: u32 = 0x2_0000;
 pub const E_BAD: i32 = -2;
 pub const E_IO: i32 = -5;
@@ -38,6 +41,11 @@ pub const DIR: &[u8] = b"/NAND:/wp2apps\0";
 
 pub fn slot_path(slot: u8, tmp: bool) -> [u8; 24] {
     file_path(slot, if tmp { b"tmp" } else { b"pkg" })
+}
+
+// which app the slot's named files (FILE: N_<name>) belong to: its package name (the loader's owner.rs)
+pub fn owner_path(slot: u8) -> [u8; 24] {
+    file_path(slot, b"own")
 }
 
 // the app's data file (docs/abi-1.1.md, Storage): N.dat, and N.new while a save is in flight

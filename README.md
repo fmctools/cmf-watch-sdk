@@ -8,6 +8,9 @@ Status: proven in the emulator. On a real watch: the stub firmware (OTA), the 1.
 
 - Design: [docs/specs/2026-11-10-wp2-app-loader-design.md](docs/specs/2026-11-10-wp2-app-loader-design.md)
 - Writing an app (quick start, platform limits, API, Mac channel, testing): [docs/app-guide.md](docs/app-guide.md)
+- Bitmap assets and streaming images (`Api::pixels`, `Batch::set_image`, `bitmaps!`, wire protocol,
+  limits, receiver pattern): [docs/bitmap-assets.md](docs/bitmap-assets.md)
+- Testing the loader and apps on Windows: [docs/emulator-windows.md](docs/emulator-windows.md)
 - Publishing an app to the FMC store: [cmf-tech-community/apps](https://github.com/cmf-tech-community/apps), built
   with this SDK; the apps in `sdk/examples/` are the SDK's tests and demos
 - App ABI 1.1 (host messages, storage, time, battery, screen on): [docs/abi-1.1.md](docs/abi-1.1.md)
@@ -100,8 +103,13 @@ the live text).
 2. The owner flashes the draft from the site. Drafts show only to FMC accounts with `moderator`, with a Draft badge.
 3. The owner approves the `fmc-prod` environment. **promote** puts the draft's bytes on the live record
    (`tested: hardware`), deletes the draft and tags the commit: `stub-v<N>` for firmware, `loader-<date>-<sha7>` for the
-   loader. A loader tag also gets a GitHub release with `loader.wp2app`. The firmware image is never attached
-   anywhere: it is based on the vendor's.
+   loader. Each tag gets a GitHub release: the draft's description, then the commits since the previous tag of its
+   kind. The loader's carries `loader.wp2app`; the firmware's carries no
+   file, the image is never attached anywhere: it is based on the vendor's.
+
+FMC Companion's What's new reads `firmwares.changelog` on FMC, not the GitHub releases: draft puts an entry for the
+new version on top of the live list (the workflow's `notes`, or the commit subjects under the release's sources since
+the live tag; `scripts/publish-fmc notes firmware|loader TAG` prints them), promote carries the list to the live record.
 
 A firmware release needs a higher `STUB_VERSION` in `fw/wp2-core/src/layout.rs`: FMC offers the update by that
 number. The loader is matched by its build CRC. CI signs in to FMC as a `publishers` account

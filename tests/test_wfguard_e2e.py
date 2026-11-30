@@ -2,7 +2,7 @@
 it is booted or picked, a face that dies after its load falls back on the third death, power off, reboot and the OTA
 reboot do not count. The bad face is WP2_BAD_FACE (default: the DataPulse port from cmf-watch-utils
 runs/bootloop-repro/), imported over local273.wfc, the default face. Needs target/app-wp2.bin and target/app-wp3.bin
-from scripts/build-fw. Stub 11 no longer faults on that face, so the Watch Pro 2 runs here get an app.bin whose
+from scripts/build-fw. Stub 12 no longer faults on that face, so the Watch Pro 2 runs here get an app.bin whose
 procedural type table is the stock's again."""
 import asyncio
 import os

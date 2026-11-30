@@ -361,7 +361,8 @@ can't be read back. So the stub answers its own release:
 - Request: `INFO` (`0x90A0`) with slot `STUB_SLOT` = `0xFE`, under the stock session or `K` like every stub frame.
 - Reply (`0xB0A0`): `status` (0) ‖ `STUB_VERSION` (u32 LE) ‖ `LOADER_ABI_MINOR` (u8), 6 bytes. `STUB_VERSION` lives
   in `fw/wp2-core/src/layout.rs`; bump it with every stub change that goes out by OTA. It is not the stub header's
-  `version` (the header format, which `wp2apps firmware` requires to be 1).
+  `version` (the header format, which `wp2apps firmware` requires to be 1..3; 2 adds the guard's hooks, 3 the
+  procedural widget, image and data source hooks).
 - An older stub parses `0xFE` as a bad slot and answers `BadRequest` (1): version 1. Stock firmware has no stub and
   doesn't answer at all. One request tells the three apart: no reply, `01`, `00 …`.
 - Host: `install.stub` (`wp2apps list` prints it as `stub`).
@@ -382,6 +383,17 @@ can't be read back. So the stub answers its own release:
   trailer for a stub before 10. An icon index below 16 that the package lacks leaves that column without an icon and
   does not cost the card (so a package stored stripped keeps its card over the OTA); 16..254 is malformed. Stub 10 is
   `0x3D38` bytes.
+- Stub 11 (no ABI bump; the Watch Pro 2 and Watch 3 Pro stubs share `wp2_core::layout`): `LOADER_SIZE` is 128 KiB (was 64 KiB). The limit was a budget left from the first memory
+  map's fixed reserve; the stub allocates exactly the image from `ResFbHeap` (`heap::alloc` checks the free list
+  first, so a loader that does not fit is `E_NOMEM`, not a reboot), and only while the loader's view is open. A
+  stub up to 10 refuses a bigger loader (`BEGIN` `BadRequest` past `64 + 2 × 64 KiB`, else `END` `Invalid`) and keeps
+  the installed one. Hosts read the stub version first and install a loader over 64 KiB only on stub 11 or later
+  (`install.install`). Order: the OTA (stub 11), then the loader.
+- Stub 12 (no ABI bump): the Watch 3 Pro's faces run on the Watch Pro 2 (`docs/recon.md`, "Watch 3 Pro faces").
+  Procedural face widget types 4..7 are drawn and an unknown one is skipped instead of taking the face down
+  (`wfproc.rs`), image format 28 (ETC2) is decoded to cf 5 while the face loads (`wfimg.rs`), and data source `0x99`
+  (the face's colour theme) is answered (`wfsrc.rs`). Stub header version 3 adds the hooks (fields 14..18). Order:
+  the OTA (stub 12), then the loader; a loader is not needed for the faces.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 
@@ -396,7 +408,7 @@ can't be read back. So the stub answers its own release:
   view ids end at 237; `wp2apps firmware` adds 17 table entries). Stub 8 with `PUSH` is `0x2F31` bytes
   and stub + table exactly `0x4000`: the stub's flash region went from `0x3000` to `0x5000` and `STUB_MAX` from
   `0x4000` to `0x6000` so the next change has room. Both are budgets of our own (the NOR app partition has ≈ 964 KiB
-  free after `app.bin`, `docs/recon.md`) Stub 11 with the Watch 3 Pro faces is `0x50F4` bytes before its memory fix: the region went to
+  free after `app.bin`, `docs/recon.md`) Stub 12 with the Watch 3 Pro faces is `0x50F4` bytes before its memory fix: the region went to
   `0x6000` and `STUB_MAX` to `0x7000`.
   The phone's `0x906D` view card carries the id as `u16` LE: `02 00 07 01` is slot 15's page.
 - **Widgets.** `0x40` with `param_id = slot + 1`, so `1..16`.
@@ -406,7 +418,7 @@ can't be read back. So the stub answers its own release:
   out of the menu (they still answer `INFO` and can be removed).
 - **NAND space.** A package is at most `64 + 2 × 128 KiB` (`BEGIN` limit), in practice image + relocations ≈ the
   image: 16 × 128 KiB = 2 MiB, plus per slot `.dat` 4 KiB (+ `.new` 4 KiB during a save) and a 64 B `.wgt`, each
-  at least one 2 KiB cluster, plus the loader (64 KiB) and one `.tmp` during an install: ≈ 2.4 MiB with full-size
+  at least one 2 KiB cluster, plus the loader (up to 128 KiB) and one `.tmp` during an install: ≈ 2.4 MiB with full-size
   apps, ≈ 4.4 MiB in the theoretical worst case. The emulator's `/NAND:` (Zephyr `statvfs` through the mount API
   `+0x44`, `tests/test_slots16_e2e.py`) is a 9.75 MiB FAT, 2 KiB clusters: 9.69 MiB free with the loader, 9.19 MiB
   after 15 × 33 KiB + 2 KiB apps. That is the emulator's NAND fixture; the real watch was not measured (read-only
@@ -415,3 +427,113 @@ can't be read back. So the stub answers its own release:
   (emulator). An icon that does not fit falls back to the letter (`heap::alloc` checks first).
 - **Order of updates.** OTA first (stub 8), then the loader; until the OTA the phone sees 8 slots and installs only
   there. Downgrading the stub leaves `8.pkg`..`F.pkg` on NAND unseen: remove them before.
+
+## Bitmap blit (loader of 2026-11-27, no ABI bump)
+
+A canvas app copies RGB565 pixels from its own memory into the framebuffer in one call — baked
+bitmap assets and streamed photo chunks both land here. Like `SENSOR` it travels through
+`lv_submit` even for apps that never build an LVGL screen, and like `Heart rate` it is not a new
+`Api` field (same reasoning above: the table keeps its size, older loaders never see the field).
+
+### The call
+
+SDK `Api::pixels(px: &[u16], x, y, w, h) -> i32` (app-guide.md, "Drawing"): one row-wise copy
+clipped to the screen; `-1` for a side outside 1..=466 or a short `px`. The SDK submits the
+record and, when the loader answers `-22` (before 2026-11-27, and in the simulator), draws the
+same picture as spans of `rect` — so apps call it unconditionally and never gate on a loader
+date.
+
+### Wire format
+
+Alone in a batch, little endian:
+
+```text
+[0x1B, 12, 0, 0, ptr u32, x i16, y i16, w u16, h u16]
+```
+
+`ptr .. ptr + 2·w·h` must lie inside the running app's image — checked in `lv_submit` next to
+the batch buffer's own range check — and the loader then blits on the app thread and marks the
+dirty box like `fill_rect` (one write-back of the touched rows at the next `show`). Inside a
+longer batch, or on an older 1.2 loader, the opcode is unknown and the batch answers `-22`,
+which is exactly the SDK's fallback trigger.
+
+LVGL apps do not use this record: their screen replaces the framebuffer, so they show bitmaps
+with an `IMAGE_SRC` batch record instead (abi-1.2.md, "Command records"). Formats, budgets and
+the streaming receiver: docs/bitmap-assets.md.
+
+## Files (loader of 2026-11-21, no ABI bump)
+
+An app's own files on NAND, for data bigger than the 4 KiB `Api::save` blob (offline map tiles, a photo gallery).
+Loader only: a FILE record on `lv_submit`. An older loader answers `-22` (op `0x16` is unknown there).
+
+SDK: `Api::file_read(name, skip, buf)`, `Api::file_write(name, data, append)`, `Api::file_delete(name)`,
+`storage::Clean` (deletes every file the app keeps, leftovers of older versions included).
+
+- Names: 1..=`FILE_NAME_MAX` (20) of `[a-z0-9_.]`, not starting with a dot. The loader stores them as
+  `/NAND:/wp2apps/<slot>_<name>`, so an app only sees its own files.
+- The files belong to the app, not the slot: `<slot>.own` holds the package name of the app that has them
+  (`fw/wp2-loader/src/owner.rs`). When an app starts, and when the menu lists it, a marker with another name means
+  another app had the slot: its files are deleted and the marker rewritten. The same name (an update) keeps them; no
+  marker (files from before markers) makes them this app's. When the menu lists the apps, a slot with a marker and
+  no app (removed) loses its files and the marker. The stub's DELETE is unchanged.
+- `file_write` takes at most `FILE_CHUNK` bytes and writes NAND synchronously; append more for a bigger file.
+- The file a read leaves open is closed before a write and when the app ends. NAND work runs on the UI thread, as
+  storage inspection does: a force stop never aborts it midway.
+
+Wire format: FILE record `[0x16, 0, 0, 0, cmd, name_len, name…, rest…]`, alone in a batch, in the app block. `cmd` 1
+read, `rest` = `skip u32` (LE) → bytes read, which land in the record itself from its first byte, up to the
+record's length (the SDK sends what the caller has room for, so the loader's open file stays at the next read's
+byte); 2 write (replaces), 3 append, `rest`
+= the data → bytes written; 4 delete; 5 the emoji font (below).
+
+## Emoji (loader 6, no ABI bump)
+
+`Api::emoji_read(skip, buf)` reads the stock emoji font `/NAND:C/emoji28.font` (read-only: the 52 emoji the stock
+notifications draw) from byte `skip`. FILE `cmd` 5 with the name `emoji`; `-22` on an older loader.
+`cmf_wp2_ui` draws them in text and offers an emoji keyboard.
+
+## Audio (loader of 2026-11-21, no ABI bump)
+
+The speaker, as the stock factory speaker test drives it (`audio_track_*`, addresses in `wp2_core::stock`). Loader
+only: an AUDIO record on `lv_submit`. An older loader answers `-22` (op `0x18` cmd 1..=5 unknown there).
+
+SDK: `Api::audio_open(rate_khz)`, `audio_write(pcm)`, `audio_volume(percent)`, `audio_queued()`, `audio_close()`;
+`cmf_wp2_app::adpcm` for a compressed stream from the host.
+
+- 16-bit mono PCM at 8, 16, 24, 32 or 48 kHz. `audio_write` returns the bytes taken: 0 when the loader's 6 KiB queue
+  is full (try again shortly), `-107` when not open, `-12` when the speaker could not be opened (or the queue could
+  not be had: it comes from the RES heap at the first `audio_open` and goes back when the app ends), `-22` for a buffer
+  outside the app block or an odd length. `pcm` must be a `static`.
+- `audio_volume` is 0..=100 % of the watch's maximum (0 mutes); until the first call the system level is used.
+  **On a real watch the stock track level is all or nothing** (2026-11-21): set 100 and scale the samples in the
+  app (squared, so the crown's steps sound even). See [speaker-tuning.md](speaker-tuning.md).
+- Plays only while the app runs in the foreground. A pause (call, alarm, notification) stops the sound and drops
+  the queue, `RESUME` opens it again; exit, crash and force stop close it. While it plays the panel stays lit.
+
+Wire format: `[0x18, n, 0, 0, cmd, …]`, alone in a batch: 1 OPEN `[rate_khz]`, 2 WRITE `[ptr u32, len u32]`, 3 CLOSE,
+4 VOLUME `[percent]`, 5 STATE → bytes still queued. The simulator (64-bit) sends WRITE/READ pointers as `u64`
+(`n` = 13).
+
+## Mic (loader 6, no ABI bump)
+
+The mic, as the stock factory mic test drives it (`audio_record`, addresses in `wp2_core::stock`). Same AUDIO record.
+
+SDK: `Api::mic_open()`, `Api::mic_read(pcm)`, `Api::mic_close()`; `cmf_wp2_app::mic::Voice` for speech (measures
+whether the stream is 1 or 2 channels, downsamples to 8 kHz, automatic gain: the real watch's mic is quiet).
+
+- 16 kHz 16-bit PCM, collected by the loader (256 ms of it) while the app runs in the foreground. **A real watch
+  gives two channels** (about 63,000 B/s, 2026-11-26; the emulator gives mono, 32,000 B/s) and speech is quiet (peaks
+  ~3,500-4,500, noise ~50 RMS): `mic::Voice` keeps channel 0 and applies a gain (target peak 22,000, at most x12). `mic_read` returns
+  the bytes taken (0: none yet) or `-12` when the mic could not be opened. `pcm` must be a `static`.
+- A pause stops it, `RESUME` starts it again; exit, crash and force stop end it. While it records the panel stays lit.
+- Privacy: an app records only while the user asked it to (a held button, a dictation screen) and sends audio only to
+  its own host.
+
+Wire format: AUDIO `cmd` 6 MIC OPEN, 7 MIC READ `[ptr u32, len u32]`, 8 MIC CLOSE.
+
+## Status bar (loader 7, no ABI bump)
+
+The loader draws a top line over every app, as the stock workouts do: the time (12-hour, once the phone set the
+clock) and, while the app holds the GPS, its strength in three bars. LVGL objects over the app's image or LVGL root
+(`fw/wp2-loader/src/status.rs`): the app's pixels are never touched and touches go through. It sits centred at
+y = 4, about 72 px wide; apps keep their titles clear of it. Refreshed every 500 ms.

@@ -8,7 +8,7 @@ use core::ptr::addr_of_mut;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering};
 use wp2_core::events::{Event, MEDIA};
 use wp2_core::lvcmd;
-use wp2_core::stock::*;
+use crate::plat::stock::*;
 
 const E_NODEV: i32 = -19;
 const POLL_MS: u32 = 1000;
@@ -28,14 +28,23 @@ struct State {
     info: [u8; 0x82],
 }
 static mut STATE: State = State { polled_at: 0, last: None, info: [0; 0x82] };
-// the getter's out buffer: the stock reads into 504 B for every property
-static mut OUT: [u32; 128] = [0; 128];
+// the getter's out buffer: the stock reads into 504 B for every property. From the RES heap at the first read while
+// an app uses music, back in `stop` (the app ended), so the loader's 64 KiB block doesn't carry it.
+static mut OUT: *mut [u32; 128] = core::ptr::null_mut();
+// what a read answers when the heap had no room: nothing playing, no link
+static NONE: [u32; 1] = [0];
 
-pub fn get(prop: u32) -> &'static [u32; 128] {
-    let out = unsafe { &mut *addr_of_mut!(OUT) };
-    out[0] = 0;
-    stock!(UX2SYS_GET, fn(u32, *mut u32))(prop, out.as_mut_ptr());
-    out
+/// The property's words; when the heap has no room, only word 0 (0) is meaningful.
+pub fn get(prop: u32) -> &'static [u32] {
+    unsafe {
+        if OUT.is_null() {
+            OUT = wp2_core::heap::alloc(wp2_core::heap::RES, 512, 4).cast();
+        }
+        let Some(out) = OUT.as_mut() else { return &NONE };
+        out[0] = 0;
+        stock!(UX2SYS_GET, fn(u32, *mut u32))(prop, out.as_mut_ptr());
+        out
+    }
 }
 
 /// UI thread: the phone link and its media are up.
@@ -50,7 +59,11 @@ pub fn playing() -> bool {
 
 /// UI thread: ux2sys 0x4F (title, artist; `lvcmd::media_info`).
 pub fn info() -> &'static [u8; 0x82] {
-    unsafe { &*(get(PROP_MEDIA_INFO).as_ptr() as *const [u8; 0x82]) }
+    let w = get(PROP_MEDIA_INFO);
+    if w.len() * 4 < 0x82 {
+        return unsafe { &*addr_of_mut!(STATE.info) };
+    }
+    unsafe { &*(w.as_ptr() as *const [u8; 0x82]) }
 }
 
 /// UI thread: sends a media key (the caller checked `available`).
@@ -59,7 +72,7 @@ pub fn send(cmd: u8) {
 }
 
 // app thread (lv_submit): 0, or -19 without a phone link or phone media
-pub fn key(cmd: u8) -> i32 {
+pub fn key(cmd: u8) -> i32 { #[cfg(feature = "wp3")] return crate::plat::E_NODEV; // phone media: M3
     RESULT.store(WAITING, Ordering::Relaxed);
     CMD.store(cmd, Ordering::Release);
     loop {
@@ -72,7 +85,7 @@ pub fn key(cmd: u8) -> i32 {
 }
 
 // app thread (lv_submit), labels checked
-pub fn bind(on: bool, title: u16, artist: u16) {
+pub fn bind(on: bool, title: u16, artist: u16) { #[cfg(feature = "wp3")] return;
     LABELS.store(u32::from(title) << 16 | u32::from(artist), Ordering::Relaxed);
     if on {
         unsafe { (*addr_of_mut!(STATE)).last = None };
@@ -91,7 +104,7 @@ fn set_text(h: u16, text: &[u8]) {
 }
 
 // UI tick
-pub fn tick(running: bool, paused: bool) {
+pub fn tick(running: bool, paused: bool) { #[cfg(feature = "wp3")] return;
     let cmd = CMD.swap(0, Ordering::Acquire);
     if cmd != 0 {
         let r = if available() {
@@ -125,7 +138,15 @@ pub fn tick(running: bool, paused: bool) {
 }
 
 // UI thread, app thread aborted
-pub fn stop() {
+/// UI thread, the app gone (lv::teardown, after the music tile's objects): the getter's buffer back to the heap.
+pub fn release() {
+    unsafe {
+        let p = core::mem::replace(&mut *addr_of_mut!(OUT), core::ptr::null_mut());
+        wp2_core::heap::free(wp2_core::heap::RES, p.cast());
+    }
+}
+
+pub fn stop() { #[cfg(feature = "wp3")] return;
     BOUND.store(false, Ordering::Release);
     CMD.store(0, Ordering::Relaxed);
     unsafe { (*addr_of_mut!(STATE)).info = [0; 0x82] };

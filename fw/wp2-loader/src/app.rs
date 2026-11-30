@@ -2,14 +2,14 @@ use crate::{gps, hr, lv, media, motor, svc, ui};
 use core::ptr::addr_of_mut;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use wp2_core::gfx;
-use wp2_core::events::{popup_covers, Api, Event, Queue, BUTTON, PAUSE, RESUME};
-use wp2_core::heap::{self, RES};
-use wp2_core::layout::stub_ram;
-use wp2_core::load;
-use wp2_core::stock::{K_THREAD_ABORT, OS_SLEEP, OS_THREAD_CREATE, SYS_CLOCK_TICK_GET};
+use crate::plat::popup_covers; use wp2_core::events::{Api, Event, Queue, BUTTON, PAUSE, RESUME};
+use crate::plat::heap::{self, RES};
+use crate::plat::stub_ram;
+use crate::plat::load;
+use crate::plat::stock::{K_THREAD_ABORT, OS_SLEEP, OS_THREAD_CREATE, SYS_CLOCK_TICK_GET};
 
 // bits 0/1: a stock popup is open, ids at +2 / +4 (set_popup_msgbox / set_close_msgbox, docs/recon.md)
-const POPUP_FLAGS: usize = 0x3800_FAF4;
+use crate::plat::obj::POPUP_FLAGS;
 
 pub const NONE: u8 = 0xFF;
 // lowest preemptible priority (idle is 15): every stock thread but standby, actlog and shell_uart (also 14)
@@ -83,6 +83,8 @@ pub fn launch(slot: u8) -> Result<(), i32> {
     POLLED_AT.store(millis(), Ordering::Relaxed);
     motor::reset();
     QUEUE.clear();
+    // the slot's named files are this app's (another app's that were there go)
+    crate::owner::adopt(slot, &h.name);
     svc::start(slot, h.abi_minor);
     ui::canvas().fill_rect(0, 0, 466, 466, 0);
     ui::PENDING.store(gfx::EMPTY, Ordering::Relaxed);
@@ -116,6 +118,8 @@ pub fn stop_app() {
     hr::stop();
     gps::stop();
     media::stop();
+    crate::audio::stop();
+    crate::mic::stop();
     svc::stop();
     // LVGL keeps no object, callback or font of the app once its block is gone
     crate::storage::stop();
@@ -181,6 +185,16 @@ fn sleep(ms: u32) {
 extern "C" fn fill_rect(x: i16, y: i16, w: u16, h: u16, c: u16) {
     ui::canvas().fill_rect(x, y, w, h, c);
     ui::mark(gfx::rect_box(x, y, w, h));
+}
+
+/// BLIT record (docs/bitmap-assets.md): `w * h` app-owned RGB565 pixels into the framebuffer, clipped like
+/// `fill_rect`. The pixels are range-checked against the app block in `lv::submit` before this runs.
+pub fn blit(px: *const u16, x: i16, y: i16, w: u16, h: u16) -> i32 {
+    let src = unsafe { core::slice::from_raw_parts(px, usize::from(w) * usize::from(h)) };
+    if ui::canvas().blit(x, y, w, h, src) {
+        ui::mark(gfx::rect_box(x, y, w, h));
+    }
+    0
 }
 
 extern "C" fn draw_text(x: i16, y: i16, text: *const u8, len: usize, c: u16) {

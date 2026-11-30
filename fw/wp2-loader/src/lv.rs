@@ -6,9 +6,9 @@ use core::ffi::c_void;
 use core::ptr::{addr_of_mut, null_mut};
 use core::sync::atomic::{AtomicI32, AtomicU32, AtomicU8, Ordering};
 use wp2_core::events::{Event, CROWN, LV};
-use wp2_core::layout::stub_ram;
-use wp2_core::lvcmd::{self, Class, Rec, Table, FOCUS_MAX, MAX_FONTS, MAX_OBJS, MAX_OPTIONS};
-use wp2_core::stock::*;
+use crate::plat::stub_ram;
+use wp2_core::lvcmd::{self, Class, Rec, Table, FOCUS_MAX, MAX_FONTS, MAX_IMAGES, MAX_OBJS, MAX_OPTIONS};
+use crate::plat::stock::*;
 
 type Obj = *mut c_void;
 
@@ -34,11 +34,11 @@ const LAYOUT_CHANGED: u32 = 43;
 const STATE_CHECKED: u32 = 0x01;
 // LV_DIR_TOP | LV_DIR_BOTTOM: a page scrolls the pager vertically only
 const DIR_VER: u32 = 0x0C;
-// lv_tileview_tile_t: lv_obj_t (0x2C B), then u8 dir (tile constructor 0x10138078)
-const TILE_DIR: usize = 0x2C;
-// lv_obj_t coords: i32 x1 y1 x2 y2 at +0x14 (docs/recon-lvgl.md)
-const Y1: usize = 0x18;
-const Y2: usize = 0x20;
+// lv_tileview_tile_t: lv_obj_t, then u8 dir (WP2 tile constructor 0x10138078); lv_obj_t coords i32 x1 y1 x2 y2
+// (docs/recon-lvgl.md). Per model (crate::plat::obj): lv_obj_t is 0x2C B on WP2, 0x30 on the Watch 3 Pro.
+use crate::plat::obj::TILE_DIR;
+use crate::plat::obj::Y1;
+use crate::plat::obj::Y2;
 const FONT_NAMES: [&[u8; 3]; lvcmd::FONT_FILES as usize] = [
     b"18M", b"24L", b"24M", b"24R", b"28M", b"28R", b"30R", b"32M", b"32R", b"34R", b"36L", b"36M", b"36N", b"36R",
     b"44L", b"48M",
@@ -72,7 +72,21 @@ struct Lv {
     focus_icon: u16,
     focus_sel: i16,
     focus_last: [u32; FOCUS_MAX],
+    /// `lv_img_dsc_t` per image object for IMAGE_SRC, with its handle (0 = free): in the loader block, so it
+    /// outlives the batch buffer; freed with the object (docs/bitmap-assets.md). Its `data` points into the app block.
+    /// A pool, not one per handle: the loader block has no room for 193 of them (validate allows MAX_IMAGES).
+    dsc: [(u16, ImgDsc); MAX_IMAGES],
 }
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ImgDsc {
+    header: u32,
+    data_size: u32,
+    data: *const u8,
+}
+
+const NO_DSC: ImgDsc = ImgDsc { header: 0, data_size: 0, data: core::ptr::null() };
 
 // Lives in the loader block: zero again on every open of the view. Table::new() is not const: the zeroed table is
 // reset on the first submit (no root yet).
@@ -87,6 +101,7 @@ static mut LV_STATE: Lv = Lv {
     focus_icon: 0,
     focus_sel: -1,
     focus_last: [0; FOCUS_MAX],
+    dsc: [(0, NO_DSC); MAX_IMAGES],
 };
 
 fn st() -> &'static mut Lv {
@@ -120,8 +135,23 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
     if buf.is_null() || len > BATCH_MAX || p < block || p - block > size || len > size - (p - block) {
         return E_ARG;
     }
+    let sl = unsafe { core::slice::from_raw_parts(buf, len) };
+    // BLIT (docs/bitmap-assets.md): the pixels named by the record must be in the app block as well, like the
+    // record itself. Handled on the app thread before LVGL so a canvas app can draw without a root.
+    if let Some((px, x, y, w, h)) = lvcmd::blit(sl) {
+        let at = px as usize;
+        let bytes = w as usize * h as usize * 2;
+        if at < block || at - block > size || bytes > size - (at - block) {
+            return E_ARG;
+        }
+        return crate::app::blit(px as *const u16, x, y, w, h);
+    }
+    // IMAGE_SRC pixels follow the same range rule for every record in the batch (validation runs after this)
+    if !lvcmd::image_src_in(sl, block as u32, size as u32) {
+        return E_ARG;
+    }
     // SENSOR (heart rate, GPS) needs no LVGL: a canvas app sends it too, and it must not make the root
-    if let Some((sensor, on)) = lvcmd::sensor(unsafe { core::slice::from_raw_parts(buf, len) }) {
+    if let Some((sensor, on)) = lvcmd::sensor(sl) {
         if sensor == wp2_core::gps::SENSOR_GPS {
             return crate::gps::request(on);
         }
@@ -136,10 +166,14 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
     }
     if let Some(rec) = lvcmd::widget(unsafe { core::slice::from_raw_parts(buf, len) }) {
         // a v2 record the running stub cannot draw (or a malformed one): -22, so the app falls back to v1
-        if !wp2_core::widget::accepts(rec, wp2_core::layout::stub_ram().version()) {
+        if !wp2_core::widget::accepts(rec, crate::plat::stub_ram().version()) {
             return -22;
         }
         return crate::svc::save_widget(rec);
+    }
+    // AUDIO needs no LVGL either; its stock calls run on the UI tick (audio.rs)
+    if let Some(cmd) = lvcmd::audio(unsafe { core::slice::from_raw_parts(buf, len) }) {
+        return crate::audio::request(cmd);
     }
     if let Some(cmd) = lvcmd::media_key(unsafe { core::slice::from_raw_parts(buf, len) }) {
         return crate::media::key(cmd);
@@ -174,6 +208,9 @@ pub fn tick() {
     let result = if wp2_core::storage::request(buf).is_some() {
         // the request lies in the app block (checked in submit): its response space is the app's to overwrite
         crate::storage::execute(unsafe { core::slice::from_raw_parts_mut(buf.as_ptr() as *mut u8, buf.len()) })
+    } else if let Some(cmd) = lvcmd::file(buf) {
+        // FILE as well; a read lands in the record (in the app block, checked in submit)
+        crate::svc::file(cmd, (buf.as_ptr() as *mut u8, buf.len()))
     } else {
         run(buf)
     };
@@ -199,6 +236,7 @@ fn run(buf: &[u8]) -> i32 {
         }
         lvcmd::apply(&mut st().table, &r);
     }
+    crate::status::raise(root());
     0
 }
 
@@ -215,6 +253,8 @@ fn make_root() {
     }
     st().objs[0] = root;
     st().events[0] = KNOB_CB;
+    // the status bar on the root now: the image hides
+    crate::status::attach(root);
     // the image hides, the root takes the knob
     ui::show(true);
 }
@@ -248,6 +288,7 @@ fn exec(r: &Rec) -> Result<(), i32> {
                 Class::Bar => LV_BAR_CREATE,
                 Class::Slider => LV_SLIDER_CREATE,
                 Class::Roller => LV_ROLLER_CREATE,
+                Class::Image => LV_IMG_CREATE,
                 Class::Pager | Class::PagerH => LV_TILEVIEW_CREATE,
                 Class::Page => {
                     // the next row of its pager, or the next column of a horizontal one (validated: the parent is one)
@@ -315,9 +356,27 @@ fn exec(r: &Rec) -> Result<(), i32> {
                     stock!(LV_OBJ_DEL, fn(Obj))(s.objs[x]);
                 }
                 s.objs[x] = null_mut();
+                if let Some(d) = s.dsc.iter_mut().find(|d| d.0 == x as u16) {
+                    d.0 = 0;
+                }
             }
         }
         Rec::AppIcon {h,slot,side} => crate::menu::lv::app_icon(o(h),slot,side)?,
+        Rec::Image { h, ptr, w, hh, cf } => {
+            // The app may have written its pixels since the package load: clean the cache so LVGL reads them.
+            crate::plat::load::sync_psram(ptr as *mut u8, u32::from(w) * u32::from(hh) * 2);
+            // validate keeps at most MAX_IMAGES image objects, and DEL frees theirs: a slot is always there
+            let Some(slot) = s.dsc.iter_mut().position(|d| d.0 == h).or_else(|| s.dsc.iter().position(|d| d.0 == 0))
+            else {
+                return Err(E_ARG);
+            };
+            let (owner, d) = &mut s.dsc[slot];
+            *owner = h;
+            d.header = u32::from(cf) | u32::from(w) << 10 | u32::from(hh) << 21;
+            d.data_size = u32::from(w) * u32::from(hh) * 2;
+            d.data = ptr as *const u8;
+            stock!(LV_IMG_SET_SRC, fn(Obj, *const ImgDsc))(o(h), d);
+        }
         Rec::Size { h, w, hh } => stock!(LV_OBJ_SET_SIZE, fn(Obj, i32, i32))(o(h), w, hh),
         Rec::Align { h, align, x, y } => stock!(LV_OBJ_ALIGN, fn(Obj, u32, i32, i32))(o(h), align.into(), x.into(), y.into()),
         Rec::Flags { h, set, clear } => {
@@ -535,7 +594,7 @@ extern "C" fn on_event(e: *mut c_void) {
     }
     let obj = st().objs[h as usize];
     let v = match st().table.class(h) {
-        Some(Class::Arc) => stock!(LV_ARC_GET_VALUE, fn(Obj) -> i16)(obj).into(),
+        #[cfg(not(feature = "wp3"))] Some(Class::Arc) => stock!(LV_ARC_GET_VALUE, fn(Obj) -> i16)(obj).into(), #[cfg(feature = "wp3")] Some(Class::Arc) => unsafe { *((obj as usize + crate::plat::obj::ARC_VALUE) as *const i16) }.into(),
         Some(Class::Bar | Class::Slider) => stock!(LV_BAR_GET_VALUE, fn(Obj) -> i32)(obj),
         Some(Class::Roller) => stock!(LV_ROLLER_GET_SELECTED, fn(Obj) -> u16)(obj).into(),
         _ => 0,
@@ -612,16 +671,20 @@ pub fn teardown() {
     s.focus = 0; // before the delete, as in DEL
     crate::music::close();
     if !s.objs[0].is_null() {
+        // the status bar back on the image first, then the root with all of the app's objects
+        crate::status::attach(ui::image());
         // children first, scroll bars after their targets (created later)
         stock!(LV_OBJ_DEL, fn(Obj))(s.objs[0]);
     }
     crate::music::free();
+    crate::media::release();
     for slot in 0..MAX_FONTS as usize {
         if s.fonts_open >> slot & 1 != 0 {
             stock!(LVGL_BITMAP_FONT_CLOSE, fn(*mut u32))(s.fonts[slot].as_mut_ptr());
         }
     }
     s.fonts_open = 0;
+    s.dsc = [(0, NO_DSC); MAX_IMAGES];
     s.objs = [null_mut(); MAX_OBJS + 1];
     s.events = [0; MAX_OBJS + 1];
     s.options = [0; MAX_OBJS + 1];
