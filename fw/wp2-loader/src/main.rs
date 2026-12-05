@@ -10,6 +10,8 @@ macro_rules! stock {
 #[cfg(target_os = "none")]
 mod app;
 #[cfg(target_os = "none")]
+mod display;
+#[cfg(target_os = "none")]
 mod mic;
 #[cfg(target_os = "none")]
 mod audio;
@@ -134,6 +136,7 @@ mod view {
             SUSPEND | WAKE => {
                 let m = st();
                 m.asleep = msg == SUSPEND;
+                crate::display::set_suspended(m.asleep);
                 m.woke_at = if msg == WAKE { app::millis() | 1 } else { 0 };
                 0
             }
@@ -143,6 +146,7 @@ mod view {
             }
             DELETE => {
                 app::stop_app();
+                crate::display::set_suspended(false);
                 hold_face(false);
                 menu::lv::delete();
                 ui::delete();
@@ -184,6 +188,7 @@ mod view {
         }
         if m.asleep || (m.woke_at != 0 && app::millis().wrapping_sub(m.woke_at) < WAKE_KEY_MS) {
             m.asleep = false; // one key at most: a WAKE that never comes must not eat the button for good
+            crate::display::set_suspended(false);
             unsafe { *(data as *mut u8).add(4) = 1 };
             return;
         }
@@ -352,6 +357,7 @@ mod view {
         crate::lv::tick();
         let m = st();
         app::pause_tick();
+        crate::display::tick();
         motor::watchdog();
         svc::tick(app::running(), app::paused());
         crate::hr::tick(app::running(), app::paused());

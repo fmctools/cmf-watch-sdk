@@ -48,6 +48,7 @@ const FONT_NAMES: [&[u8; 3]; lvcmd::FONT_FILES as usize] = [
 const IDLE: u8 = 0;
 const PENDING: u8 = 1;
 const DONE: u8 = 2;
+const RUNNING: u8 = 3;
 static STATE: AtomicU8 = AtomicU8::new(IDLE);
 static REQ_PTR: AtomicU32 = AtomicU32::new(0);
 static REQ_LEN: AtomicU32 = AtomicU32::new(0);
@@ -136,9 +137,21 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         return E_ARG;
     }
     let sl = unsafe { core::slice::from_raw_parts(buf, len) };
+    if let Some(cmd) = crate::display::command(sl) {
+        if cmd != crate::display::Command::Open {
+            return crate::display::app_call(cmd, p as u32);
+        }
+        return match crate::display::can_open() {
+            Ok(()) => submit_ui(p, len, true),
+            Err(code) => code,
+        };
+    }
     // BLIT (docs/bitmap-assets.md): the pixels named by the record must be in the app block as well, like the
     // record itself. Handled on the app thread before LVGL so a canvas app can draw without a root.
     if let Some((px, x, y, w, h)) = lvcmd::blit(sl) {
+        if crate::display::active() {
+            return -16;
+        }
         let at = px as usize;
         let bytes = w as usize * h as usize * 2;
         if at < block || at - block > size || bytes > size - (at - block) {
@@ -185,10 +198,21 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         crate::media::bind(on, title, artist);
         return 0;
     }
+    submit_ui(p, len, false)
+}
+
+fn submit_ui(p: usize, len: usize, display_open: bool) -> i32 {
     REQ_PTR.store(p as u32, Ordering::Relaxed);
     REQ_LEN.store(len as u32, Ordering::Relaxed);
     STATE.store(PENDING, Ordering::Release);
     while STATE.load(Ordering::Acquire) != DONE {
+        // Suspend can stop the UI timer before it claims this request.
+        if display_open
+            && let Err(code) = crate::display::can_open()
+            && STATE.compare_exchange(PENDING, IDLE, Ordering::AcqRel, Ordering::Relaxed).is_ok()
+        {
+            return code;
+        }
         stock!(OS_SLEEP, fn(u32))(5);
     }
     let r = RESULT.load(Ordering::Relaxed);
@@ -198,14 +222,15 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
 
 /// UI tick: runs a pending batch. The app thread is blocked in `submit`, so the buffer holds still.
 pub fn tick() {
-    if STATE.load(Ordering::Acquire) != PENDING {
+    if STATE.compare_exchange(PENDING, RUNNING, Ordering::Acquire, Ordering::Relaxed).is_err() {
         return;
     }
-    let buf = unsafe {
-        core::slice::from_raw_parts(REQ_PTR.load(Ordering::Relaxed) as *const u8, REQ_LEN.load(Ordering::Relaxed) as usize)
-    };
+    let p = REQ_PTR.load(Ordering::Relaxed);
+    let buf = unsafe { core::slice::from_raw_parts(p as *const u8, REQ_LEN.load(Ordering::Relaxed) as usize) };
     // Storage runs on ui_service too: forced app stop cannot abort a filesystem operation midway.
-    let result = if wp2_core::storage::request(buf).is_some() {
+    let result = if crate::display::command(buf) == Some(crate::display::Command::Open) {
+        crate::display::open(p)
+    } else if wp2_core::storage::request(buf).is_some() {
         // the request lies in the app block (checked in submit): its response space is the app's to overwrite
         crate::storage::execute(unsafe { core::slice::from_raw_parts_mut(buf.as_ptr() as *mut u8, buf.len()) })
     } else if let Some(cmd) = lvcmd::file(buf) {
@@ -219,6 +244,9 @@ pub fn tick() {
 }
 
 fn run(buf: &[u8]) -> i32 {
+    if crate::display::active() {
+        return -16;
+    }
     if root().is_null() {
         st().table.reset();
     }

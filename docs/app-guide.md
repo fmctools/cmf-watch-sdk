@@ -335,9 +335,9 @@ screen. While direct mode is active, use the frame lease for drawing. UI batches
   Dropping an unpresented frame returns its lease. Dropping `Display` lets the app acquire a new handle
   without reallocating the buffers.
 - `frame.present()` consumes the lease and queues the frame. The UI thread synchronizes PSRAM, switches
-  the image source and runs the synchronous stock refresh, including the renderer wait. The old source
-  becomes writable after that refresh returns. This signals buffer ownership. Presentation timing at the
-  AMOLED panel is managed by the stock display driver.
+  the image source and waits for pending VG-Lite work. It then returns the old source to the app and runs
+  the synchronous stock refresh. If the early wait returns an error, the old source is released after the
+  refresh. The stock display driver manages presentation timing at the AMOLED panel.
 
 ### Bitmap assets
 
