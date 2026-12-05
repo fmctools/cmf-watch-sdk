@@ -3,10 +3,13 @@
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 pub mod adpcm;
+pub mod display;
 pub mod mic;
 pub mod lv;
 pub mod stock;
 pub mod storage;
+
+pub use display::{Display, DisplayError, Frame};
 
 pub const ABI: u16 = 1;
 pub const ABI_MINOR: u16 = 3;
@@ -191,9 +194,8 @@ impl Api {
     /// Draws a bitmap: `w * h` row-major RGB565 pixels at (x, y), clipped to the screen (docs/bitmap-assets.md).
     /// On a loader with bitmap assets and pixels inside the app block (a `static` or a generated bitmap) this is a
     /// single row-wise copy. Older loaders, the simulator, and pixels outside the app block fall back to the same
-    /// picture in spans of [`Api::rect`], so the call always draws. Returns `0`, or `-1` for a side outside 1..=466
-    /// or a `px` shorter than `w * h`. Canvas apps only: an LVGL screen replaces the framebuffer, so LVGL apps show
-    /// images with [`lv::Batch::set_image`] instead.
+    /// picture in spans of [`Api::rect`]. Returns `0`, `-1` for a side outside 1..=466 or a `px` shorter than
+    /// `w * h`, or `-16` while direct display is active. Canvas apps only: LVGL apps use [`lv::Batch::set_image`].
     pub fn pixels(&self, px: &[u16], x: i16, y: i16, w: u16, h: u16) -> i32 {
         if !(1..=466).contains(&w) || !(1..=466).contains(&h) || px.len() < usize::from(w) * usize::from(h) {
             return -1;
@@ -207,8 +209,9 @@ impl Api {
             buf[10..12].copy_from_slice(&y.to_le_bytes());
             buf[12..14].copy_from_slice(&w.to_le_bytes());
             buf[14..16].copy_from_slice(&h.to_le_bytes());
-            if (self.lv_submit)(buf.as_ptr(), buf.len()) == 0 {
-                return 0;
+            match (self.lv_submit)(buf.as_ptr(), buf.len()) {
+                rc @ (0 | -16) => return rc,
+                _ => {}
             }
         }
         // Fallback: merge equal neighbours into spans, one rect per span (fast path refused or absent)
@@ -645,7 +648,9 @@ pub fn api() -> Option<&'static Api> {
 }
 
 #[doc(hidden)]
-pub fn __start(api: &'static Api, main: fn(&'static Api) -> i32) -> i32 {
+/// # Safety
+/// `api` must be the table supplied by the loader or simulator. The SDK trusts its callbacks.
+pub unsafe fn __start(api: &'static Api, main: fn(&'static Api) -> i32) -> i32 {
     // the volatile read keeps WP2_ABI_MINOR in the linked image for the packager
     if api.abi != ABI || api.abi_minor < unsafe { core::ptr::read_volatile(&WP2_ABI_MINOR) } {
         return -2;
@@ -660,8 +665,8 @@ macro_rules! entry {
     ($main:path) => {
         #[unsafe(no_mangle)]
         #[unsafe(link_section = ".entry")]
-        pub extern "C" fn _start(api: &'static $crate::Api) -> i32 {
-            $crate::__start(api, $main)
+        pub unsafe extern "C" fn _start(api: &'static $crate::Api) -> i32 {
+            unsafe { $crate::__start(api, $main) }
         }
     };
 }
@@ -670,12 +675,12 @@ macro_rules! entry {
 #[macro_export]
 macro_rules! entry {
     ($main:path) => {
-        extern "C" fn _start(api: &'static $crate::Api) -> i32 {
-            $crate::__start(api, $main)
+        unsafe extern "C" fn _start(api: &'static $crate::Api) -> i32 {
+            unsafe { $crate::__start(api, $main) }
         }
         #[unsafe(export_name = "main")]
         extern "C" fn __wp2_sim_main() -> i32 {
-            $crate::__sim_run(_start)
+            unsafe { $crate::__sim_run(_start) }
         }
     };
 }
@@ -686,12 +691,15 @@ macro_rules! entry {
 extern crate std;
 
 /// Runs the app in the host simulator (`sim/`, linked by `scripts/sim`).
+///
+/// # Safety
+/// `start` must accept the simulator's API table.
 #[cfg(wp2_sim)]
 #[doc(hidden)]
-pub fn __sim_run(start: extern "C" fn(&'static Api) -> i32) -> i32 {
+pub unsafe fn __sim_run(start: unsafe extern "C" fn(&'static Api) -> i32) -> i32 {
     #[link(name = "wp2_sim")]
     unsafe extern "C" {
-        fn wp2_sim_run(start: extern "C" fn(&'static Api) -> i32) -> i32;
+        fn wp2_sim_run(start: unsafe extern "C" fn(&'static Api) -> i32) -> i32;
     }
     // like the panic handler below: motor off, exit(-1)
     std::panic::set_hook(std::boxed::Box::new(|info| {
@@ -880,18 +888,45 @@ mod tests {
     }
 
     #[test]
-    fn runs_on_same_major_and_newer_minor() {
-        assert_eq!(__start(table(ABI, ABI_MINOR + 1), app), 7);
+    fn starts_and_probes_display_on_compatible_abi() {
+        assert_eq!(unsafe { __start(table(ABI, ABI_MINOR + 1), app) }, 7);
+        display_probes_the_loader_even_with_abi_1_3();
     }
 
     #[test]
     fn rejects_other_major() {
-        assert_eq!(__start(table(ABI + 1, ABI_MINOR), app), -2);
+        assert_eq!(unsafe { __start(table(ABI + 1, ABI_MINOR), app) }, -2);
     }
 
     #[test]
     fn rejects_older_minor() {
-        assert_eq!(__start(table(ABI, ABI_MINOR - 1), app), -2);
+        assert_eq!(unsafe { __start(table(ABI, ABI_MINOR - 1), app) }, -2);
+    }
+
+    fn display_probes_the_loader_even_with_abi_1_3() {
+        extern "C" fn no_display(buf: *const u8, len: usize) -> i32 {
+            let record = unsafe { core::slice::from_raw_parts(buf, len) };
+            if record == [0x1c, 8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0] {
+                -22
+            } else {
+                -5
+            }
+        }
+
+        assert!(matches!(table(ABI, 1).display(), Err(DisplayError::Unsupported)));
+        assert!(matches!(table(ABI, 3).display(), Err(DisplayError::Unsupported)));
+        let api = table(ABI, 3);
+        api.lv_submit = no_display;
+        let result = unsafe {
+            __start(api, |api| {
+                // A failed probe must release the SDK's exclusive handle.
+                for _ in 0..2 {
+                    assert!(matches!(api.display(), Err(DisplayError::Unsupported)));
+                }
+                0
+            })
+        };
+        assert_eq!(result, 0);
     }
 
     extern "C" fn sensor(buf: *const u8, len: usize) -> i32 {

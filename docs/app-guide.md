@@ -296,8 +296,8 @@ maps the font table.
 - Measured in the emulator (not hardware; `tests/test_demo_e2e.py` prints it): agent-glow with dirty redraws
   flushes ~255 KB per frame (58 % of full) and draws a frame in 16–25 ms of its 33 ms. On the watch it looks nearly
   smooth. There are no hardware frame timings yet.
-- There is no double buffering. LVGL can read the buffer while the app draws, so draw a frame quickly and `show`
-  right after.
+- Drawing through `rect`, `text`, `pixels` and `show` uses one buffer. LVGL can read it while the app draws.
+  Use the direct display below to render full frames into a separate back buffer.
 
 ## 3. API reference
 
@@ -313,6 +313,31 @@ inside the app (there is no wrapper). `cmf_wp2_app::api()` returns `Some(&Api)` 
 | `text(x: i16, y: i16, text: &str, rgb565: u16)` | Top-left of the first 16×16 cell at (x, y). Draws only the glyph pixels (transparent background): clear the area first with `rect`. ASCII and Cyrillic `А–я`, `Ё`, `ё` have glyphs; any other char and every invalid UTF-8 byte draws one `?` cell (`fw/wp2-core/src/gfx.rs`). **At most 64 bytes per call** (`TEXT_MAX`, `fw/wp2-loader/src/app.rs`): longer text is cut silently, which is 32 Cyrillic chars. No wrapping, no width query: width = 16 × chars |
 | `pixels(px: &[u16], x: i16, y: i16, w: u16, h: u16)` | Draws `w * h` row-major RGB565 pixels at (x, y), clipped like `rect`; `0`, or `-1` for a side outside 1..=466 or a short `px` (docs/bitmap-assets.md). One copy on a loader with bitmaps; on an older loader or the simulator the same picture falls back to spans of `rect` |
 | `show()` | Publishes what was drawn since the last `show` (see "What is slow"). Without it nothing is guaranteed to reach the panel. While paused the box stays pending and the loader repaints everything on resume |
+
+### Direct display
+
+On a Watch Pro 2 loader with direct display support, `api.display()` opens an exclusive handle to two
+466×466 RGB565 buffers. The ABI remains 1.3. Older loaders, Watch 3 Pro and the desktop simulator return
+`DisplayError::Unsupported`. The loader allocates the extra 434,312-byte PSRAM buffer on demand and frees it
+when the app exits. The direct mode lasts for the run, like the LVGL UI mode. Open it before creating an LVGL
+screen. While direct mode is active, use the frame lease for drawing. UI batches and `pixels` return
+`-16`, and `rect`, `text` and `show` have no effect. Other loader services stay available.
+
+- If `api.display()` returns `DisplayError::Paused`, retry from the event loop with a finite timeout.
+  After a successful open, screen suspend and wake send `PAUSE` and `RESUME` for drawing. Vibration
+  and host messaging follow their usual rules while the screen is suspended.
+- `display.acquire()` waits for a writable frame without consuming input events. `try_acquire()` returns
+  `Ok(None)` while a queued frame still owns the other buffer. Both can return `DisplayError::Paused`
+  when the app is covered or the screen is suspended. Handle `PAUSE`, `RESUME` and `BUTTON` in the
+  normal event loop.
+- `frame.pixels()` contains `stride() * height()` pixels in row order, with stride measured in pixels.
+  Render the entire frame. The first back buffer starts black, and a reused buffer retains earlier contents.
+  Dropping an unpresented frame returns its lease. Dropping `Display` lets the app acquire a new handle
+  without reallocating the buffers.
+- `frame.present()` consumes the lease and queues the frame. The UI thread synchronizes PSRAM, switches
+  the image source and runs the synchronous stock refresh, including the renderer wait. The old source
+  becomes writable after that refresh returns. This signals buffer ownership. Presentation timing at the
+  AMOLED panel is managed by the stock display driver.
 
 ### Bitmap assets
 
