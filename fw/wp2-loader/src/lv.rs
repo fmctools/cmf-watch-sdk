@@ -137,6 +137,9 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
     }
     let sl = unsafe { core::slice::from_raw_parts(buf, len) };
     if sl.first() == Some(&wp2_core::memory::OP) {
+        #[cfg(feature = "wp3")]
+        return -95;
+        #[cfg(not(feature = "wp3"))]
         return match wp2_core::memory::request(sl) {
             Some(command) => crate::memory::execute(command, p as u32),
             None => -22,

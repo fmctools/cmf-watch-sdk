@@ -531,14 +531,16 @@ clock) and, while the app holds the GPS, its strength in three bars. LVGL object
 (`fw/wp2-loader/src/status.rs`): the app's pixels are never touched and touches go through. It sits centred at
 y = 4, about 72 px wide; apps keep their titles clear of it. Refreshed every 500 ms.
 
-## Memory service v1 (loader only)
+## Memory service v1 (Watch Pro 2 loader)
 
 The loader grants one zeroed, 64-byte-aligned arena per running app from the shared RES/FB
 heap. It remains valid through pause and resume. Release or app unload returns it to the
 heap. An app that drops its arena may request another one. The loader preserves at least
 1 MiB free in total and a 640 KiB contiguous block at admission, including on later loader
-heap allocations while the arena is held. These thresholds are loader policy. The grant
-is conservative about fragmentation and reflects the heap at the point of admission.
+heap allocations while the arena is held. The loader budgets one contiguous reserve
+and checks the actual free blocks after a split, rolling back a grant that violates it.
+These thresholds are loader policy. The Watch 3 Pro loader answers `-95` while its
+memory reserve is unverified.
 
 A standalone `lv_submit` record in the writable app image is 24 bytes. Its first eight bytes
 are `[0x1D, 20, 0, 0, op, 1, 0, 0]`, followed by four little-endian `u32` words.
@@ -558,7 +560,7 @@ checks the token before freeing. STATS returns zero grantable bytes while an are
 The SDK derives `has_arena` from the fourth word. The snapshot is advisory and TAKE checks
 again before mutating the heap.
 
-Errors are `-22` for malformed records or stale releases, `-12` when the minimum cannot
-fit while preserving the stock reserve, `-16` while the arena is already held, and `-5`
-for invalid heap metadata. The SDK maps an unknown CAPS command on an older loader to
-`MemoryError::Unsupported`.
+Errors are `-95` for an unsupported backend, `-22` for malformed records or stale releases,
+`-12` when the minimum cannot fit while preserving the stock reserve, `-16` while the arena
+is already held, and `-5` for invalid heap metadata. The SDK maps an unknown CAPS command
+on an older loader to `MemoryError::Unsupported`.

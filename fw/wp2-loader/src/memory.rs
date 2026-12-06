@@ -46,7 +46,9 @@ fn alloc(ty: u32, min: u32, preferred: u32, align: u32) -> Result<(*mut u8, u32)
     if len == 0 || len < min {
         return Err(E_NOMEM);
     }
-    let ptr = port::alloc(HEAP_MODEL, ty, len, align);
+    // The guarded snapshot and offer already check both fit conditions and
+    // include the allocator's slack. Only the actual remainder needs a walk.
+    let ptr = unsafe { port::alloc_unchecked(HEAP_MODEL, ty, len, align) };
     if ptr.is_null() {
         return Err(E_NOMEM);
     }

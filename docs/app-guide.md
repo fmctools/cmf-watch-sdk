@@ -274,7 +274,7 @@ fn rgb(r: u32, g: u32, b: u32) -> u16 {
 ### Memory
 
 `cmf_wp2_app::memory::Memory::open(api)` probes for the memory service. Handle
-`MemoryError::Unsupported` when running against an older loader. An app can hold one arena at
+`MemoryError::Unsupported` when the loader lacks the service. An app can hold one arena at
 a time. It is zeroed, aligned to 64 bytes, and available until dropped or the app is unloaded.
 
 ```rust

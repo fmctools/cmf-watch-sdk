@@ -249,6 +249,14 @@ mod target {
         if steps > MAX_STEPS || !ok {
             return core::ptr::null_mut();
         }
+        unsafe { alloc_unchecked(m, ty, size, align) }
+    }
+
+    /// # Safety
+    /// The caller must hold the stock heap's guard and have verified that the
+    /// request, including allocator overhead, fits both the total free space
+    /// and one free block. The model, heap type and alignment must be valid.
+    pub unsafe fn alloc_unchecked(m: &Model, ty: u32, size: u32, align: u32) -> *mut u8 {
         let f: extern "C" fn(u32, u32, u32, *const u8) -> *mut u8 =
             unsafe { transmute(m.ui_mem_aligned_alloc as usize) };
         f(ty, align, size, b"wp2\0".as_ptr())

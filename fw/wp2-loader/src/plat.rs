@@ -23,6 +23,7 @@ pub mod heap {
     pub use wp2_core::heap::{FB, RES};
 
     pub fn alloc(ty: u32, size: u32, align: u32) -> *mut u8 {
+        #[cfg(not(feature = "wp3"))]
         if let Some(ptr) = crate::memory::alloc_while_active(ty, size, align) {
             return ptr;
         }

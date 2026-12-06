@@ -59,13 +59,13 @@ impl HeapSnapshot {
     }
 
     pub fn grantable(&self, align: u32) -> u32 {
-        // With two reserve-sized holes, an allocation can affect at most one.
-        // Otherwise preserve enough space in the largest hole for the reserve
-        // even if alignment splits what is left into two separate fragments.
+        // An allocation touches one hole. If only the largest hole meets
+        // the stock floor, budget for its remaining space to meet it again.
+        // The loader checks the actual largest hole after JHeap splits it.
         let room = if self.second_largest >= STOCK_MIN_LARGEST {
             self.largest
         } else {
-            self.largest.saturating_sub(2 * STOCK_MIN_LARGEST)
+            self.largest.saturating_sub(STOCK_MIN_LARGEST)
         };
         room.min(self.free.saturating_sub(STOCK_MIN_FREE))
             .saturating_sub(SLACK.saturating_add(align))
@@ -77,14 +77,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_single_large_hole_preserves_the_reserve_even_after_a_split() {
+    fn a_single_large_hole_respects_the_total_free_floor() {
         let extra = SLACK + ALIGN;
         let heap = HeapSnapshot {
-            free: 2 * STOCK_MIN_LARGEST + 32 * 1024 + extra,
-            largest: 2 * STOCK_MIN_LARGEST + 32 * 1024 + extra,
+            free: STOCK_MIN_FREE + 32 * 1024 + extra,
+            largest: STOCK_MIN_FREE + 32 * 1024 + extra,
             second_largest: 0,
         };
         assert_eq!(heap.grantable(ALIGN), 32 * 1024);
+    }
+
+    #[test]
+    fn fragmentation_limits_the_offer_without_reserving_the_largest_hole_twice() {
+        // Free holes of 1152, 512 and 128 KiB. Only the first can hold the
+        // stock's large allocation. The other holes still count toward free.
+        let heap = HeapSnapshot {
+            free: (1152 + 512 + 128) * 1024,
+            largest: 1152 * 1024,
+            second_largest: 512 * 1024,
+        };
+        assert_eq!(heap.grantable(ALIGN), 512 * 1024 - SLACK - ALIGN);
+    }
+
+    #[test]
+    fn an_alignment_split_must_still_leave_one_reserve_sized_hole() {
+        let heap = HeapSnapshot {
+            free: 1408 * 1024,
+            largest: 512 * 1024,
+            second_largest: 512 * 1024,
+        };
+        assert!(!heap.keeps_stock_reserve());
+        assert_eq!(heap.grantable(ALIGN), 0);
     }
 
     #[test]
