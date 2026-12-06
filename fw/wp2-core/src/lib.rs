@@ -11,6 +11,7 @@ pub mod gfx;
 pub mod gps;
 pub mod heart;
 pub mod heap;
+pub mod memory;
 pub mod layout;
 pub mod lvcmd;
 pub mod model;

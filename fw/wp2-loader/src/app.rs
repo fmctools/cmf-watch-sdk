@@ -124,6 +124,7 @@ pub fn stop_app() {
     // LVGL keeps no object, callback or font of the app once its block is gone
     crate::storage::stop();
     lv::teardown();
+    crate::memory::stop();
     crate::menu::lv::clear_app_icons();
     let ram = stub_ram();
     unsafe { heap::free(RES, ram.app_block as *mut u8) };

@@ -8,11 +8,39 @@
 #[cfg(not(feature = "wp3"))]
 pub use wp2_core::layout::stub_ram;
 #[cfg(not(feature = "wp3"))]
-pub use wp2_core::{fs, heap, load, stock};
+pub use wp2_core::{fs, load, stock};
 #[cfg(not(feature = "wp3"))]
 pub use wp2_core::chan::{listening, session_word};
 #[cfg(not(feature = "wp3"))]
 pub use wp2_core::events::{map_key, popup_covers};
+
+#[cfg(not(feature = "wp3"))]
+pub const HEAP_MODEL: &wp2_core::model::Model = &wp2_core::model::WP2;
+#[cfg(feature = "wp3")]
+pub const HEAP_MODEL: &wp2_core::model::Model = &wp2_core::model::WP3;
+
+pub mod heap {
+    pub use wp2_core::heap::{FB, RES};
+
+    pub fn alloc(ty: u32, size: u32, align: u32) -> *mut u8 {
+        if let Some(ptr) = crate::memory::alloc_while_active(ty, size, align) {
+            return ptr;
+        }
+        #[cfg(not(feature = "wp3"))]
+        return wp2_core::heap::alloc(ty, size, align);
+        #[cfg(feature = "wp3")]
+        return wp2_core::port::alloc(super::HEAP_MODEL, ty, size, align);
+    }
+
+    /// # Safety
+    /// `p` is null or a block of type `ty` from `alloc` or the stock loader.
+    pub unsafe fn free(ty: u32, p: *mut u8) {
+        #[cfg(not(feature = "wp3"))]
+        unsafe { wp2_core::heap::free(ty, p) };
+        #[cfg(feature = "wp3")]
+        unsafe { wp2_core::port::free(super::HEAP_MODEL, ty, p) };
+    }
+}
 
 #[cfg(not(feature = "wp3"))]
 pub mod view {
@@ -304,21 +332,6 @@ mod wp3 {
         }
         pub fn read_exact(file: &mut File, buf: &mut [u8]) -> bool {
             port::read_exact(M, file, buf)
-        }
-    }
-
-    pub mod heap {
-        use super::M;
-        pub use wp2_core::heap::{FB, RES};
-
-        pub fn alloc(ty: u32, size: u32, align: u32) -> *mut u8 {
-            wp2_core::port::alloc(M, ty, size, align)
-        }
-
-        /// # Safety
-        /// `p` is NULL or a block of type `ty` from `alloc`.
-        pub unsafe fn free(ty: u32, p: *mut u8) {
-            unsafe { wp2_core::port::free(M, ty, p) }
         }
     }
 

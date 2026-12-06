@@ -7,6 +7,7 @@ pub mod mic;
 pub mod lv;
 pub mod stock;
 pub mod storage;
+pub mod memory;
 
 pub const ABI: u16 = 1;
 pub const ABI_MINOR: u16 = 3;

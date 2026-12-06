@@ -9,6 +9,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU8, Ordering};
 use wp2_core::events::{Event, MEDIA};
 use wp2_core::lvcmd;
 use crate::plat::stock::*;
+use crate::plat::heap::{self, RES};
 
 const E_NODEV: i32 = -19;
 const POLL_MS: u32 = 1000;
@@ -38,7 +39,7 @@ static NONE: [u32; 1] = [0];
 pub fn get(prop: u32) -> &'static [u32] {
     unsafe {
         if OUT.is_null() {
-            OUT = wp2_core::heap::alloc(wp2_core::heap::RES, 512, 4).cast();
+            OUT = heap::alloc(RES, 512, 4).cast();
         }
         let Some(out) = OUT.as_mut() else { return &NONE };
         out[0] = 0;
@@ -142,7 +143,7 @@ pub fn tick(running: bool, paused: bool) { #[cfg(feature = "wp3")] return;
 pub fn release() {
     unsafe {
         let p = core::mem::replace(&mut *addr_of_mut!(OUT), core::ptr::null_mut());
-        wp2_core::heap::free(wp2_core::heap::RES, p.cast());
+        heap::free(RES, p.cast());
     }
 }
 

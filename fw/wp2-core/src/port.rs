@@ -179,6 +179,50 @@ mod target {
         }
     }
 
+    pub fn with_heap_lock<T>(f: impl FnOnce() -> T) -> T {
+        let _guard = Basepri::raise();
+        f()
+    }
+
+    /// # Safety
+    /// The caller holds the stock heap's BASEPRI guard for the entire walk.
+    pub unsafe fn heap_snapshot(m: &Model) -> Result<crate::memory::HeapSnapshot, i32> {
+        let free = unsafe { *((m.heap + m.heap_free) as *const u32) };
+        if free > m.stub_ram - m.heap_base {
+            return Err(E_IO);
+        }
+        let mut node = unsafe { *((m.heap + m.heap_free_list) as *const u32) };
+        let mut heap = crate::memory::HeapSnapshot { free, ..Default::default() };
+        let mut sum = 0;
+        let mut end = m.heap_base;
+        for _ in 0..MAX_STEPS {
+            if node == 0 {
+                return if sum == free { Ok(heap) } else { Err(E_IO) };
+            }
+            if node & 3 != 0 || node < end || node > m.stub_ram - 8 {
+                return Err(E_IO);
+            }
+            let size = unsafe { *((node + 4) as *const u32) } & 0xFF_FFFF;
+            let next = unsafe { *(node as *const u32) };
+            if size == 0 && next == 0 {
+                return if sum == free { Ok(heap) } else { Err(E_IO) };
+            }
+            if size < 8 || size > m.stub_ram - node {
+                return Err(E_IO);
+            }
+            end = node + size;
+            sum += size;
+            if size >= heap.largest {
+                heap.second_largest = heap.largest;
+                heap.largest = size;
+            } else {
+                heap.second_largest = heap.second_largest.max(size);
+            }
+            node = next;
+        }
+        Err(E_IO)
+    }
+
     pub fn alloc(m: &Model, ty: u32, size: u32, align: u32) -> *mut u8 {
         let limit = stub_ram(m).alloc_limit;
         if limit != 0 && size > limit {

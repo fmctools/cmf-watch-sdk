@@ -136,6 +136,12 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         return E_ARG;
     }
     let sl = unsafe { core::slice::from_raw_parts(buf, len) };
+    if sl.first() == Some(&wp2_core::memory::OP) {
+        return match wp2_core::memory::request(sl) {
+            Some(command) => crate::memory::execute(command, p as u32),
+            None => -22,
+        };
+    }
     // BLIT (docs/bitmap-assets.md): the pixels named by the record must be in the app block as well, like the
     // record itself. Handled on the app thread before LVGL so a canvas app can draw without a root.
     if let Some((px, x, y, w, h)) = lvcmd::blit(sl) {
