@@ -192,7 +192,7 @@ mod target {
             return Err(E_IO);
         }
         let mut node = unsafe { *((m.heap + m.heap_free_list) as *const u32) };
-        let mut heap = crate::memory::HeapSnapshot { free, ..Default::default() };
+        let mut heap = crate::memory::HeapSnapshot::new(free);
         let mut sum = 0;
         let mut end = m.heap_base;
         for _ in 0..MAX_STEPS {
@@ -212,12 +212,7 @@ mod target {
             }
             end = node + size;
             sum += size;
-            if size >= heap.largest {
-                heap.second_largest = heap.largest;
-                heap.largest = size;
-            } else {
-                heap.second_largest = heap.second_largest.max(size);
-            }
+            heap.record_block(size);
             node = next;
         }
         Err(E_IO)

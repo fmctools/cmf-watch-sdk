@@ -537,8 +537,8 @@ The loader grants one zeroed, 64-byte-aligned arena per running app from the sha
 heap. It remains valid through pause and resume. Release or app unload returns it to the
 heap. An app that drops its arena may request another one. The loader preserves at least
 1 MiB free in total and a 640 KiB contiguous block at admission, including on later loader
-heap allocations while the arena is held. The loader budgets one contiguous reserve
-and checks the actual free blocks after a split, rolling back a grant that violates it.
+heap allocations while the arena is held. The loader accounts for JHeap's search order,
+then checks the actual free blocks after a split and rolls back a grant that violates the reserve.
 These thresholds are loader policy. The Watch 3 Pro loader answers `-95` while its
 memory reserve is unverified.
 

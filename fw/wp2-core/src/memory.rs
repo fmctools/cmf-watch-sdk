@@ -12,6 +12,9 @@ pub const PAYLOAD: u8 = (RECORD_LEN - 4) as u8;
 pub const STOCK_MIN_FREE: u32 = 1024 * 1024;
 pub const STOCK_MIN_LARGEST: u32 = 640 * 1024;
 
+// JHeap searches for this exact payload from the end of the free list.
+const FRAMEBUFFER_BYTES: u32 = (crate::gfx::W * crate::gfx::H * 2) as u32;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Caps,
@@ -50,25 +53,61 @@ pub fn request(buf: &[u8]) -> Option<Command> {
 pub struct HeapSnapshot {
     pub free: u32,
     pub largest: u32,
-    pub second_largest: u32,
+    stock_blocks: u32,
+    largest_before_stock: u32,
+    largest_after_stock: u32,
 }
 
 impl HeapSnapshot {
+    pub fn new(free: u32) -> Self {
+        Self {
+            free,
+            ..Self::default()
+        }
+    }
+
+    /// Record a free block in the order JHeap searches the list.
+    pub fn record_block(&mut self, size: u32) {
+        self.largest = self.largest.max(size);
+        if size >= STOCK_MIN_LARGEST {
+            self.stock_blocks += 1;
+        } else if self.stock_blocks == 0 {
+            self.largest_before_stock = self.largest_before_stock.max(size);
+        } else {
+            self.largest_after_stock = self.largest_after_stock.max(size);
+        }
+    }
+
     pub fn keeps_stock_reserve(&self) -> bool {
         self.free >= STOCK_MIN_FREE && self.largest >= STOCK_MIN_LARGEST
     }
 
-    pub fn grantable(&self, align: u32) -> u32 {
-        // An allocation touches one hole. If only the largest hole meets
-        // the stock floor, budget for its remaining space to meet it again.
-        // The loader checks the actual largest hole after JHeap splits it.
-        let room = if self.second_largest >= STOCK_MIN_LARGEST {
-            self.largest
+    pub fn grantable(&self, max_bytes: u32, align: u32) -> u32 {
+        let overhead = SLACK.saturating_add(align);
+        let free_room = self.free.saturating_sub(STOCK_MIN_FREE).saturating_sub(overhead);
+        let budget = max_bytes.min(free_room);
+        match self.stock_blocks {
+            0 => return 0,
+            1 => {}
+            _ => return budget.min(self.largest.saturating_sub(overhead)),
+        }
+
+        // With a single reserve-sized block, first fit can use an earlier
+        // hole, or split the reserve block while leaving enough of it free.
+        let reserve_room = self.largest - STOCK_MIN_LARGEST;
+        let earlier_room = reserve_room.max(self.largest_before_stock);
+        let first_fit = budget.min(earlier_room.saturating_sub(overhead));
+        if budget < FRAMEBUFFER_BYTES || first_fit > FRAMEBUFFER_BYTES {
+            return first_fit;
+        }
+
+        // The exact framebuffer size uses the last fitting block instead.
+        let last_fit = reserve_room.max(self.largest_after_stock).saturating_sub(overhead);
+        if last_fit >= FRAMEBUFFER_BYTES {
+            FRAMEBUFFER_BYTES
         } else {
-            self.largest.saturating_sub(STOCK_MIN_LARGEST)
-        };
-        room.min(self.free.saturating_sub(STOCK_MIN_FREE))
-            .saturating_sub(SLACK.saturating_add(align))
+            first_fit.min(FRAMEBUFFER_BYTES - 1)
+        }
     }
 }
 
@@ -76,51 +115,70 @@ impl HeapSnapshot {
 mod tests {
     use super::*;
 
+    fn snapshot(blocks: &[u32]) -> HeapSnapshot {
+        let mut heap = HeapSnapshot::new(blocks.iter().sum());
+        for &size in blocks {
+            heap.record_block(size);
+        }
+        heap
+    }
+
     #[test]
     fn a_single_large_hole_respects_the_total_free_floor() {
         let extra = SLACK + ALIGN;
-        let heap = HeapSnapshot {
-            free: STOCK_MIN_FREE + 32 * 1024 + extra,
-            largest: STOCK_MIN_FREE + 32 * 1024 + extra,
-            second_largest: 0,
-        };
-        assert_eq!(heap.grantable(ALIGN), 32 * 1024);
+        let heap = snapshot(&[STOCK_MIN_FREE + 32 * 1024 + extra]);
+        assert_eq!(heap.grantable(u32::MAX, ALIGN), 32 * 1024);
     }
 
     #[test]
     fn fragmentation_limits_the_offer_without_reserving_the_largest_hole_twice() {
         // Free holes of 1152, 512 and 128 KiB. Only the first can hold the
         // stock's large allocation. The other holes still count toward free.
-        let heap = HeapSnapshot {
-            free: (1152 + 512 + 128) * 1024,
-            largest: 1152 * 1024,
-            second_largest: 512 * 1024,
-        };
-        assert_eq!(heap.grantable(ALIGN), 512 * 1024 - SLACK - ALIGN);
+        let heap = snapshot(&[1152 * 1024, 512 * 1024, 128 * 1024]);
+        assert_eq!(heap.grantable(u32::MAX, ALIGN), 512 * 1024 - SLACK - ALIGN);
     }
 
     #[test]
-    fn an_alignment_split_must_still_leave_one_reserve_sized_hole() {
-        let heap = HeapSnapshot {
-            free: 1408 * 1024,
-            largest: 512 * 1024,
-            second_largest: 512 * 1024,
-        };
+    fn fragmentation_can_leave_an_earlier_hole_available_for_the_arena() {
+        let (small, reserve) = (600 * 1024, 660 * 1024);
+        let heap = snapshot(&[small, reserve]);
+        assert_eq!(
+            heap.grantable(u32::MAX, ALIGN),
+            (600 + 660 - 1024) * 1024 - SLACK - ALIGN
+        );
+        assert_eq!(heap.grantable(128 * 1024, ALIGN), 128 * 1024);
+
+        let reversed = snapshot(&[reserve, small]);
+        assert_eq!(
+            reversed.grantable(128 * 1024, ALIGN),
+            20 * 1024 - SLACK - ALIGN
+        );
+    }
+
+    #[test]
+    fn exact_framebuffer_size_uses_the_later_hole() {
+        let early = snapshot(&[600 * 1024, 660 * 1024, 256 * 1024]);
+        assert_eq!(early.grantable(FRAMEBUFFER_BYTES, ALIGN), FRAMEBUFFER_BYTES - 1);
+        assert_eq!(early.grantable(FRAMEBUFFER_BYTES + 1, ALIGN), FRAMEBUFFER_BYTES + 1);
+
+        let late = snapshot(&[256 * 1024, 660 * 1024, 600 * 1024]);
+        assert_eq!(late.grantable(FRAMEBUFFER_BYTES, ALIGN), FRAMEBUFFER_BYTES);
+    }
+
+    #[test]
+    fn total_free_alone_cannot_cover_the_reserve() {
+        let heap = snapshot(&[512 * 1024, 512 * 1024, 384 * 1024]);
         assert!(!heap.keeps_stock_reserve());
-        assert_eq!(heap.grantable(ALIGN), 0);
+        assert_eq!(heap.grantable(u32::MAX, ALIGN), 0);
     }
 
     #[test]
     fn with_two_large_holes_the_total_free_floor_can_be_the_limit() {
         let extra = SLACK + ALIGN;
-        let mut heap = HeapSnapshot {
-            free: 2 * STOCK_MIN_LARGEST,
-            largest: STOCK_MIN_LARGEST,
-            second_largest: STOCK_MIN_LARGEST,
-        };
-        assert_eq!(heap.grantable(ALIGN), heap.free - STOCK_MIN_FREE - extra);
-        heap.second_largest -= 1;
-        assert_eq!(heap.grantable(ALIGN), 0);
+        let heap = snapshot(&[STOCK_MIN_LARGEST; 2]);
+        assert_eq!(heap.grantable(u32::MAX, ALIGN), heap.free - STOCK_MIN_FREE - extra);
+        let heap = snapshot(&[STOCK_MIN_LARGEST, STOCK_MIN_LARGEST - 1]);
+        assert_eq!(heap.grantable(u32::MAX, ALIGN), 0);
     }
 
     #[test]

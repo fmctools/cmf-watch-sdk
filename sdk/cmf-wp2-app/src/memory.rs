@@ -64,8 +64,8 @@ pub struct Arena<'app> {
 
 impl<'app> Memory<'app> {
     pub fn open(api: &'app Api) -> Result<Self, MemoryError> {
-        // Only __start installs a trusted API. In particular, a caller-built
-        // table must not be able to supply a pointer later used as a safe slice.
+        // __start is the unsafe boundary that vouches for the loader's table.
+        // Only that table can supply pointers for the arena's safe slices.
         if api.abi_minor < 2 || !crate::api().is_some_and(|active| core::ptr::eq(api, active)) {
             return Err(MemoryError::Unsupported);
         }
@@ -182,6 +182,12 @@ impl Drop for Arena<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_a_caller_built_api() {
+        let api = crate::tests::table(crate::ABI, crate::ABI_MINOR);
+        assert!(matches!(Memory::open(api), Err(MemoryError::Unsupported)));
+    }
 
     #[test]
     fn distinguishes_no_headroom_from_a_live_arena() {

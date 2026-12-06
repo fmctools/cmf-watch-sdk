@@ -42,7 +42,7 @@ impl Arena {
 // the app's reserve policy or the existing stock allocator fit check.
 fn alloc(ty: u32, min: u32, preferred: u32, align: u32) -> Result<(*mut u8, u32), i32> {
     let heap = unsafe { heap_snapshot(HEAP_MODEL) }?;
-    let len = preferred.min(grantable(&heap, align));
+    let len = grantable(&heap, preferred, align);
     if len == 0 || len < min {
         return Err(E_NOMEM);
     }
@@ -61,14 +61,14 @@ fn alloc(ty: u32, min: u32, preferred: u32, align: u32) -> Result<(*mut u8, u32)
     }
 }
 
-fn grantable(heap: &HeapSnapshot, align: u32) -> u32 {
-    let limit = heap.grantable(align);
+fn grantable(heap: &HeapSnapshot, max_bytes: u32, align: u32) -> u32 {
     let injected = crate::plat::stub_ram().alloc_limit;
-    if injected == 0 {
-        limit
+    let cap = if injected == 0 {
+        max_bytes
     } else {
-        limit.min(injected)
-    }
+        max_bytes.min(injected)
+    };
+    heap.grantable(cap, align)
 }
 
 // Later allocations by loader services must preserve the same stock reserve
@@ -92,7 +92,7 @@ pub fn execute(command: Command, request: u32) -> i32 {
             let heap = unsafe { heap_snapshot(HEAP_MODEL) }?;
             let len = arena().len;
             let offer = if len == 0 {
-                grantable(&heap, memory::ALIGN)
+                grantable(&heap, u32::MAX, memory::ALIGN)
             } else {
                 0
             };

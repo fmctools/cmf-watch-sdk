@@ -58,7 +58,7 @@ static API: Api = Api {
     own_back,
 };
 
-type Entry = extern "C" fn(*const Api) -> i32;
+type Entry = unsafe extern "C" fn(*const Api) -> i32;
 type ThreadFn = extern "C" fn(u32, *const Api, u32);
 
 pub fn running() -> bool {
@@ -168,7 +168,8 @@ pub fn paused() -> bool {
 
 extern "C" fn app_thread(entry: u32, api: *const Api, _: u32) {
     let entry: Entry = unsafe { core::mem::transmute(entry as usize) };
-    let code = entry(api);
+    // SAFETY: launch passes the loader's API to the loaded app's entry point.
+    let code = unsafe { entry(api) };
     park(code)
 }
 
