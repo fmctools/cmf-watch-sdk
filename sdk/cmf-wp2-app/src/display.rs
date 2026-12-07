@@ -135,15 +135,10 @@ impl Frame<'_> {
         usize::from(self.api.height)
     }
 
-    /// Row stride measured in pixels.
-    pub fn stride(&self) -> usize {
-        self.width()
-    }
-
-    /// Writable RGB565 pixels. Draw the whole frame. The buffer may contain an
-    /// earlier frame from this run.
+    /// Writable RGB565 pixels in row order, with no padding between rows.
+    /// Draw the whole frame. The buffer may contain an earlier frame from this run.
     pub fn pixels(&mut self) -> &mut [u16] {
-        let len = self.stride() * self.height();
+        let len = self.width() * self.height();
         // The loader has leased an initialized back buffer. The borrow cannot
         // outlive this Frame or overlap a presentation of it.
         unsafe { core::slice::from_raw_parts_mut(self.pixels.as_ptr(), len) }

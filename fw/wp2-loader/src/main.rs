@@ -111,6 +111,8 @@ mod view {
             PRELOAD => ui::preload(view_id),
             LAYOUT => {
                 let scr = ui::layout(data, input_cb, tick);
+                #[cfg(not(feature = "wp3"))]
+                crate::display::set_view(view_id);
                 let m = st();
                 m.scr = scr;
                 m.entries = menu::scan();
@@ -142,6 +144,11 @@ mod view {
             }
             KEY => {
                 key(data);
+                0
+            }
+            #[cfg(not(feature = "wp3"))]
+            crate::display::FRAME_READY_MSG => {
+                crate::display::on_frame_message();
                 0
             }
             DELETE => {

@@ -330,14 +330,14 @@ screen. While direct mode is active, use the frame lease for drawing. UI batches
   `Ok(None)` while a queued frame still owns the other buffer. Both can return `DisplayError::Paused`
   when the app is covered or the screen is suspended. Handle `PAUSE`, `RESUME` and `BUTTON` in the
   normal event loop.
-- `frame.pixels()` contains `stride() * height()` pixels in row order, with stride measured in pixels.
+- `frame.pixels()` contains `width() * height()` pixels in row order, with no padding between rows.
   Render the entire frame. The first back buffer starts black, and a reused buffer retains earlier contents.
   Dropping an unpresented frame returns its lease. Dropping `Display` lets the app acquire a new handle
   without reallocating the buffers.
-- `frame.present()` consumes the lease and queues the frame. The UI thread synchronizes PSRAM, switches
-  the image source and waits for pending VG-Lite work. It then returns the old source to the app and runs
-  the synchronous stock refresh. If the early wait returns an error, the old source is released after the
-  refresh. The stock display driver manages presentation timing at the AMOLED panel.
+- `frame.present()` consumes the lease, queues the frame, and posts a message to the UI thread. The UI thread synchronizes PSRAM, switches the image source and waits for
+  pending VG-Lite work. It then returns the old source to the app and runs the synchronous stock refresh.
+  If the early wait returns an error, the old source is released after the refresh. The stock display driver
+  manages presentation timing at the AMOLED panel.
 
 ### Bitmap assets
 

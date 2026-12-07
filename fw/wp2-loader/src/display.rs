@@ -1,4 +1,6 @@
 //! One app-thread lease at a time. Only the UI thread changes the image source.
+#[cfg(not(feature = "wp3"))]
+use crate::plat::stock::VIEW_POST_MESSAGE;
 use crate::plat::{heap, stock::OS_SLEEP};
 use crate::{app, lv, ui};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
@@ -19,6 +21,19 @@ static STATE: AtomicU8 = AtomicU8::new(OFF);
 static BACK: AtomicU32 = AtomicU32::new(0);
 static REQUEST: AtomicU32 = AtomicU32::new(0);
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
+
+// The stock view dispatcher forwards messages with bit 7 set to the view callback.
+#[cfg(not(feature = "wp3"))]
+pub const FRAME_READY_MSG: u32 = 0xFA;
+#[cfg(not(feature = "wp3"))]
+static VIEW_ID: AtomicU32 = AtomicU32::new(0);
+#[cfg(not(feature = "wp3"))]
+static FRAME_MESSAGE_PENDING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(not(feature = "wp3"))]
+pub fn set_view(view_id: u32) {
+    VIEW_ID.store(view_id, Ordering::Relaxed);
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -117,6 +132,8 @@ pub fn app_call(cmd: Command, request: u32) -> i32 {
                 .compare_exchange(LEASED, QUEUED, Ordering::Release, Ordering::Relaxed)
                 .is_ok()
             {
+                #[cfg(not(feature = "wp3"))]
+                post_frame_message();
                 0
             } else {
                 INVALID
@@ -127,6 +144,28 @@ pub fn app_call(cmd: Command, request: u32) -> i32 {
             0
         }
         Command::Open => INVALID,
+    }
+}
+
+#[cfg(not(feature = "wp3"))]
+fn post_frame_message() {
+    // Keep at most one wakeup queued per view, even if the timer handles the frame first.
+    if !FRAME_MESSAGE_PENDING.swap(true, Ordering::Relaxed) {
+        let view = VIEW_ID.load(Ordering::Relaxed);
+        let result =
+            stock!(VIEW_POST_MESSAGE, fn(u32, u32, u32, u32) -> i32)(view, FRAME_READY_MSG, 0, 0);
+        if result != 0 {
+            // The UI timer still services the queued frame. A later present can try to post again.
+            FRAME_MESSAGE_PENDING.store(false, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(not(feature = "wp3"))]
+pub fn on_frame_message() {
+    if FRAME_MESSAGE_PENDING.swap(false, Ordering::Relaxed) {
+        app::pause_tick();
+        tick();
     }
 }
 

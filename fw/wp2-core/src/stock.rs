@@ -30,6 +30,8 @@ pub const K_THREAD_ABORT: u32 = 0x10105C91;
 // u64 ticks, CONFIG_SYS_CLOCK_TICKS_PER_SEC 1000 (os_sleep passes ms to k_sleep unscaled)
 pub const SYS_CLOCK_TICK_GET: u32 = 0x1019B7E1;
 pub const VIEW_OPEN: u32 = 0x101898BD;
+// (view_id, message, value, flags) queues a view message on ui_service. Returns 0 on success.
+pub const VIEW_POST_MESSAGE: u32 = 0x10182061;
 // posts "layout" for a view id; a preload handler returns it, else msg 3 never comes
 pub const VIEW_LAYOUT: u32 = 0x101D72FF;
 pub const VIEW_TABLE: u32 = 0x100004B8;
