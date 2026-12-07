@@ -60,6 +60,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "direct-cube"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "gps-probe"
 version = "0.1.0"
 dependencies = [

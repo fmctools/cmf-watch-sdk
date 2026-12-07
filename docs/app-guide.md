@@ -339,6 +339,9 @@ screen. While direct mode is active, use the frame lease for drawing. UI batches
   If the early wait returns an error, the old source is released after the refresh. The stock display driver
   manages presentation timing at the AMOLED panel.
 
+[`direct-cube`](../sdk/examples/direct-cube/src/main.rs) draws a rotating wireframe cube with this API.
+Build it with `scripts/build-app direct-cube 1` and press the crown to exit.
+
 ### Bitmap assets
 
 Two ways to show an image, both documented with formats, limits and the wire protocol in
