@@ -164,11 +164,16 @@ pub fn delete() {
     u.timer = null_mut();
 }
 
-/// Installs a complete frame on ui_service and releases the detached source
-/// once pending renders have finished.
+/// Installs a complete frame once the GPU has finished with the current source.
+/// If the wait fails, returns the submitted buffer without changing the source.
 #[cfg(not(feature = "wp3"))]
 pub fn swap_frame(back: *mut u8, release: impl FnOnce(*mut u8)) {
     crate::plat::load::sync_psram(back, FB_BYTES);
+    if stock!(VG_LITE_FINISH, fn() -> i32)() != 0 {
+        release(back);
+        return;
+    }
+
     let (old, disp, img, source) = {
         let u = ui();
         let old = core::mem::replace(&mut u.fb, back);
@@ -180,15 +185,8 @@ pub fn swap_frame(back: *mut u8, release: impl FnOnce(*mut u8)) {
     stock!(LV_IMG_SET_SRC, fn(Obj, *const ImgDsc))(img, source);
     let bounds = [0, 0, W as i32 - 1, H as i32 - 1];
     stock!(LV_OBJ_INVALIDATE_AREA, fn(Obj, *const i32))(img, bounds.as_ptr());
-    let release_early = stock!(VG_LITE_FINISH, fn() -> i32)() == 0;
-    let refresh = stock!(LV_REFR_NOW, fn(Obj));
-    if !release_early {
-        refresh(disp);
-    }
     release(old);
-    if release_early {
-        refresh(disp);
-    }
+    stock!(LV_REFR_NOW, fn(Obj))(disp);
 }
 
 pub fn invalidate() {

@@ -334,10 +334,10 @@ screen. While direct mode is active, use the frame lease for drawing. UI batches
   Render the entire frame. The first back buffer starts black, and a reused buffer retains earlier contents.
   Dropping an unpresented frame returns its lease. Dropping `Display` lets the app acquire a new handle
   without reallocating the buffers.
-- `frame.present()` consumes the lease, queues the frame, and posts a message to the UI thread. The UI thread synchronizes PSRAM, switches the image source and waits for
-  pending VG-Lite work. It then returns the old source to the app and runs the synchronous stock refresh.
-  If the early wait returns an error, the old source is released after the refresh. The stock display driver
-  manages presentation timing at the AMOLED panel.
+- `frame.present()` consumes the lease, queues the frame, and posts a message to the UI thread. The UI thread
+  synchronizes PSRAM and waits for pending VG-Lite work before switching the image source. It then returns the
+  old source to the app and runs the synchronous stock refresh. If the wait fails, the loader drops the queued
+  frame and returns its buffer to the app. The stock display driver manages presentation timing at the AMOLED panel.
 
 [`direct-cube`](../sdk/examples/direct-cube/src/main.rs) draws a rotating wireframe cube with this API.
 Build it with `scripts/build-app direct-cube 1` and press the crown to exit.
