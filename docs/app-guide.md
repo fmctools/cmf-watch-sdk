@@ -279,7 +279,7 @@ refused at install). Proven in the emulator and on a physical Watch 3 Pro with `
 GPS, heart rate, phone media keys and the music tile (`Class::Music` creation
 fails). `motor` uses the WP3 haptic driver. Read-only storage inspection v1 uses the model-specific directory record size and mount checks. The app has no widget card or page entry on this model yet (the
 long-press sheet offers only Delete), and `time()` comes from the UTC clock plus the watch's zone, so
-`utc_offset_min` is a real offset; `millis` is 0. The LVGL font API resolves the WP3 32M system font on `/NAND:B`; other enumerated UI fonts remain on `/NAND:A`. Font IDs and the app ABI are unchanged.
+`utc_offset_min` is a real offset; `millis` is 0. The LVGL font API resolves the WP3 32M system font on `/NAND:B`; other enumerated UI fonts remain on `/NAND:A`. This is the app-facing command used by `stock::font` and `Batch::font`. The loader's Apps menu already selects its WP3 font through a separate path; stock firmware UI and canvas-only drawing also use separate rendering paths. Font IDs and the app ABI are unchanged. Storage inspection is requested separately and is not required to launch an app.
 
 ### What is slow
 
