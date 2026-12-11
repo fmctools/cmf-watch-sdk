@@ -348,6 +348,20 @@ pub fn next_frame(frame: u8, clip: u8) -> u8 {
     }
 }
 
+/// Type 5, stub 13: the face turns the replay on with 1 in the 0x5C payload's byte +0x14 (DataPulse's panel byte;
+/// the stock's Briqbot has 0, the parser gives 0x41 a meaning of its own).
+pub const REPLAY_ON_WAKE: u8 = 1;
+
+/// Type 5: `wakes` counts the screen's wake-ups (StubRam::wakes, late-resume). With the face's flag set and the count
+/// past `seen`, the widget plays clip 0 again from its first frame: Some((frame, clip)), and `seen` catches up.
+pub fn rewind(flag: u8, seen: &mut u32, wakes: u32) -> Option<(u8, u8)> {
+    if flag != REPLAY_ON_WAKE || *seen == wakes {
+        return None;
+    }
+    *seen = wakes;
+    Some((CLIPS[0].0, 0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,6 +594,26 @@ mod tests {
         assert_eq!(next_frame(158, 2), 158);
         assert_eq!(next_frame(158, 0), 0);
         assert_eq!((next_clip(0), next_clip(1), next_clip(2), next_clip(9)), (1, 2, 0, 0));
+    }
+
+    #[test]
+    fn wake_replays_the_first_clip() {
+        let on = REPLAY_ON_WAKE;
+        let mut seen = 7;
+        assert_eq!(rewind(on, &mut seen, 7), None);
+        // a wake while clip 1 holds its last frame: clip 0 from frame 0, once
+        assert_eq!(rewind(on, &mut seen, 8), Some((0, 0)));
+        assert_eq!((seen, rewind(on, &mut seen, 8)), (8, None));
+        assert_eq!(next_frame(0, 0), 1);
+        // two wakes between ticks are one replay; the counter wraps
+        seen = u32::MAX;
+        assert_eq!(rewind(on, &mut seen, 1), Some((0, 0)));
+        assert_eq!(seen, 1);
+        // off by default (the stock Briqbot's 0) and for any other byte, the parser's 0x41 included
+        for flag in [0, 2, 0x41, 0xFF] {
+            let mut seen = 0;
+            assert_eq!(rewind(flag, &mut seen, 5), None);
+        }
     }
 
     #[test]

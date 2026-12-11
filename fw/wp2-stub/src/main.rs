@@ -39,6 +39,8 @@ pub struct StubHeader {
     image_unpack: unsafe extern "C" fn(),
     /// version 3: the data source dispatcher's branch for a source past its table (wfsrc.rs)
     source: unsafe extern "C" fn(),
+    /// version 4: replaces `bl 0x100C286C` in the launcher's late-resume (wfproc.rs)
+    wake: extern "C" fn() -> u32,
 }
 
 unsafe impl Sync for StubHeader {}
@@ -47,7 +49,7 @@ unsafe impl Sync for StubHeader {}
 #[used]
 static HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 3,
+    version: 4,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -64,6 +66,7 @@ static HEADER: StubHeader = StubHeader {
     image_cf: wfimg::wp2_image_cf,
     image_unpack: wfimg::wp2_image_unpack,
     source: wfsrc::wp2_source,
+    wake: wfproc::wp2_wake,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.

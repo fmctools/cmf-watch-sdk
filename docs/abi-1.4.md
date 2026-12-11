@@ -361,8 +361,8 @@ can't be read back. So the stub answers its own release:
 - Request: `INFO` (`0x90A0`) with slot `STUB_SLOT` = `0xFE`, under the stock session or `K` like every stub frame.
 - Reply (`0xB0A0`): `status` (0) ‖ `STUB_VERSION` (u32 LE) ‖ `LOADER_ABI_MINOR` (u8), 6 bytes. `STUB_VERSION` lives
   in `fw/wp2-core/src/layout.rs`; bump it with every stub change that goes out by OTA. It is not the stub header's
-  `version` (the header format, which `wp2apps firmware` requires to be 1..3; 2 adds the guard's hooks, 3 the
-  procedural widget, image and data source hooks).
+  `version` (the header format, which `wp2apps firmware` requires to be 1..4; 2 adds the guard's hooks, 3 the
+  procedural widget, image and data source hooks, 4 the wake hook).
 - An older stub parses `0xFE` as a bad slot and answers `BadRequest` (1): version 1. Stock firmware has no stub and
   doesn't answer at all. One request tells the three apart: no reply, `01`, `00 …`.
 - Host: `install.stub` (`wp2apps list` prints it as `stub`).
@@ -394,6 +394,13 @@ can't be read back. So the stub answers its own release:
   (`wfproc.rs`), image format 28 (ETC2) is decoded to cf 5 while the face loads (`wfimg.rs`), and data source `0x99`
   (the face's colour theme) is answered (`wfsrc.rs`). Stub header version 3 adds the hooks (fields 14..18). Order:
   the OTA (stub 12), then the loader; a loader is not needed for the faces.
+- Stub 13 (no ABI bump): a type 5 face widget (Briqbot) can play its first clip again from frame 0 on every screen
+  wake, out of AOD or a raise with AOD off; taps still step through the clips. Opt-in per face: byte +0x14 of the
+  widget's `0x5C` payload = 1 (`wp2_core::wfproc::REPLAY_ON_WAKE`); 0, as in the stock Briqbot, keeps stub 12's
+  behaviour (the clip holds its last frame). Stub header version 4 adds field 19, the
+  hook on `bl 0x100C286C` at `0x1005E1B0` in the launcher's late-resume (`docs/recon.md`, "Screen wake"): it calls
+  the stock and counts `StubRam::wakes`; the widget compares the count on its next 33 ms tick (`wfproc.rs`).
+  The loader and the SDK do not read the field. Order: the OTA only.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 
