@@ -20,6 +20,8 @@ pub enum MemoryError {
     OutOfMemory,
     AlreadyAllocated,
     TemporarilyUnavailable,
+    /// The loader's TAKE response failed the SDK's checks; the block was released.
+    InvalidResponse,
     Backend(i32),
 }
 
@@ -116,7 +118,7 @@ impl<'app> Memory<'app> {
         if token != 0 {
             let _ = self.call(3, token, 0);
         }
-        Err(MemoryError::Backend(-5))
+        Err(MemoryError::InvalidResponse)
     }
 
     fn call(&self, op: u8, a: u32, b: u32) -> Result<[u32; 4], MemoryError> {

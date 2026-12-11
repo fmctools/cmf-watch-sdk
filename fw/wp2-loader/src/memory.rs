@@ -40,9 +40,9 @@ impl Arena {
 // All callers hold the heap guard through the preflight, allocation and
 // postflight. The firmware allocator is never called on a request that fails
 // the app's reserve policy or the existing stock allocator fit check.
-fn alloc(ty: u32, min: u32, preferred: u32, align: u32) -> Result<(*mut u8, u32), i32> {
+fn alloc(ty: u32, min: u32, preferred: u32, align: u32, keep: u32) -> Result<(*mut u8, u32), i32> {
     let heap = unsafe { heap_snapshot(HEAP_MODEL) }?;
-    let len = grantable(&heap, preferred, align);
+    let len = grantable(&heap, preferred, align, keep);
     if len == 0 || len < min {
         return Err(E_NOMEM);
     }
@@ -61,25 +61,41 @@ fn alloc(ty: u32, min: u32, preferred: u32, align: u32) -> Result<(*mut u8, u32)
     }
 }
 
-fn grantable(heap: &HeapSnapshot, max_bytes: u32, align: u32) -> u32 {
+fn grantable(heap: &HeapSnapshot, max_bytes: u32, align: u32, keep: u32) -> u32 {
     let injected = crate::plat::stub_ram().alloc_limit;
     let cap = if injected == 0 {
         max_bytes
     } else {
         max_bytes.min(injected)
     };
-    heap.grantable(cap, align)
+    heap.grantable(cap, align, keep)
 }
 
 // Later allocations by loader services must preserve the same stock reserve
 // while the app holds an arena. Guest apps issue these requests on one thread;
 // UI service calls cannot be preempted by that thread to acquire a new arena.
+// They may use the SERVICE_HEADROOM a TAKE left above the floor. If the heap
+// walk itself fails, None falls back to the plain checked allocator.
 pub fn alloc_while_active(ty: u32, size: u32, align: u32) -> Option<*mut u8> {
     with_heap_lock(|| {
         if arena().len == 0 {
             return None;
         }
-        Some(alloc(ty, size, size, align).map_or(null_mut(), |(ptr, _)| ptr))
+        match alloc(ty, size, size, align, 0) {
+            Ok((ptr, _)) => Some(ptr),
+            Err(E_NOMEM) => Some(null_mut()),
+            Err(_) => None,
+        }
+    })
+}
+
+/// App thread: whether `[at, at + bytes)` lies inside the held arena. Only for
+/// synchronous reads (BLIT): the arena can be released right after the call.
+pub fn holds(at: usize, bytes: usize) -> bool {
+    with_heap_lock(|| {
+        let arena = arena();
+        let (base, len) = (arena.ptr as usize, arena.len as usize);
+        arena.len != 0 && at >= base && at - base <= len && bytes <= len - (at - base)
     })
 }
 
@@ -92,7 +108,7 @@ pub fn execute(command: Command, request: u32) -> i32 {
             let heap = unsafe { heap_snapshot(HEAP_MODEL) }?;
             let len = arena().len;
             let offer = if len == 0 {
-                grantable(&heap, u32::MAX, memory::ALIGN)
+                grantable(&heap, u32::MAX, memory::ALIGN, memory::SERVICE_HEADROOM)
             } else {
                 0
             };
@@ -126,7 +142,7 @@ fn take(request: u32, min: u32, preferred: u32) -> Result<[u32; 4], i32> {
         if arena.len != 0 {
             return Err(E_BUSY);
         }
-        let (ptr, len) = alloc(crate::plat::heap::RES, min, preferred, memory::ALIGN)?;
+        let (ptr, len) = alloc(crate::plat::heap::RES, min, preferred, memory::ALIGN, memory::SERVICE_HEADROOM)?;
         let token = arena.token.wrapping_add(1).max(1);
         *arena = Arena {
             ptr,

@@ -537,8 +537,12 @@ The loader grants one zeroed, 64-byte-aligned arena per running app from the sha
 heap. It remains valid through pause and resume. Release or app unload returns it to the
 heap. An app that drops its arena may request another one. The loader preserves at least
 1 MiB free in total and a 640 KiB contiguous block at admission, including on later loader
-heap allocations while the arena is held. The loader accounts for JHeap's search order,
-then checks the actual free blocks after a split and rolls back a grant that violates the reserve.
+heap allocations while the arena is held. A TAKE offer also leaves 48 KiB
+(`SERVICE_HEADROOM`) above that floor for loader buffers allocated while the arena is held:
+the audio ring, the media buffer, a storage scan and a few menu thumbnails. If the free
+list cannot be walked, those loader allocations fall back to the plain checked allocator.
+The loader accounts for JHeap's search order, then checks the actual free blocks after a
+split and rolls back a grant that violates the reserve.
 These thresholds are loader policy. The Watch 3 Pro loader answers `-95` while its
 memory reserve is unverified.
 
@@ -558,9 +562,15 @@ TAKE requires a nonzero minimum and a preferred size at least that large. Equal 
 request an exact block. RELEASE uses the same request buffer address as TAKE. The loader
 checks the token before freeing. STATS returns zero grantable bytes while an arena is held.
 The SDK derives `has_arena` from the fourth word. The snapshot is advisory and TAKE checks
-again before mutating the heap.
+again before mutating the heap. One exception: JHeap serves a request of exactly the
+framebuffer size (434 312 B) from the last fitting block, so `TAKE n..=434312` can answer
+`-12` where a slightly smaller or larger size fits. Ask for a range instead.
+
+Arena memory can be the pixel source of `BLIT` (copied synchronously). It cannot be an
+`IMAGE_SRC` source, which LVGL keeps after the call, nor hold `lv_submit` records.
 
 Errors are `-95` for an unsupported backend, `-22` for malformed records or stale releases,
 `-12` when the minimum cannot fit while preserving the stock reserve, `-16` while the arena
 is already held, and `-5` for invalid heap metadata. The SDK maps an unknown CAPS command
-on an older loader to `MemoryError::Unsupported`.
+on an older loader to `MemoryError::Unsupported`, and a TAKE response that fails its own
+checks (alignment, range, null) to `MemoryError::InvalidResponse` after releasing it.

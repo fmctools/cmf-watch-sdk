@@ -291,6 +291,11 @@ fn history_buffer(api: &Api) -> Result<Arena<'_>, MemoryError> {
 currently grant, and the active arena's size. `has_arena` distinguishes a held arena from a
 zero offer caused by low memory. The loader rechecks the stock reserve in `take`.
 
+An arena can feed `BLIT` directly (a canvas frame rendered into it). `IMAGE_SRC` pixels and
+`lv_submit` records must stay in the app image. Avoid an exact request of 434 312 B (one
+full-screen RGB565 frame): JHeap places that size differently, so use a range such as
+`434_312..=434_312 + 64` (details in `docs/abi-1.4.md`).
+
 To supply a Rust `#[global_allocator]`, acquire the arena in `main`, consume it with
 `Arena::into_raw_parts()`, and initialize the allocator before the first heap allocation.
 The loader holds that block until app unload. Use `try_reserve` on collections when the app
