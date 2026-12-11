@@ -152,6 +152,8 @@ fn post_frame_message() {
     // Keep at most one wakeup queued per view, even if the timer handles the frame first.
     if !FRAME_MESSAGE_PENDING.swap(true, Ordering::Relaxed) {
         let view = VIEW_ID.load(Ordering::Relaxed);
+        // Safe from the app thread under a forced stop: the stock send (0x101464B4) raises the caller to priority -1
+        // for the whole post and takes a queue slot with K_NO_WAIT, so ui_service cannot run stop_app mid-call.
         let result =
             stock!(VIEW_POST_MESSAGE, fn(u32, u32, u32, u32) -> i32)(view, FRAME_READY_MSG, 0, 0);
         if result != 0 {

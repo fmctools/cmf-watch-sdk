@@ -129,6 +129,11 @@ mod view {
                 let m = st();
                 // a DEFOCUS after our SUSPEND is the AOD overlay, not a view over the app: no pause
                 app::DEFOCUSED.store(msg == DEFOCUS && !m.asleep, Ordering::Release);
+                // the panel is on once the view is focused: a WAKE that went to another view (or never came) must not
+                // keep direct drawing paused. m.asleep stays: the key that woke the panel is still eaten.
+                if msg == FOCUS && crate::display::suspended() {
+                    crate::display::set_suspended(false);
+                }
                 // an app that ended on its page starts again when the page comes back
                 if let (FOCUS, Some(slot), false) = (msg, m.page, app::running()) {
                     launch_page(m, slot);

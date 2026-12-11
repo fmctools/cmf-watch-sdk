@@ -51,6 +51,8 @@ fn frame_image(data: *const u8) -> ImgDsc {
     ImgDsc { header: CF_TRUE_COLOR | (W as u32) << 10 | (H as u32) << 21, data_size: FB_BYTES, data }
 }
 
+// disp and front are read only by swap_frame (WP2)
+#[cfg_attr(feature = "wp3", allow(dead_code))]
 struct Ui {
     fb: *mut u8,
     disp: Obj,

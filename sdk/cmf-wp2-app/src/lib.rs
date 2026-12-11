@@ -904,9 +904,11 @@ mod tests {
     }
 
     fn display_probes_the_loader_even_with_abi_1_3() {
+        static PROBES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
         extern "C" fn no_display(buf: *const u8, len: usize) -> i32 {
             let record = unsafe { core::slice::from_raw_parts(buf, len) };
             if record == [0x1c, 8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0] {
+                PROBES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 -22
             } else {
                 -5
@@ -927,6 +929,8 @@ mod tests {
             })
         };
         assert_eq!(result, 0);
+        // both calls reached the loader: an early Unsupported would pass the asserts above without probing
+        assert_eq!(PROBES.load(core::sync::atomic::Ordering::Relaxed), 2);
     }
 
     extern "C" fn sensor(buf: *const u8, len: usize) -> i32 {
