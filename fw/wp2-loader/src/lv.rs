@@ -146,15 +146,28 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
             Err(code) => code,
         };
     }
+    if sl.first() == Some(&wp2_core::memory::OP) {
+        #[cfg(feature = "wp3")]
+        return -95;
+        #[cfg(not(feature = "wp3"))]
+        return match wp2_core::memory::request(sl) {
+            Some(command) => crate::memory::execute(command, p as u32),
+            None => -22,
+        };
+    }
     // BLIT (docs/bitmap-assets.md): the pixels named by the record must be in the app block as well, like the
-    // record itself. Handled on the app thread before LVGL so a canvas app can draw without a root.
+    // record itself, or in the app's memory arena (the copy is synchronous). Handled on the app thread before LVGL
+    // so a canvas app can draw without a root.
     if let Some((px, x, y, w, h)) = lvcmd::blit(sl) {
         if crate::display::active() {
             return -16;
         }
         let at = px as usize;
         let bytes = w as usize * h as usize * 2;
-        if at < block || at - block > size || bytes > size - (at - block) {
+        let in_block = at >= block && at - block <= size && bytes <= size - (at - block);
+        #[cfg(not(feature = "wp3"))]
+        let in_block = in_block || crate::memory::holds(at, bytes);
+        if !in_block {
             return E_ARG;
         }
         return crate::app::blit(px as *const u16, x, y, w, h);

@@ -1126,6 +1126,9 @@ fn tcp_channel(listener: TcpListener) {
 
 /// Called by the app's `main` (cmf_wp2_app::__sim_run): runs `start` on the app thread, the window or the
 /// headless wait on this one, and exits the process when the run ends.
+///
+/// # Safety
+/// `start` must accept the simulator's API table on the app thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wp2_sim_run(start: unsafe extern "C" fn(&'static Api) -> i32) -> i32 {
     let app = app_name();

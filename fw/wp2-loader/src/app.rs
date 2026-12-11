@@ -59,7 +59,7 @@ static API: Api = Api {
     own_back,
 };
 
-type Entry = extern "C" fn(*const Api) -> i32;
+type Entry = unsafe extern "C" fn(*const Api) -> i32;
 type ThreadFn = extern "C" fn(u32, *const Api, u32);
 
 pub fn running() -> bool {
@@ -126,6 +126,8 @@ pub fn stop_app() {
     // LVGL keeps no object, callback or font of the app once its block is gone
     crate::storage::stop();
     lv::teardown();
+    #[cfg(not(feature = "wp3"))]
+    crate::memory::stop();
     crate::menu::lv::clear_app_icons();
     let ram = stub_ram();
     unsafe { heap::free(RES, ram.app_block as *mut u8) };
@@ -187,7 +189,8 @@ pub fn event_paused() -> bool {
 
 extern "C" fn app_thread(entry: u32, api: *const Api, _: u32) {
     let entry: Entry = unsafe { core::mem::transmute(entry as usize) };
-    let code = entry(api);
+    // SAFETY: launch passes the loader's API to the loaded app's entry point.
+    let code = unsafe { entry(api) };
     park(code)
 }
 

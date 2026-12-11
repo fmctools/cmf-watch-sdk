@@ -8,6 +8,7 @@ pub mod mic;
 pub mod lv;
 pub mod stock;
 pub mod storage;
+pub mod memory;
 
 pub use display::{Display, DisplayError, Frame};
 
@@ -649,7 +650,9 @@ pub fn api() -> Option<&'static Api> {
 
 #[doc(hidden)]
 /// # Safety
-/// `api` must be the table supplied by the loader or simulator. The SDK trusts its callbacks.
+/// Call at app entry with the trusted `api` table for this app. If the table
+/// supports the memory service, a successful TAKE must return a live,
+/// initialized, exclusive block valid until release or app unload.
 pub unsafe fn __start(api: &'static Api, main: fn(&'static Api) -> i32) -> i32 {
     // the volatile read keeps WP2_ABI_MINOR in the linked image for the packager
     if api.abi != ABI || api.abi_minor < unsafe { core::ptr::read_volatile(&WP2_ABI_MINOR) } {
@@ -666,6 +669,7 @@ macro_rules! entry {
         #[unsafe(no_mangle)]
         #[unsafe(link_section = ".entry")]
         pub unsafe extern "C" fn _start(api: &'static $crate::Api) -> i32 {
+            // SAFETY: the loader supplies the API table for this app.
             unsafe { $crate::__start(api, $main) }
         }
     };
@@ -676,10 +680,12 @@ macro_rules! entry {
 macro_rules! entry {
     ($main:path) => {
         unsafe extern "C" fn _start(api: &'static $crate::Api) -> i32 {
+            // SAFETY: the simulator supplies the API table for this app.
             unsafe { $crate::__start(api, $main) }
         }
         #[unsafe(export_name = "main")]
         extern "C" fn __wp2_sim_main() -> i32 {
+            // SAFETY: _start accepts the simulator's API table.
             unsafe { $crate::__sim_run(_start) }
         }
     };
@@ -693,7 +699,7 @@ extern crate std;
 /// Runs the app in the host simulator (`sim/`, linked by `scripts/sim`).
 ///
 /// # Safety
-/// `start` must accept the simulator's API table.
+/// `start` must accept the simulator's API table on the app thread.
 #[cfg(wp2_sim)]
 #[doc(hidden)]
 pub unsafe fn __sim_run(start: unsafe extern "C" fn(&'static Api) -> i32) -> i32 {
