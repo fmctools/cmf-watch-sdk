@@ -10,6 +10,8 @@ macro_rules! stock {
 #[cfg(target_os = "none")]
 mod app;
 #[cfg(target_os = "none")]
+mod display;
+#[cfg(target_os = "none")]
 mod mic;
 #[cfg(target_os = "none")]
 mod audio;
@@ -111,6 +113,8 @@ mod view {
             PRELOAD => ui::preload(view_id),
             LAYOUT => {
                 let scr = ui::layout(data, input_cb, tick);
+                #[cfg(not(feature = "wp3"))]
+                crate::display::set_view(view_id);
                 let m = st();
                 m.scr = scr;
                 m.entries = menu::scan();
@@ -127,6 +131,11 @@ mod view {
                 let m = st();
                 // a DEFOCUS after our SUSPEND is the AOD overlay, not a view over the app: no pause
                 app::DEFOCUSED.store(msg == DEFOCUS && !m.asleep, Ordering::Release);
+                // the panel is on once the view is focused: a WAKE that went to another view (or never came) must not
+                // keep direct drawing paused. m.asleep stays: the key that woke the panel is still eaten.
+                if msg == FOCUS && crate::display::suspended() {
+                    crate::display::set_suspended(false);
+                }
                 // an app that ended on its page starts again when the page comes back
                 if let (FOCUS, Some(slot), false) = (msg, m.page, app::running()) {
                     launch_page(m, slot);
@@ -136,6 +145,7 @@ mod view {
             SUSPEND | WAKE => {
                 let m = st();
                 m.asleep = msg == SUSPEND;
+                crate::display::set_suspended(m.asleep);
                 m.woke_at = if msg == WAKE { app::millis() | 1 } else { 0 };
                 0
             }
@@ -143,8 +153,14 @@ mod view {
                 key(data);
                 0
             }
+            #[cfg(not(feature = "wp3"))]
+            crate::display::FRAME_READY_MSG => {
+                crate::display::on_frame_message();
+                0
+            }
             DELETE => {
                 app::stop_app();
+                crate::display::set_suspended(false);
                 hold_face(false);
                 menu::lv::delete();
                 ui::delete();
@@ -186,6 +202,7 @@ mod view {
         }
         if m.asleep || (m.woke_at != 0 && app::millis().wrapping_sub(m.woke_at) < WAKE_KEY_MS) {
             m.asleep = false; // one key at most: a WAKE that never comes must not eat the button for good
+            crate::display::set_suspended(false);
             unsafe { *(data as *mut u8).add(4) = 1 };
             return;
         }
@@ -354,6 +371,7 @@ mod view {
         crate::lv::tick();
         let m = st();
         app::pause_tick();
+        crate::display::tick();
         motor::watchdog();
         svc::tick(app::running(), app::paused());
         crate::hr::tick(app::running(), app::paused());

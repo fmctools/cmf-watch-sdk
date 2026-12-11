@@ -25,6 +25,7 @@ static mut THREAD_BUF: ThreadBuf = ThreadBuf([0; 0x118 + 0x2000]);
 pub static QUEUE: Queue = Queue::new();
 static EXITED: AtomicBool = AtomicBool::new(false);
 static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
+static EVENT_PAUSED: AtomicBool = AtomicBool::new(false);
 // view msg 8 (defocus) until msg 7 (focus)
 pub static DEFOCUSED: AtomicBool = AtomicBool::new(false);
 // the view is an app's page next to the face (lv_submit PAGE query, wp2-core lvcmd::page_query)
@@ -114,6 +115,7 @@ pub fn stop_app() {
     }
     // abort first: the app thread cannot start the motor again
     stock!(K_THREAD_ABORT, fn(*mut u8))(addr_of_mut!(THREAD_BUF) as *mut u8);
+    crate::display::stop();
     motor::off();
     hr::stop();
     gps::stop();
@@ -132,6 +134,7 @@ pub fn stop_app() {
     ram.app_block = 0;
     ram.app_size = 0;
     ram.running_slot = NONE;
+    EVENT_PAUSED.store(false, Ordering::Relaxed);
     motor::reset();
 }
 
@@ -143,27 +146,45 @@ fn overlay() -> bool {
     DEFOCUSED.load(Ordering::Acquire) || popup_covers(flags, ids)
 }
 
-// UI tick: a stock popup over a running app pauses it (PAUSE, app's motor off), its close resumes it (RESUME, redraw).
-// The AOD overlay is a stock msgbox too, but no pause: the app keeps running and measuring in AOD.
+// Covering the app pauses its services. Screen sleep pauses direct drawing and keeps services running.
 pub fn pause_tick() {
     let paused = running() && overlay();
-    if paused == motor::PAUSED.swap(paused, Ordering::AcqRel) {
+    if paused != motor::PAUSED.swap(paused, Ordering::AcqRel) {
+        svc::set_paused(paused);
+    }
+    update_pause_events(paused);
+}
+
+pub fn display_pause_changed() {
+    update_pause_events(overlay());
+}
+
+fn update_pause_events(paused: bool) {
+    let event_paused = paused || (crate::display::active() && crate::display::suspended());
+    if event_paused == EVENT_PAUSED.swap(event_paused, Ordering::AcqRel) {
         return;
     }
-    svc::set_paused(paused);
-    if paused {
+    if event_paused {
         // no motor::off() here: the popup may already buzz the motor itself (charge popup: 300 ms);
         // the watchdog right after this cuts the motor only if the app left it on
         QUEUE.clear();
         QUEUE.push(Event { kind: PAUSE, ..Event::default() });
     } else {
-        QUEUE.push(Event { kind: RESUME, ..Event::default() });
+        let resume = Event { kind: RESUME, ..Event::default() };
+        if !QUEUE.push(resume) && crate::display::active() {
+            QUEUE.clear();
+            QUEUE.push(resume);
+        }
         ui::invalidate();
     }
 }
 
 pub fn paused() -> bool {
     motor::PAUSED.load(Ordering::Acquire)
+}
+
+pub fn event_paused() -> bool {
+    EVENT_PAUSED.load(Ordering::Acquire)
 }
 
 extern "C" fn app_thread(entry: u32, api: *const Api, _: u32) {
@@ -186,6 +207,9 @@ fn sleep(ms: u32) {
 }
 
 extern "C" fn fill_rect(x: i16, y: i16, w: u16, h: u16, c: u16) {
+    if crate::display::active() {
+        return;
+    }
     ui::canvas().fill_rect(x, y, w, h, c);
     ui::mark(gfx::rect_box(x, y, w, h));
 }
@@ -201,7 +225,7 @@ pub fn blit(px: *const u16, x: i16, y: i16, w: u16, h: u16) -> i32 {
 }
 
 extern "C" fn draw_text(x: i16, y: i16, text: *const u8, len: usize, c: u16) {
-    if text.is_null() {
+    if text.is_null() || crate::display::active() {
         return;
     }
     let s = unsafe { core::slice::from_raw_parts(text, len.min(TEXT_MAX)) };
@@ -211,6 +235,9 @@ extern "C" fn draw_text(x: i16, y: i16, text: *const u8, len: usize, c: u16) {
 
 // publishes the dirty box (Release: after the pixels); paused, it stays pending and RESUME redraws everything
 extern "C" fn present() {
+    if crate::display::active() {
+        return;
+    }
     ui::count_present();
     if !paused() {
         let b = ui::PENDING.swap(gfx::EMPTY, Ordering::Relaxed);
