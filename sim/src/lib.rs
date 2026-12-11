@@ -1126,8 +1126,11 @@ fn tcp_channel(listener: TcpListener) {
 
 /// Called by the app's `main` (cmf_wp2_app::__sim_run): runs `start` on the app thread, the window or the
 /// headless wait on this one, and exits the process when the run ends.
+///
+/// # Safety
+/// `start` must accept the simulator's API table on the app thread.
 #[unsafe(no_mangle)]
-pub extern "C" fn wp2_sim_run(start: extern "C" fn(&'static Api) -> i32) -> i32 {
+pub unsafe extern "C" fn wp2_sim_run(start: unsafe extern "C" fn(&'static Api) -> i32) -> i32 {
     let app = app_name();
     let cfg = match Config::from_args(&app, std::env::args().skip(1)) {
         Ok(c) => c,
@@ -1166,7 +1169,7 @@ pub extern "C" fn wp2_sim_run(start: extern "C" fn(&'static Api) -> i32) -> i32 
     thread::Builder::new()
         .name("app".into())
         .spawn(move || {
-            let code = start(&API);
+            let code = unsafe { start(&API) };
             call(|s| s.finish(End::Exit(code)));
         })
         .expect("app thread");

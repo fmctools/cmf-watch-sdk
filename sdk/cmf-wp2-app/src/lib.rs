@@ -7,6 +7,7 @@ pub mod mic;
 pub mod lv;
 pub mod stock;
 pub mod storage;
+pub mod memory;
 
 pub const ABI: u16 = 1;
 pub const ABI_MINOR: u16 = 3;
@@ -645,7 +646,11 @@ pub fn api() -> Option<&'static Api> {
 }
 
 #[doc(hidden)]
-pub fn __start(api: &'static Api, main: fn(&'static Api) -> i32) -> i32 {
+/// # Safety
+/// Call at app entry with the trusted `api` table for this app. If the table
+/// supports the memory service, a successful TAKE must return a live,
+/// initialized, exclusive block valid until release or app unload.
+pub unsafe fn __start(api: &'static Api, main: fn(&'static Api) -> i32) -> i32 {
     // the volatile read keeps WP2_ABI_MINOR in the linked image for the packager
     if api.abi != ABI || api.abi_minor < unsafe { core::ptr::read_volatile(&WP2_ABI_MINOR) } {
         return -2;
@@ -660,8 +665,9 @@ macro_rules! entry {
     ($main:path) => {
         #[unsafe(no_mangle)]
         #[unsafe(link_section = ".entry")]
-        pub extern "C" fn _start(api: &'static $crate::Api) -> i32 {
-            $crate::__start(api, $main)
+        pub unsafe extern "C" fn _start(api: &'static $crate::Api) -> i32 {
+            // SAFETY: the loader supplies the API table for this app.
+            unsafe { $crate::__start(api, $main) }
         }
     };
 }
@@ -670,12 +676,14 @@ macro_rules! entry {
 #[macro_export]
 macro_rules! entry {
     ($main:path) => {
-        extern "C" fn _start(api: &'static $crate::Api) -> i32 {
-            $crate::__start(api, $main)
+        unsafe extern "C" fn _start(api: &'static $crate::Api) -> i32 {
+            // SAFETY: the simulator supplies the API table for this app.
+            unsafe { $crate::__start(api, $main) }
         }
         #[unsafe(export_name = "main")]
         extern "C" fn __wp2_sim_main() -> i32 {
-            $crate::__sim_run(_start)
+            // SAFETY: _start accepts the simulator's API table.
+            unsafe { $crate::__sim_run(_start) }
         }
     };
 }
@@ -686,12 +694,15 @@ macro_rules! entry {
 extern crate std;
 
 /// Runs the app in the host simulator (`sim/`, linked by `scripts/sim`).
+///
+/// # Safety
+/// `start` must accept the simulator's API table on the app thread.
 #[cfg(wp2_sim)]
 #[doc(hidden)]
-pub fn __sim_run(start: extern "C" fn(&'static Api) -> i32) -> i32 {
+pub unsafe fn __sim_run(start: unsafe extern "C" fn(&'static Api) -> i32) -> i32 {
     #[link(name = "wp2_sim")]
     unsafe extern "C" {
-        fn wp2_sim_run(start: extern "C" fn(&'static Api) -> i32) -> i32;
+        fn wp2_sim_run(start: unsafe extern "C" fn(&'static Api) -> i32) -> i32;
     }
     // like the panic handler below: motor off, exit(-1)
     std::panic::set_hook(std::boxed::Box::new(|info| {
@@ -881,17 +892,17 @@ mod tests {
 
     #[test]
     fn runs_on_same_major_and_newer_minor() {
-        assert_eq!(__start(table(ABI, ABI_MINOR + 1), app), 7);
+        assert_eq!(unsafe { __start(table(ABI, ABI_MINOR + 1), app) }, 7);
     }
 
     #[test]
     fn rejects_other_major() {
-        assert_eq!(__start(table(ABI + 1, ABI_MINOR), app), -2);
+        assert_eq!(unsafe { __start(table(ABI + 1, ABI_MINOR), app) }, -2);
     }
 
     #[test]
     fn rejects_older_minor() {
-        assert_eq!(__start(table(ABI, ABI_MINOR - 1), app), -2);
+        assert_eq!(unsafe { __start(table(ABI, ABI_MINOR - 1), app) }, -2);
     }
 
     extern "C" fn sensor(buf: *const u8, len: usize) -> i32 {

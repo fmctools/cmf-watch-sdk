@@ -264,12 +264,42 @@ fn rgb(r: u32, g: u32, b: u32) -> u16 {
 | Statics | `.bss` is written into the image as zeros (`llvm-objcopy --set-section-flags .data=alloc,load,contents`), so a `static mut [u8; 8192]` adds 8 KiB to the package and the install. They start fresh on every launch: the image is reloaded from NAND | `scripts/build-app`, `fw/wp2-core/src/load.rs` |
 | Bitmaps | pixels of `bitmaps/*.png` live in the image like any static: keep **all bitmap pixels ≤ 48 KiB** and every side ≤ 466 px so code + data + the 27 664 B menu icon still fit the 131 072 B package; a full-screen image (434 312 B) can never be baked | `docs/bitmap-assets.md`, `wp2apps.bitmaps` |
 | Stack | 8 KiB (`0x2000`), no guard: an overflow corrupts the thread struct. Put buffers over ~1 KiB in a `static mut` (api-demo `SCRATCH`, herdr-agents `STORE`) | `fw/wp2-loader/src/app.rs`, `ThreadBuf` |
-| Heap | none: no allocator, no `alloc`. Fixed arrays only | |
+| Heap | Optional arena from the loader. Apps can use it for buffers or initialize their own Rust allocator. | Memory below |
 | Floats | compile to soft-float library calls (target is `eabi`, not `eabihf`): an `f32` multiply linked `__aeabi_fmul` and grew `.text` by ~600 B. No shipped app uses floats on the device; use integers and fixed point (`sin`/`cos` in Q14 in `agent-glow/src/glow.rs`) | build check in this guide's scratch |
 | Formatting | `core::fmt::Write` into a fixed buffer works (`Line` in `vibration-lab/src/main.rs`, `Buf` in `api-demo/src/main.rs`); it costs code size. herdr-agents formats digits by hand | |
 | Thread | one Zephyr thread at priority 14, the lowest preemptible (idle is 15): stock BLE, UI and sensors preempt the app, so a busy app does not freeze the watch, but it burns battery and starves `standby` | `fw/wp2-loader/src/app.rs`, `APP_PRIO` |
 | Panic | the SDK handler turns the motor off and exits with `-1` (menu: `Error -1`). A CPU fault is not caught | `sdk/cmf-wp2-app/src/lib.rs` |
 | ABI | an app built with this SDK needs a 1.1 loader; on a 1.0 loader `main` never runs and the menu shows `Error -2` | `__start` in `lib.rs` |
+
+### Memory
+
+`cmf_wp2_app::memory::Memory::open(api)` probes for the memory service. Handle
+`MemoryError::Unsupported` when the loader lacks the service. An app can hold one arena at
+a time. It is zeroed, aligned to 64 bytes, and available until dropped or the app is unloaded.
+
+```rust
+use cmf_wp2_app::{Api, memory::{Arena, Memory, MemoryError}};
+
+fn history_buffer(api: &Api) -> Result<Arena<'_>, MemoryError> {
+    let memory = Memory::open(api)?;
+    memory.take(16 * 1024..=32 * 1024)
+}
+```
+
+`Arena::as_mut_slice()` gives access to the actual bytes granted. Use `n..=n` for an exact size.
+`Memory::stats()` reports total free bytes, the largest free block, how much the loader can
+currently grant, and the active arena's size. `has_arena` distinguishes a held arena from a
+zero offer caused by low memory. The loader rechecks the stock reserve in `take`.
+
+An arena can feed `BLIT` directly (a canvas frame rendered into it). `IMAGE_SRC` pixels and
+`lv_submit` records must stay in the app image. Avoid an exact request of 434 312 B (one
+full-screen RGB565 frame): JHeap places that size differently, so use a range such as
+`434_312..=434_312 + 64` (details in `docs/abi-1.4.md`).
+
+To supply a Rust `#[global_allocator]`, acquire the arena in `main`, consume it with
+`Arena::into_raw_parts()`, and initialize the allocator before the first heap allocation.
+The loader holds that block until app unload. Use `try_reserve` on collections when the app
+can recover from running out of space inside its arena.
 
 ### Watch 3 Pro (port in progress)
 
