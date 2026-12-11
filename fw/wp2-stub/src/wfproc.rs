@@ -3,9 +3,11 @@
 // its table ends with 0xFFFF, so a Watch 3 Pro type (4..7) ran past it into whatever followed. A type that is not
 // listed here is skipped: the widget stays an empty object.
 // Types 4..7 are the stub's own: wp2-core wfproc.rs says what to draw. 6 and 7 are scenes (`draw`), 4 lights a ring
-// up under the finger (`touched`), 5 plays a clip and a tap starts the next one (`tapped`, `frame_due`).
+// up under the finger (`touched`), 5 plays a clip and a tap starts the next one (`tapped`, `frame_due`); a face that
+// sets panel::REPLAY_ON_WAKE plays clip 0 again on every screen wake (`wp2_wake`, stub 13).
 use core::ffi::c_void;
 use core::mem::{size_of, transmute};
+use wp2_core::layout::stub_ram;
 use wp2_core::stock;
 use wp2_core::wfproc::{self as panel, Clock, Scene};
 
@@ -132,7 +134,7 @@ struct Widget {
     obj: Obj,
     kind: u16,
     _06: [u8; 0x12],
-    /// 0x5C payload +0x14: the panel
+    /// 0x5C payload +0x14: type 6's panel, type 5's REPLAY_ON_WAKE
     sub: u8,
     _19: [u8; 0x0B],
     state: *mut State,
@@ -143,6 +145,8 @@ struct Widget {
 }
 const _: () = assert!(size_of::<*mut u8>() != 4 || size_of::<Widget>() == 0x30);
 
+// repr(C): tests/test_wakeclip_e2e.py reads frame (+0xC), clip (+0xD) and wakes (+0x10)
+#[repr(C)]
 struct State {
     root: Obj,
     /// type 4: the band; type 5: the picture
@@ -150,6 +154,8 @@ struct State {
     timer: *mut u8,
     frame: u8,
     clip: u8,
+    /// StubRam::wakes when type 5 last rewound
+    wakes: u32,
     digest: u32,
     loaded: [bool; panel::IMAGES],
     images: [[u32; 3]; panel::IMAGES],
@@ -334,6 +340,11 @@ extern "C" fn frame_due(timer: *mut c_void) {
     let widget = unsafe { *timer.cast::<u8>().add(TIMER_USER_DATA).cast::<*mut Widget>() };
     let Some(w) = (unsafe { widget.as_mut() }) else { return };
     let Some(s) = (unsafe { w.state.as_mut() }) else { return };
+    if let Some((frame, clip)) = panel::rewind(w.sub, &mut s.wakes, stub_ram().wakes) {
+        (s.frame, s.clip) = (frame, clip);
+        show_frame(w, s);
+        return;
+    }
     let next = panel::next_frame(s.frame, s.clip);
     if next != s.frame {
         s.frame = next;
@@ -381,6 +392,7 @@ fn start(w: &mut Widget, s: &mut State, widget: *mut c_void) {
             stock!(stock::LV_OBJ_ADD_FLAG, fn(Obj, u32) -> ())(img, EVENT_BUBBLE);
             stock!(stock::LV_OBJ_SET_POS, fn(Obj, i32, i32) -> ())(img, 0, 0);
             s.part = img;
+            s.wakes = stub_ram().wakes;
             show_frame(w, s);
             on_event(w.obj, tapped, EV_CLICKED, widget);
             let timer = stock!(stock::LV_TIMER_CREATE, fn(extern "C" fn(*mut c_void), u32, *mut c_void) -> *mut u8);
@@ -388,6 +400,18 @@ fn start(w: &mut Widget, s: &mut State, widget: *mut c_void) {
         }
         _ => {}
     }
+}
+
+// the launcher's late-resume (message 0x28, docs/recon.md "Screen wake"): return-to-face check, then AOD exit
+const RESUME: u32 = 0x100C_286D;
+
+// Replaces `bl 0x100C286C` at 0x1005E1B0, on the UI thread, with AOD and without: only counts the wake. The widgets
+// see it on their next frame tick (no LVGL here: the face may be about to go for the clock).
+pub extern "C" fn wp2_wake() -> u32 {
+    let r = stock!(RESUME, fn() -> u32)();
+    let ram = stub_ram();
+    ram.wakes = ram.wakes.wrapping_add(1);
+    r
 }
 
 // Replaces `bl 0x101B7810` at 0x100DB378: the parser of 0x82 looks the widget's first image up and drops a widget

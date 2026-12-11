@@ -490,6 +490,24 @@ Emulator: with the panel dark under a BLE session (S1) the earlier 90 s probe di
 `0x9C` value was not read; 120 or 1800 s would explain it); with `+0x18` set to 1000 ms after the blank the old loader went `return clock, stack_num:3`,
 `jump 240 -> 16`; the new loader keeps view 240 and the app.
 
+## Screen wake
+
+Capstone on the launcher's message handler (jump table `ldr.w pc, [r2, r3, lsl #2]` at `0x1005DF9E`, entries from
+`0x1005DFA4` for messages 4..0x29), `0x10067828`, `0x100678D0…0x10067910` and `0x100C286C`; a whole-image scan for
+`bl` to each candidate. For stub 13 (a type 5 face widget that opts in plays its first clip again on every wake,
+`wfproc.rs`).
+
+| Item | Value | Confidence |
+|---|---|---|
+| Messages | entry `0x27` → `0x1005E0F7` is early-suspend (state bits, `0x82` to the top view, AOD enter `0x100677C0` when `0x6E` ≠ 0, then the suspend time `0x100C2808`); entry `0x28` → `0x1005E1B1` is late-resume. Both on the UI thread (the launcher's own handler, which sends view messages) | high (static) |
+| Late-resume body | `0x1005E1B0 bl 0x100C286C` (return-to-face check), `0x1005E1B4 bl 0x10067828` (AOD exit: closes `0x113` only if launcher bit `+0x1D` bit 0 is set), `0x1018949C` stack count (0 → clock `0x1005DAAC`), then `0x83` to the top view. No branch before the first two calls: every wake runs them, with AOD or without | high (static); the order `0x100C286C` then AOD exit was seen in the emulator ("Return to watch face") |
+| **Hook: `bl 0x100C286C` at `0x1005E1B0`** | the only `bl` to `0x100C286C` in app.bin, and the first thing late-resume does. `0x100C286C` takes no argument (its `push {r0, r1, r2, …}` only makes stack room) and the next call reads no register, so a hook that calls it and returns keeps the stock path. Stub header version 4, `wp2_wake`: calls the stock, counts `StubRam::wakes`, no LVGL | high (static, emulator: `tests/test_wakeclip_e2e.py`) |
+| Rejected: `bl 0x10067828` at `0x1005E1B4` | AOD exit has a second caller, `0x1006790C`, in the AOD overlay's own code (after a `0x113` wait loop): a hook there could count an AOD close that is not a wake | high (static) |
+| Rejected: `0x83` to the top view | sent with the shared `0x101D72CE(view, msg, arg)`; the face view's own proc would have to be hooked for it, and a face under a message box (charge popup) is not the top view | medium |
+| Return to the clock | when the return-to-face callback runs from `0x100C286C` the face is laid out again, so its widgets start at clip 0 anyway; the count changes too, which is harmless | high (static) |
+| Face flag | the parser `0x100DB1B4` copies the `0x5C` payload's u16 +0 (type), u16 +2, the i16s +4..+0x13 and the u8 +0x14 into the item (+0x14 lands at the widget record's +0x18); +0x15..+0x18 are not kept. +0x14 is DataPulse's panel and 0 in the stock Briqbot; the parser itself only treats 0x41 specially (an image group by language). Stub 13 takes +0x14 = 1 as the type 5 opt-in. The face's header word 0 is the CRC32 (init `0xFFFFFFFF`, no final xor) of header bytes 4..36 and the tag section, so a changed byte needs it again (head and tail copy) | high (static); the opt-in: emulator |
+| Not modelled | the emulator has no AOD (see "Screen-off and the app view"); the AOD branch of late-resume (`+0x1D` bit 0 set) needs the watch. Without AOD the emulator runs the same `0x28` path under a BLE session (S1) | — |
+
 ## Project 2: the stub's own channel key K
 
 - `AT GETSECRET` is handled by `0x100E9DD0`: `0x1010E215("APP_SECRET", buf, 32)` reads the pairing secret from NVRAM

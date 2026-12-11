@@ -34,16 +34,19 @@ BUILT_STUB = paths.ROOT / "target/wp2-stub.bin"
 
 def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0x1025A100, applist=0, widget=0,
               entry=None, guard=None, types=None,
-              proc_list=None, image_cf=None, image_unpack=None, source=None):
+              proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
-    image_cf, image_unpack: the image loader's hooks; source: the data source hook."""
+    image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
+    late-resume hook."""
     fields = (boot, ble, view_proc, view_name, applist, widget)
     version = 1
     if guard is not None or types is not None:
         fields, version = fields + tuple(guard or (SKIP,) * 5), 2
     if types is not None:
         fields, version = fields + (TYPES_AT, proc_list or 0, image_cf or 0, image_unpack or 0, source or 0), 3
+    if wake is not None:
+        fields, version = fields + (wake,), 4
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -66,6 +69,8 @@ TYPES_AT = 0x1025A180
 SKIP = 0x1025A0E1
 # the data source dispatcher's "no such source" branch (0x100DAA90): mvn r0, #0xf
 SOURCE_UNKNOWN, MVN_R0_15 = 0x100DAACC, bytes.fromhex("6ff00f00")
+# the launcher's late-resume: return-to-face check, then AOD exit
+WAKE_CALL, STOCK_RESUME = 0x1005E1B0, 0x100C286C
 # the parser of tag 0x82 looks the widget's first image up here and drops a widget without one
 PROC_LIST_CALL, STOCK_IMAGE_LIST = 0x100DB378, 0x101B7810
 # the face's image loader maps the header's format and unpacks LZ4; the header reader 0x101B8E28, whose format the
@@ -134,7 +139,7 @@ def synthetic_app():
     for at, target in ((firmware.BOOT_CALL, firmware.STOCK_HEAP_INIT), (firmware.BLE_CALL, firmware.STOCK_BLE_READ),
                        *((at, target) for at, target, _ in firmware.GUARD_WP2),
                        (PROC_LIST_CALL, STOCK_IMAGE_LIST), *((c, STOCK_IMAGE_CF) for c in IMAGE_CF_CALLS),
-                       (IMAGE_UNPACK_CALL, STOCK_IMAGE_UNPACK)):
+                       (IMAGE_UNPACK_CALL, STOCK_IMAGE_UNPACK), (WAKE_CALL, STOCK_RESUME)):
         app[at - 0x10000000:at - 0x10000000 + 4] = firmware.thumb_bl(at, target)
     return app
 
@@ -426,6 +431,25 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual(out[at:at + 4], firmware.thumb_b_w(SOURCE_UNKNOWN, 0x1025A0C0))
         with self.assertRaisesRegex(ValueError, "stub"):
             firmware.add_stub(synthetic_app(), fake_stub(types=type_table(), source=0x1025A0C0))
+
+    def test_wake_hook_patched(self):
+        at = WAKE_CALL - 0x10000000
+        out = synthetic_app()
+        firmware.add_stub(out, fake_stub(types=type_table(), wake=0x1025A0C1))
+        self.assertEqual(out[at:at + 4], firmware.thumb_bl(WAKE_CALL, 0x1025A0C0))
+        older = synthetic_app()
+        firmware.add_stub(older, fake_stub(types=type_table()))
+        self.assertEqual(older[at:at + 4], firmware.thumb_bl(WAKE_CALL, STOCK_RESUME))
+        for bad in (0x1025A0C0, 0x100C286D):
+            with self.subTest(wake=hex(bad)), self.assertRaisesRegex(ValueError, "stub"):
+                firmware.add_stub(synthetic_app(), fake_stub(types=type_table(), wake=bad))
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_wake_call_is_stock(self):
+        # late-resume (launcher message 0x28): the return-to-face check, then AOD exit, unconditionally
+        at = WAKE_CALL - 0x10000000
+        self.assertEqual(STOCK[at:at + 8], firmware.thumb_bl(WAKE_CALL, STOCK_RESUME)
+                         + firmware.thumb_bl(WAKE_CALL + 4, 0x10067828))
 
     @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
     def test_source_branch_is_stock(self):

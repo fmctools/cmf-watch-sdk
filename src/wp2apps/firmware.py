@@ -24,6 +24,8 @@ STUB_HEADER_V2 = struct.Struct("<4sIIIIIII5I")
 # header version 3 adds the procedural widget type table and image list hook (fw/wp2-stub/src/wfproc.rs), the
 # image format hooks (fw/wp2-stub/src/wfimg.rs) and the data source hook (fw/wp2-stub/src/wfsrc.rs)
 STUB_HEADER_V3 = struct.Struct("<4sIIIIIII5I5I")
+# header version 4 adds the wake hook (fw/wp2-stub/src/wfproc.rs, stub 13)
+STUB_HEADER_V4 = struct.Struct("<4sIIIIIII5I5II")
 VIEW_TABLE, VIEW_TABLE_END = 0x100004B8, 0x100013E8
 # 0x101461AC and 0x10055458 hold the same values but bound neighbouring tables (docs/recon.md)
 VIEW_START_LITERALS = (0x1018BC24, 0x1018DF3C)
@@ -53,6 +55,9 @@ IMAGE_CF_CALLS, STOCK_IMAGE_CF = (0x100DB7B6, 0x101B8E5E), 0x101B8FD2
 IMAGE_UNPACK_CALL, STOCK_IMAGE_UNPACK = 0x100DB9F0, 0x101822C0
 # the data source dispatcher 0x100DAA90 on a source past its table (0x8D): mvn r0, #0xf, then it returns
 SOURCE_UNKNOWN, STOCK_SOURCE_UNKNOWN = 0x100DAACC, bytes.fromhex("6ff00f00")
+# the launcher's late-resume (message 0x28): `bl` of the return-to-face check, right before AOD exit 0x10067828
+# (docs/recon.md, "Screen wake")
+WAKE_CALL, STOCK_RESUME = 0x1005E1B0, 0x100C286C
 # the watch face guard's hooks in the order of both stub headers
 WF_BOOT, WF_SAVED, POWER_DOWN, FORCED_REBOOT, WF_PARSE = range(5)
 # (bl site, its stock target, hook), docs/recon.md "Watch face boot guard"
@@ -306,13 +311,13 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
 
 def add_stub(out: bytearray, stub: bytes) -> None:
     version = struct.unpack_from("<I", stub, 4)[0]
-    header = {2: STUB_HEADER_V2, 3: STUB_HEADER_V3}.get(version, STUB_HEADER)
+    header = {2: STUB_HEADER_V2, 3: STUB_HEADER_V3, 4: STUB_HEADER_V4}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
-    guard, (types, proc_list, image_cf, image_unpack, source) = rest[:5], (*rest[5:], 0, 0, 0, 0, 0)[:5]
+    guard, (types, proc_list, image_cf, image_unpack, source, wake) = rest[:5], (*rest[5:], 0, 0, 0, 0, 0, 0)[:6]
     base = APP_VBASE + STUB_OFFSET
-    code = (boot, view_proc) + tuple(p for p in (ble, applist, proc_list, image_cf, image_unpack, source) if p)
+    code = (boot, view_proc) + tuple(p for p in (ble, applist, proc_list, image_cf, image_unpack, source, wake) if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in (1, 2, 3) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in (1, 2, 3, 4) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if widget:
@@ -353,6 +358,8 @@ def add_stub(out: bytearray, stub: bytes) -> None:
             put(out, call, thumb_bl(call, target), thumb_bl(call, hook & ~1))
     if source:
         put(out, SOURCE_UNKNOWN, STOCK_SOURCE_UNKNOWN, thumb_b_w(SOURCE_UNKNOWN, source & ~1))
+    if wake:
+        put(out, WAKE_CALL, thumb_bl(WAKE_CALL, STOCK_RESUME), thumb_bl(WAKE_CALL, wake & ~1))
     if types:
         for lit in PROC_TYPES_LITERALS:
             put(out, lit, struct.pack("<I", PROC_TYPES), struct.pack("<I", types))
