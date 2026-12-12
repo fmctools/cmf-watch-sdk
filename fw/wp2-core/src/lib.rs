@@ -3,6 +3,7 @@
 pub mod aes;
 pub mod cards;
 pub mod chan;
+pub mod etc2;
 pub mod events;
 pub mod font8x8;
 #[cfg(target_os = "none")]
@@ -11,6 +12,7 @@ pub mod gfx;
 pub mod gps;
 pub mod heart;
 pub mod heap;
+pub mod memory;
 pub mod layout;
 pub mod lvcmd;
 pub mod model;
@@ -23,4 +25,5 @@ pub mod pwm;
 pub mod stock;
 pub mod storage;
 pub mod wfguard;
+pub mod wfproc;
 pub mod widget;

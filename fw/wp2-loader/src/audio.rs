@@ -13,6 +13,7 @@
 // never play.
 use core::ptr::{addr_of_mut, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU8, Ordering};
+use crate::plat::heap::{self, RES};
 use wp2_core::layout::stub_ram;
 use wp2_core::lvcmd::{audio_level, AudioCmd};
 use wp2_core::stock::*;
@@ -64,7 +65,7 @@ fn take_ring() -> bool {
     if ring().is_some() {
         return true;
     }
-    let p = wp2_core::heap::alloc(wp2_core::heap::RES, RING_SIZE as u32, 4);
+    let p = heap::alloc(RES, RING_SIZE as u32, 4);
     RING.store(p.cast(), Ordering::Release);
     !p.is_null()
 }
@@ -232,5 +233,5 @@ pub fn stop() { #[cfg(feature = "wp3")] return;
     TAIL.store(0, Ordering::Release);
     // the app is gone: its ring back to the heap
     let p = RING.swap(null_mut(), Ordering::AcqRel);
-    unsafe { wp2_core::heap::free(wp2_core::heap::RES, p.cast()) };
+    unsafe { heap::free(RES, p.cast()) };
 }

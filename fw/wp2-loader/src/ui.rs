@@ -37,6 +37,7 @@ pub fn count_present() {
     count(0, 1);
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 struct ImgDsc {
     header: u32,
@@ -44,16 +45,35 @@ struct ImgDsc {
     data: *const u8,
 }
 
+const EMPTY_DSC: ImgDsc = ImgDsc { header: 0, data_size: 0, data: null() };
+
+fn frame_image(data: *const u8) -> ImgDsc {
+    ImgDsc { header: CF_TRUE_COLOR | (W as u32) << 10 | (H as u32) << 21, data_size: FB_BYTES, data }
+}
+
+// disp and front are read only by swap_frame (WP2)
+#[cfg_attr(feature = "wp3", allow(dead_code))]
 struct Ui {
     fb: *mut u8,
+    disp: Obj,
     scr: Obj,
     input: Option<Cb>,
     img: Obj,
     timer: *mut c_void,
-    dsc: ImgDsc,
+    dsc: [ImgDsc; 2],
+    front: usize,
 }
 
-static mut UI: Ui = Ui { fb: null_mut(), scr: null_mut(), input: None, img: null_mut(), timer: null_mut(), dsc: ImgDsc { header: 0, data_size: 0, data: null() } };
+static mut UI: Ui = Ui {
+    fb: null_mut(),
+    disp: null_mut(),
+    scr: null_mut(),
+    input: None,
+    img: null_mut(),
+    timer: null_mut(),
+    dsc: [EMPTY_DSC; 2],
+    front: 0,
+};
 
 fn ui() -> &'static mut Ui {
     unsafe { &mut *addr_of_mut!(UI) }
@@ -76,10 +96,12 @@ pub fn preload(view_id: u32) -> i32 {
 // returns the screen; the image starts hidden under the menu
 pub fn layout(data: *mut c_void, input: Cb, tick: Cb) -> Obj {
     let u = ui();
-    let scr = stock!(LV_DISP_GET_SCR_ACT, fn(*mut c_void) -> Obj)(unsafe { *(data as *const *mut c_void) });
-    u.dsc = ImgDsc { header: CF_TRUE_COLOR | (W as u32) << 10 | (H as u32) << 21, data_size: FB_BYTES, data: u.fb };
+    u.disp = unsafe { *(data as *const Obj) };
+    let scr = stock!(LV_DISP_GET_SCR_ACT, fn(Obj) -> Obj)(u.disp);
+    u.front = 0;
+    u.dsc[0] = frame_image(u.fb);
     u.img = stock!(LV_IMG_CREATE, fn(Obj) -> Obj)(scr);
-    stock!(LV_IMG_SET_SRC, fn(Obj, *const ImgDsc))(u.img, &u.dsc);
+    stock!(LV_IMG_SET_SRC, fn(Obj, *const ImgDsc))(u.img, &u.dsc[0]);
     stock!(LV_OBJ_ADD_FLAG, fn(Obj, u32))(u.img, FLAG_CLICKABLE | FLAG_HIDDEN);
     // a KNOB filter also registers the image as the display's knob object (crown events), docs/recon.md
     for filter in [PRESSED, RELEASED, KNOB] {
@@ -137,10 +159,36 @@ pub fn delete() {
     crate::status::detach();
     unsafe { heap::free(FB, u.fb) };
     u.fb = null_mut();
+    u.disp = null_mut();
     u.scr = null_mut();
     u.input = None;
     u.img = null_mut();
     u.timer = null_mut();
+}
+
+/// Installs a complete frame once the GPU has finished with the current source.
+/// If the wait fails, returns the submitted buffer without changing the source.
+#[cfg(not(feature = "wp3"))]
+pub fn swap_frame(back: *mut u8, release: impl FnOnce(*mut u8)) {
+    crate::plat::load::sync_psram(back, FB_BYTES);
+    if stock!(VG_LITE_FINISH, fn() -> i32)() != 0 {
+        release(back);
+        return;
+    }
+
+    let (old, disp, img, source) = {
+        let u = ui();
+        let old = core::mem::replace(&mut u.fb, back);
+        u.front ^= 1;
+        // Keep the installed descriptor unchanged until it has been detached.
+        u.dsc[u.front] = frame_image(back);
+        (old, u.disp, u.img, &raw const u.dsc[u.front])
+    };
+    stock!(LV_IMG_SET_SRC, fn(Obj, *const ImgDsc))(img, source);
+    let bounds = [0, 0, W as i32 - 1, H as i32 - 1];
+    stock!(LV_OBJ_INVALIDATE_AREA, fn(Obj, *const i32))(img, bounds.as_ptr());
+    release(old);
+    stock!(LV_REFR_NOW, fn(Obj))(disp);
 }
 
 pub fn invalidate() {

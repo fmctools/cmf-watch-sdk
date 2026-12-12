@@ -264,12 +264,42 @@ fn rgb(r: u32, g: u32, b: u32) -> u16 {
 | Statics | `.bss` is written into the image as zeros (`llvm-objcopy --set-section-flags .data=alloc,load,contents`), so a `static mut [u8; 8192]` adds 8 KiB to the package and the install. They start fresh on every launch: the image is reloaded from NAND | `scripts/build-app`, `fw/wp2-core/src/load.rs` |
 | Bitmaps | pixels of `bitmaps/*.png` live in the image like any static: keep **all bitmap pixels ≤ 48 KiB** and every side ≤ 466 px so code + data + the 27 664 B menu icon still fit the 131 072 B package; a full-screen image (434 312 B) can never be baked | `docs/bitmap-assets.md`, `wp2apps.bitmaps` |
 | Stack | 8 KiB (`0x2000`), no guard: an overflow corrupts the thread struct. Put buffers over ~1 KiB in a `static mut` (api-demo `SCRATCH`, herdr-agents `STORE`) | `fw/wp2-loader/src/app.rs`, `ThreadBuf` |
-| Heap | none: no allocator, no `alloc`. Fixed arrays only | |
+| Heap | Optional arena from the loader. Apps can use it for buffers or initialize their own Rust allocator. | Memory below |
 | Floats | compile to soft-float library calls (target is `eabi`, not `eabihf`): an `f32` multiply linked `__aeabi_fmul` and grew `.text` by ~600 B. No shipped app uses floats on the device; use integers and fixed point (`sin`/`cos` in Q14 in `agent-glow/src/glow.rs`) | build check in this guide's scratch |
 | Formatting | `core::fmt::Write` into a fixed buffer works (`Line` in `vibration-lab/src/main.rs`, `Buf` in `api-demo/src/main.rs`); it costs code size. herdr-agents formats digits by hand | |
 | Thread | one Zephyr thread at priority 14, the lowest preemptible (idle is 15): stock BLE, UI and sensors preempt the app, so a busy app does not freeze the watch, but it burns battery and starves `standby` | `fw/wp2-loader/src/app.rs`, `APP_PRIO` |
 | Panic | the SDK handler turns the motor off and exits with `-1` (menu: `Error -1`). A CPU fault is not caught | `sdk/cmf-wp2-app/src/lib.rs` |
 | ABI | an app built with this SDK needs a 1.1 loader; on a 1.0 loader `main` never runs and the menu shows `Error -2` | `__start` in `lib.rs` |
+
+### Memory
+
+`cmf_wp2_app::memory::Memory::open(api)` probes for the memory service. Handle
+`MemoryError::Unsupported` when the loader lacks the service. An app can hold one arena at
+a time. It is zeroed, aligned to 64 bytes, and available until dropped or the app is unloaded.
+
+```rust
+use cmf_wp2_app::{Api, memory::{Arena, Memory, MemoryError}};
+
+fn history_buffer(api: &Api) -> Result<Arena<'_>, MemoryError> {
+    let memory = Memory::open(api)?;
+    memory.take(16 * 1024..=32 * 1024)
+}
+```
+
+`Arena::as_mut_slice()` gives access to the actual bytes granted. Use `n..=n` for an exact size.
+`Memory::stats()` reports total free bytes, the largest free block, how much the loader can
+currently grant, and the active arena's size. `has_arena` distinguishes a held arena from a
+zero offer caused by low memory. The loader rechecks the stock reserve in `take`.
+
+An arena can feed `BLIT` directly (a canvas frame rendered into it). `IMAGE_SRC` pixels and
+`lv_submit` records must stay in the app image. Avoid an exact request of 434 312 B (one
+full-screen RGB565 frame): JHeap places that size differently, so use a range such as
+`434_312..=434_312 + 64` (details in `docs/abi-1.4.md`).
+
+To supply a Rust `#[global_allocator]`, acquire the arena in `main`, consume it with
+`Arena::into_raw_parts()`, and initialize the allocator before the first heap allocation.
+The loader holds that block until app unload. Use `try_reserve` on collections when the app
+can recover from running out of space inside its arena.
 
 ### Watch 3 Pro (port in progress)
 
@@ -295,8 +325,8 @@ long-press sheet offers only Delete), and `time()` comes from the UTC clock plus
 - Measured in the emulator (not hardware; `tests/test_demo_e2e.py` prints it): agent-glow with dirty redraws
   flushes ~255 KB per frame (58 % of full) and draws a frame in 16–25 ms of its 33 ms. On the watch it looks nearly
   smooth. There are no hardware frame timings yet.
-- There is no double buffering. LVGL can read the buffer while the app draws, so draw a frame quickly and `show`
-  right after.
+- Drawing through `rect`, `text`, `pixels` and `show` uses one buffer. LVGL can read it while the app draws.
+  Use the direct display below to render full frames into a separate back buffer.
 
 ## 3. API reference
 
@@ -312,6 +342,34 @@ inside the app (there is no wrapper). `cmf_wp2_app::api()` returns `Some(&Api)` 
 | `text(x: i16, y: i16, text: &str, rgb565: u16)` | Top-left of the first 16×16 cell at (x, y). Draws only the glyph pixels (transparent background): clear the area first with `rect`. ASCII and Cyrillic `А–я`, `Ё`, `ё` have glyphs; any other char and every invalid UTF-8 byte draws one `?` cell (`fw/wp2-core/src/gfx.rs`). **At most 64 bytes per call** (`TEXT_MAX`, `fw/wp2-loader/src/app.rs`): longer text is cut silently, which is 32 Cyrillic chars. No wrapping, no width query: width = 16 × chars |
 | `pixels(px: &[u16], x: i16, y: i16, w: u16, h: u16)` | Draws `w * h` row-major RGB565 pixels at (x, y), clipped like `rect`; `0`, or `-1` for a side outside 1..=466 or a short `px` (docs/bitmap-assets.md). One copy on a loader with bitmaps; on an older loader or the simulator the same picture falls back to spans of `rect` |
 | `show()` | Publishes what was drawn since the last `show` (see "What is slow"). Without it nothing is guaranteed to reach the panel. While paused the box stays pending and the loader repaints everything on resume |
+
+### Direct display
+
+On a Watch Pro 2 loader with direct display support, `api.display()` opens an exclusive handle to two
+466×466 RGB565 buffers. The ABI remains 1.3. Older loaders, Watch 3 Pro and the desktop simulator return
+`DisplayError::Unsupported`. The loader allocates the extra 434,312-byte PSRAM buffer on demand and frees it
+when the app exits. The direct mode lasts for the run, like the LVGL UI mode. Open it before creating an LVGL
+screen. While direct mode is active, use the frame lease for drawing. UI batches and `pixels` return
+`-16`, and `rect`, `text` and `show` have no effect. Other loader services stay available.
+
+- If `api.display()` returns `DisplayError::Paused`, retry from the event loop with a finite timeout.
+  After a successful open, screen suspend and wake send `PAUSE` and `RESUME` for drawing. Vibration
+  and host messaging follow their usual rules while the screen is suspended.
+- `display.acquire()` waits for a writable frame without consuming input events. `try_acquire()` returns
+  `Ok(None)` while a queued frame still owns the other buffer. Both can return `DisplayError::Paused`
+  when the app is covered or the screen is suspended. Handle `PAUSE`, `RESUME` and `BUTTON` in the
+  normal event loop.
+- `frame.pixels()` contains `width() * height()` pixels in row order, with no padding between rows.
+  Render the entire frame. The first back buffer starts black, and a reused buffer retains earlier contents.
+  Dropping an unpresented frame returns its lease. Dropping `Display` lets the app acquire a new handle
+  without reallocating the buffers.
+- `frame.present()` consumes the lease, queues the frame, and posts a message to the UI thread. The UI thread
+  synchronizes PSRAM and waits for pending VG-Lite work before switching the image source. It then returns the
+  old source to the app and runs the synchronous stock refresh. If the wait fails, the loader drops the queued
+  frame and returns its buffer to the app. The stock display driver manages presentation timing at the AMOLED panel.
+
+[`direct-cube`](../sdk/examples/direct-cube/src/main.rs) draws a rotating wireframe cube with this API.
+Build it with `scripts/build-app direct-cube 1` and press the crown to exit.
 
 ### Bitmap assets
 
