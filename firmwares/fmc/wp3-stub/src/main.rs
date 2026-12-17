@@ -85,7 +85,7 @@ extern "C" fn wp3_boot_c() {
     ram.api = 1;
     ram.stub_version = STUB_VERSION;
     ram.version_magic = VERSION_MAGIC;
-    ram.kick = ble::wp3_kick as usize as u32;
+    ram.kick = ble::wp3_kick as *const () as usize as u32;
     ram.kick_magic = wp2_core::layout::KICK_MAGIC;
 }
 

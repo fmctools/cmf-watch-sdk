@@ -145,7 +145,7 @@ fn drain(ram: &mut StubRam) {
             return;
         }
         plain[2..2 + n].copy_from_slice(&m.data[..n]);
-        if !event(ram, &plain[..2 + n]) {
+        if !reply(ram, EVENT, &plain[..2 + n]) {
             return;
         }
         ram.out_seq = ram.out_seq.wrapping_add(1);
@@ -189,19 +189,12 @@ fn keyed(addr: u32) -> bool {
     unsafe { core::slice::from_raw_parts(addr as *const u8, 16) }.iter().any(|&b| b != 0)
 }
 
-// true once the frame is in the stream; the reply opcode is the request's | 0xA000 (DATA: 0xB0A9)
+// true once the frame is in the stream; the reply opcode is the request's | 0xA000 (DATA: 0xB0A9, EVENT stays EVENT)
 fn reply(ram: &mut StubRam, c2: u16, plain: &[u8]) -> bool {
-    frame_out(ram, c2 | 0xA000, plain)
-}
-
-fn event(ram: &mut StubRam, plain: &[u8]) -> bool {
-    frame_out(ram, EVENT, plain)
-}
-
-fn frame_out(ram: &mut StubRam, reply_c2: u16, plain: &[u8]) -> bool {
     let encrypt: extern "C" fn(*mut u16, *const u8, u32, u32) -> *const u8 =
         unsafe { transmute(M.encrypt as usize) };
     let send: extern "C" fn(*const u8, u32) -> i32 = unsafe { transmute(M.send as usize) };
+    let reply_c2 = c2 | 0xA000;
     let mut n = 0u16;
     let mut sealed = [0u8; 160];
     let cipher = if ram.chan_mode == 1 {
