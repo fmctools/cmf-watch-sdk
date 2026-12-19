@@ -381,6 +381,22 @@ class FirmwareTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 firmware.patch(STOCK, fake_stub(), blob=(at, b"fnt"))
 
+    def test_sdfs_sums_as_the_stock_checks(self):
+        files = {"S.pkg": bytes(range(256)) * 7 + b"xyz", "L.pkg": b"\x01" * 4}
+        img = firmware.sdfs(files)
+        name, count, size, _, dir_sum, _ = struct.unpack_from("<12sIIIII", img)
+        self.assertEqual((name.rstrip(b"\0"), count, size), (b"sdfs.bin", 2, len(img)))
+        words = lambda b: sum(struct.unpack_from(f"<{len(b) // 4}I", b)) & 0xFFFFFFFF  # 0x101BB96A
+        self.assertEqual(dir_sum, words(img[32:32 + 64]))
+        for i, (n, body) in enumerate(files.items()):
+            fname, off, fsize, _, _, fsum = struct.unpack_from("<12sIIIII", img, 32 * (i + 1))
+            self.assertEqual((fname.rstrip(b"\0").decode(), img[off:off + fsize]), (n, body))
+            self.assertEqual(fsum, words(body[:len(body) & ~3]))
+            self.assertEqual(off % 512, 0)
+        self.assertNotIn(firmware.res_e_version(img), (5, 6))
+        with self.assertRaises(ValueError):
+            firmware.sdfs({"a-very-long-name.pkg": b""})
+
     def test_motor_hook_encoding(self):
         # llvm-objdump of movw r12, #358; mul r3, r3, r12; lsrs r3, r3, #10; b.w 0x100FB4B4 at 0x10259F00
         hook = firmware.motor_hook(350)

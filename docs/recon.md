@@ -1289,3 +1289,17 @@ Addresses for JX402 `1.0.0.73` (`wp2-core::stock`, `fw/wp2-loader/src/display.rs
 | Memory and fps | ResFbHeap with figOS running: loader 72 KB, image 1146 KB, arena 3476 KB (was 2628 KB), view surface 2 × 424 KB, 1.05 MiB free. 11-12 composer posts a second on the idle face in the emulator | high (emulator) || Fonts on NOR | the figOS firmware puts `target/figos-fonts.bin` (shell/build.rs: `figOSfnt`, size, FNV-1a, the fonts 4-aligned) at `0x10270000`, after app.bin and its stub, inside the ACTH size; it is read in place (XIP) like the stub's code. 21 of 38 instances plus Monaspace, 866 KB of the 876 KiB there; S.pkg's image 1146 → 621 KB, ResFbHeap free with figOS running 1.05 → 1.47 MiB (the arena stays at its 3.5 MiB maximum). The image refuses a firmware whose header does not match (`-2`) | high (emulator) |
 | Frame time | single core: figOS draws, then sends, one after the other (on its board the send runs on the second core with DMA). A full frame (189k px damaged) in the emulator: drawing 15-27 ms, figOS's RGB888 → RGB565 conversion 15.5 ms, clearing its frame 2 ms, the copy into the surface 5.5 ms; 19-20 fps. newlib-nano's byte-wise memset/memcpy cost 18 + 10 ms of that (full newlib instead), -Os → -O2 another 10 %. The emulator counts instructions (icount shift 3), not memory stalls: the watch's rate is unknown | high (emulator) |
 
+## figOS firmware, one image
+
+The figOS firmware carries its App Loader and figOS in res_e (`firmware.toml` `res_e`), so one image from FMC is
+the whole thing. Static (the stock app.bin, the Actions SDK's `bootloader/subsys/sdfs`, Apache-2.0), then the
+emulator's full OTA.
+
+| What | Finding | Confidence |
+|---|---|---|
+| SDFS API | `sd_fopen(path)` `0x100F59A8` (`"sdfs:stor_id=%d, p=%d"`), `sd_fread(file, buf, len)` `0x100F5B90`, `sd_fclose` `0x101BB9BC`, `sd_fsize(path)` `0x101BBA92`; `sd_file` {start, size, readptr, u8 storage, u8 part} from a 24-entry pool (`0x100F5960`). `/NAND:E/<name>`: storage NAND, partition E (res_e), the name after `:E/` | high |
+| SDFS layout | header {`"sdfs.bin"` name[12], u32 count, u32 size, u32, u32 entry sum, u32}, then 32-byte entries {name[12], u32 offset from the image start, u32 size, u32, u32, u32 data sum} | high |
+| Boot check | `0x100F5E44` (`"%s check ok/fail"`, `"dir check fail:0x%x!=0x%x"`): the word sum (`0x101BB96A`) of every entry against header `+0x18`, and of every file's data (read in 0x800 chunks, a last partial word left out) against its entry `+0x1C`. A failure sets `res_chk`: the "upgrade again" screen | high (static) |
+| res_e version | the OTA writes res_e only when its version differs from the running app's table (Cinder, above), so figOS's res_e gets a version from its content (`firmware.res_e_version`) and its app.bin's table the same | high (static) |
+| Install | the figOS stub, at the face's PRELOAD before the loader view loads the loader: `/NAND:E/L.pkg` and `/NAND:E/S.pkg` whose 64-byte package header (with its body CRC) differs from the installed one are copied to the slot's `.tmp`, then renamed over the package | emulator |
+

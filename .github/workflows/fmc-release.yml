@@ -10,6 +10,8 @@
 # FMC_LIVE_PATCHED_WP3 / FMC_LIVE_LOADER_WP3, see scripts/publish-fmc) and its own tags (wp3-stub-vN, wp3-loader-...).
 # cinder: the Cinder firmware (firmwares/cinder) for the Watch Pro 2, firmware only (it takes the wp2 App Loader); its
 # record (kind custom) is FMC_LIVE_PATCHED_CINDER, its tags cinder-stub-vN.
+# figos: the figOS firmware (firmwares/figos) for the Watch Pro 2, manual runs only (not in `all`): one image with its
+# own App Loader and figOS (res_e); its record (kind custom) is FMC_LIVE_PATCHED_FIGOS, its tags figos-stub-vN.
 name: FMC release
 
 on:
@@ -24,9 +26,9 @@ on:
         type: choice
         options: [firmware, loader, both]
       model:
-        description: Which watch (wp2 = Watch Pro 2, wp3 = Watch 3 Pro; cinder = the Cinder firmware, Watch Pro 2)
+        description: Which watch (wp2 = Watch Pro 2, wp3 = Watch 3 Pro; cinder, figos = those firmwares, Watch Pro 2)
         type: choice
-        options: [wp2, wp3, both, cinder, all]
+        options: [wp2, wp3, both, cinder, figos, all]
         default: wp2
       description:
         description: Store description, markdown (\n for a line break; empty keeps the live text; `both` gives it to both records)
@@ -87,6 +89,9 @@ jobs:
           rustup component add llvm-tools
           echo "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin" >> "$GITHUB_PATH"
           cargo install resvg --locked  # app icons in test_sdk; not in Ubuntu 24.04
+      - name: Arm GCC and newlib (figOS's C)
+        if: env.MODEL == 'figos'
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
       - name: Tests
         env:
           CMF_WATCH_UTILS: ${{ github.workspace }}/cmf-watch-utils
@@ -107,6 +112,12 @@ jobs:
             uv run --locked wp2apps ota-image --app target/cinder/app-wp2.bin --output target/fw-cinder.bin \
               --version-code $((0x10000 + stub)) --empty-res-e
           fi
+          if [ "$MODEL" = figos ]; then
+            # the shell and its fonts first: firmware.toml puts them in app.bin (fonts) and res_e (S.pkg, L.pkg)
+            scripts/build-figos
+            scripts/build-fw figos --ota --version-code $((0x10000 + stub))
+            cp target/figos/fw-wp2.bin target/fw-figos.bin
+          fi
           if [ "$MODEL" = wp3 ] || [ "$MODEL" = both ] || [ "$MODEL" = all ]; then
             test -f target/app-wp3.bin  # build-fw skips it without the 3 Pro stock image
             uv run --locked wp2apps ota-image --model wp3 --app target/app-wp3.bin --output target/fw-wp3.bin \
@@ -120,6 +131,7 @@ jobs:
           FMC_LIVE_PATCHED_WP3: ${{ vars.FMC_LIVE_PATCHED_WP3 }}
           FMC_LIVE_LOADER_WP3: ${{ vars.FMC_LIVE_LOADER_WP3 }}
           FMC_LIVE_PATCHED_CINDER: ${{ vars.FMC_LIVE_PATCHED_CINDER }}
+          FMC_LIVE_PATCHED_FIGOS: ${{ vars.FMC_LIVE_PATCHED_FIGOS }}
           FMC_DESCRIPTION: ${{ inputs.description }}
           FMC_NOTES: ${{ inputs.notes }}
           FMC_AUTO: ${{ github.event_name == 'push' && '1' || '' }}  # nothing new to release: skipped, not refused
@@ -132,6 +144,15 @@ jobs:
           # drafts would leave those on FMC)
           if [ "$MODEL" = cinder ] && [ "$WHAT" != firmware ]; then
             echo "refused: Cinder releases its firmware only (the App Loader is the Watch Pro 2 one)" >&2; exit 1
+          fi
+          if [ "$MODEL" = figos ]; then
+            if [ "$WHAT" != firmware ]; then echo "refused: figOS releases its firmware only (its loader is in it)" >&2; exit 1; fi
+            if [ -z "$FMC_LIVE_PATCHED_FIGOS" ]; then
+              echo "refused: set the repository variable FMC_LIVE_PATCHED_FIGOS (scripts/publish-fmc)" >&2; exit 1
+            fi
+            if [ -z "$FMC_NOTES" ] && [ -z "$(git tag --list 'figos-*')" ]; then
+              echo "refused: the first figOS release needs the notes input" >&2; exit 1
+            fi
           fi
           if has cinder && [ "$WHAT" != loader ]; then
             if [ -z "$FMC_LIVE_PATCHED_CINDER" ]; then
@@ -162,7 +183,7 @@ jobs:
               id=$(scripts/publish-fmc draft firmware "target/fw-$m.bin" "$m")
               [ -z "$id" ] || drafts+="$m firmware $id $(sha256sum "target/fw-$m.bin" | cut -d' ' -f1);"
             fi
-            if [ "$WHAT" != firmware ] && [ "$m" != cinder ]; then  # Cinder takes the wp2 App Loader
+            if [ "$WHAT" != firmware ] && [ "$m" != cinder ] && [ "$m" != figos ]; then  # Cinder takes the wp2 App Loader
               id=$(scripts/publish-fmc draft loader "$loader" "$m")
               [ -z "$id" ] || drafts+="$m loader $id $(sha256sum "$loader" | cut -d' ' -f1);"
             fi
@@ -188,6 +209,7 @@ jobs:
           FMC_LIVE_PATCHED_WP3: ${{ vars.FMC_LIVE_PATCHED_WP3 }}
           FMC_LIVE_LOADER_WP3: ${{ vars.FMC_LIVE_LOADER_WP3 }}
           FMC_LIVE_PATCHED_CINDER: ${{ vars.FMC_LIVE_PATCHED_CINDER }}
+          FMC_LIVE_PATCHED_FIGOS: ${{ vars.FMC_LIVE_PATCHED_FIGOS }}
           GH_TOKEN: ${{ github.token }}
           DRAFTS: ${{ needs.draft.outputs.drafts }}
         run: |
@@ -208,7 +230,7 @@ jobs:
             [ -n "$id" ] || continue
             tag=$(scripts/publish-fmc promote "$id" "$sha" out "$m")
             git tag "$tag" "$GITHUB_SHA" && git push origin "$tag"
-            suffix=""; [ "$m" = wp3 ] && suffix=" (Watch 3 Pro)"; [ "$m" = cinder ] && suffix=" (Cinder)"
+            suffix=""; [ "$m" = wp3 ] && suffix=" (Watch 3 Pro)"; [ "$m" = cinder ] && suffix=" (Cinder)"; [ "$m" = figos ] && suffix=" (figOS)"
             if [ "$kind" = loader ]; then
               f=out/loader.wp2app; [ "$m" = wp3 ] && f=out/loader-wp3.wp2app
               release "$tag" "App Loader$suffix $tag" out/loader-notes.md "$f"

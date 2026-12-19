@@ -241,6 +241,32 @@ RES_VERSIONS = 0x101EAF18
 RES_E_ID, RES_E_EMPTY_VERSION = 14, 6
 
 
+def sdfs(files: dict[str, bytes]) -> bytes:
+    """An SDFS image (Actions SDK sdfs.h): a 32-byte header {"sdfs.bin", u32 count, u32 size, u32, u32 entry sum, u32},
+    then a 32-byte entry per file {name[12], u32 offset from the image start, u32 size, u32, u32, u32 data sum}, the data
+    512-aligned. The stock checks both sums at boot (0x100F5E44: words of the entries; words of each file's data, a
+    last partial word left out) and a failed one is the "upgrade again" screen (docs/recon.md, "figOS firmware, one
+    image"). Names up to 12 bytes; read as /NAND:E/<name> with sd_fopen."""
+    def words(b: bytes) -> int:
+        return sum(struct.unpack_from(f"<{len(b) // 4}I", b)) & 0xFFFFFFFF
+    at = -(-32 * (len(files) + 1) // 512) * 512
+    entries, data = b"", b""
+    for name, body in files.items():
+        if not 0 < len(name.encode()) <= 12:
+            raise ValueError(f"SDFS name {name!r}: 1..12 bytes")
+        entries += struct.pack("<12sIIIII", name.encode(), at + len(data), len(body), 0, 0, words(body))
+        data += body + bytes(-len(body) % 512)
+    head = bytes(at - 32 - len(entries))
+    size = at + len(data)
+    return struct.pack("<12sIIIII", b"sdfs.bin", len(files), size, 0, words(entries), 0) + entries + head + data
+
+
+def res_e_version(content: bytes) -> int:
+    """res_e's version for this content: the OTA writes res_e only when its version differs from the running app's table,
+    so every new content needs a new one (5 is the stock's, 6 the empty one's); app.bin's table gets the same."""
+    return 0x100 + zlib.crc32(content) % 0x7FFF0000
+
+
 def res_entry(app: bytes, file_id: int) -> int:
     for at in range(RES_VERSIONS, RES_VERSIONS + 5 * 8, 8):
         if app[at - APP_VBASE] == file_id:
@@ -329,7 +355,7 @@ def _swap_hook(out: bytearray, at: int, target: int) -> int:
 def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, reserve: bool = True,
           weak: int | None = None, label: str | None = None, drop_views: tuple[str, ...] = (),
           keep_widgets: tuple[int, ...] | None = None, empty_res_e: bool = False, quiet_hog: bool = False,
-          blob: tuple[int, bytes] | None = None, _verify: bool = True) -> bytes:
+          blob: tuple[int, bytes] | None = None, res_e_version: int | None = None, _verify: bool = True) -> bytes:
     """motor: stock vibrations at this many permille of their strength; reserve: the loader's heap reservation;
     weak: a fourth vibration level at this many permille; label: the firmware's name, "<version>-<label>" on the About page (add_label);
     drop_views: stock views (by name) whose entry in the stub's copy of the view table gets the stub's gone_view proc,
@@ -338,7 +364,7 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
     widget WGT_ID stays); empty_res_e: app.bin expects res_e at RES_E_EMPTY_VERSION, the version `ota-image
     --empty-res-e` gives the empty res_e (Cinder); quiet_hog: no "run time" printk from the thread switch hook
     (HOG_PRINT); blob: (address, bytes) put on NOR at that address after everything else, read in place (figOS's
-    fonts)."""
+    fonts); res_e_version: app.bin expects res_e at this version (res_e_version(), figOS's own res_e)."""
     if _verify and not hashlib.sha256(app).hexdigest().startswith(STOCK_SHA256_PREFIX):
         raise ValueError("not the stock JX402 1.0.0.73 app.bin (sha256 mismatch)")
     if stub is not None and not reserve:
@@ -363,10 +389,11 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
         add_stub(out, stub, drop_views)
     if keep_widgets is not None:
         drop_widgets(out, keep_widgets)
-    if empty_res_e:
+    if empty_res_e or res_e_version:
         at = res_entry(out, RES_E_ID) + 4
         old = struct.unpack_from("<I", out, at - APP_VBASE)[0]
-        put(out, at, struct.pack("<I", old), struct.pack("<I", old & 0x80000000 | RES_E_EMPTY_VERSION))
+        version = res_e_version or RES_E_EMPTY_VERSION
+        put(out, at, struct.pack("<I", old), struct.pack("<I", old & 0x80000000 | version))
     out += bytes(-len(out) % 4)
     if label:
         add_label(out, app, label)

@@ -7,6 +7,8 @@
   publish-fmc draft firmware target/fw-wp3.bin wp3   the same for the Watch 3 Pro (its own FMC records)
   publish-fmc draft firmware target/fw-cinder.bin cinder   Cinder (firmwares/cinder), a Watch Pro 2 firmware of its
                                                  own: one record of kind `custom`; it takes the wp2 App Loader
+  publish-fmc draft firmware target/fw-figos.bin figos   figOS (firmwares/figos): the same way as Cinder; its image
+                                                 carries its own loader and figOS (res_e)
   publish-fmc promote DRAFT_ID SHA256 OUT_DIR    the draft's image onto the live record, the draft deleted;
                                                  leaves the image and the description
                                                  (<kind>-notes.md) in OUT_DIR, prints the git tag
@@ -20,6 +22,7 @@ Watch 3 Pro: FMC_LIVE_PATCHED_WP3, FMC_LIVE_LOADER_WP3, the ids of its two live 
 admin UI, with a version such as 1.0.1.77-wp3.0 and stub 0); without them a wp3 draft is refused.
 Cinder: FMC_LIVE_PATCHED_CINDER, its live record (kind `custom`, so FMC Companion, which offers the newest `patched`
 record of the watch's device, never offers it to FMC users; version 1.0.0.73-cinder.0, stub 0).
+figOS: FMC_LIVE_PATCHED_FIGOS, the same kind of record (version 1.0.0.73-figos.0, stub 0).
 
 Release notes go into `firmwares.changelog` ([{version, stub?, notes}], newest first), which FMC Companion shows under
 What's new. Generated notes are the subjects of the commits since the live release's tag that touch its sources.
@@ -44,19 +47,21 @@ LIVE = {  # the records the store shows, per model
     "wp2": {"patched": "kqbnulphohzw2wb", "loader": "bfe60t13x4bgbgc"},
     "wp3": {"patched": os.environ.get("FMC_LIVE_PATCHED_WP3", ""), "loader": os.environ.get("FMC_LIVE_LOADER_WP3", "")},
     "cinder": {"patched": os.environ.get("FMC_LIVE_PATCHED_CINDER", ""), "loader": ""},  # loader: wp2's
+    "figos": {"patched": os.environ.get("FMC_LIVE_PATCHED_FIGOS", ""), "loader": ""},  # loader: in its image
 }
 KIND = {"firmware": "patched", "loader": "loader"}
 SOURCE = {"patched": "https://github.com/cmf-tech-community/cmf-watch-sdk",
           "loader": "https://github.com/cmf-tech-community/cmf-watch-sdk/tree/main/fw/wp2-loader"}
-BOARD = {"wp2": "jx402_01_3089c", "wp3": "jx402_08", "cinder": "jx402_01_3089c"}  # fmc_frontend ota-image.ts reads it at 0x60
+BOARD = {"wp2": "jx402_01_3089c", "wp3": "jx402_08", "cinder": "jx402_01_3089c", "figos": "jx402_01_3089c"}  # fmc_frontend ota-image.ts reads it at 0x60
 LOADER_MODEL = {"wp2": 0, "wp3": 2}  # package header byte 0x38 (wp2apps pack --model)
 RECORDS = "/api/collections/firmwares/records"
 PATHS = {"wp2": {"patched": ["fw/wp2-stub", "fw/wp2-core", "firmwares/fmc/wp2-stub", "firmwares/fmc/firmware.toml"],
                  "loader": ["fw/wp2-loader", "fw/wp2-core"]},
          "wp3": {"patched": ["firmwares/fmc/wp3-stub", "fw/wp2-core", "firmwares/fmc/firmware.toml"],
                  "loader": ["fw/wp2-loader", "fw/wp2-core"]},
-         "cinder": {"patched": ["fw/wp2-stub", "fw/wp2-core", "firmwares/cinder/wp2-stub", "firmwares/cinder/firmware.toml"]}}
-FIRMWARE_KINDS = ("patched", "custom")  # a firmware image's record kinds; Cinder's is custom
+         "cinder": {"patched": ["fw/wp2-stub", "fw/wp2-core", "firmwares/cinder/wp2-stub", "firmwares/cinder/firmware.toml"]},
+         "figos": {"patched": ["fw/wp2-stub", "fw/wp2-core", "fw/wp2-loader", "firmwares/figos", "third_party/figOS"]}}
+FIRMWARE_KINDS = ("patched", "custom")  # a firmware image's record kinds; Cinder's and figOS's are custom
 
 
 def call(method, path, token="", fields=None, image=None, body=None):

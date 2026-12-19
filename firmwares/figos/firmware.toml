@@ -6,3 +6,6 @@ stub = "figos-wp2-stub"  # firmwares/figos/wp2-stub
 quiet_hog = true         # figOS draws for > 10 ms at a time: no printk from PendSV (firmware.py HOG_PRINT)
 blob = "target/figos-fonts.bin"  # figOS's fonts (scripts/build-figos first), read in place by S.pkg
 blob_at = 0x10270000             # firmwares/figos/shell/build.rs FONTS_AT
+# res_e (the Exercise videos, /NAND:E) carries the loader and figOS: the stub installs them from there after a flash
+# (firmwares/figos/wp2-stub). scripts/build-figos and the loader build (scripts/build-fw) come first.
+res_e = { "L.pkg" = "target/loader.wp2app", "S.pkg" = "target/S.pkg" }
