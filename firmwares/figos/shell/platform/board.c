@@ -48,7 +48,10 @@ static struct {
 void wp2_input_poll(uint32_t timeout_ms)
 {
     struct wp2_event ev;
-    while (wp2_event(timeout_ms, &ev)) {
+    // ponytail: paused (a stock popup on top, the screen off) every figOS task waits here till RESUME; a figOS
+    // timer due meanwhile runs late. Drawing on into a dropped frame took the CPU from the stock popup.
+    for (;;) {
+        if (!wp2_event(in.paused ? 1000 : timeout_ms, &ev)) { if (in.paused) continue; break; }
         timeout_ms = 0;
         switch (ev.kind) {
         case WP2_TOUCH_DOWN:
