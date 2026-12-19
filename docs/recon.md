@@ -1289,6 +1289,15 @@ Addresses for JX402 `1.0.0.73` (`wp2-core::stock`, `fw/wp2-loader/src/display.rs
 | Memory and fps | ResFbHeap with figOS running: loader 72 KB, image 1146 KB, arena 3476 KB (was 2628 KB), view surface 2 × 424 KB, 1.05 MiB free. 11-12 composer posts a second on the idle face in the emulator | high (emulator) || Fonts on NOR | the figOS firmware puts `target/figos-fonts.bin` (shell/build.rs: `figOSfnt`, size, FNV-1a, the fonts 4-aligned) at `0x10270000`, after app.bin and its stub, inside the ACTH size; it is read in place (XIP) like the stub's code. 21 of 38 instances plus Monaspace, 866 KB of the 876 KiB there; S.pkg's image 1146 → 621 KB, ResFbHeap free with figOS running 1.05 → 1.47 MiB (the arena stays at its 3.5 MiB maximum). The image refuses a firmware whose header does not match (`-2`) | high (emulator) |
 | Frame time | single core: figOS draws, then sends, one after the other (on its board the send runs on the second core with DMA). A full frame (189k px damaged) in the emulator: drawing 15-27 ms, figOS's RGB888 → RGB565 conversion 15.5 ms, clearing its frame 2 ms, the copy into the surface 5.5 ms; 19-20 fps. newlib-nano's byte-wise memset/memcpy cost 18 + 10 ms of that (full newlib instead), -Os → -O2 another 10 %. The fmctools/figOS `wp2` patch (`board_lcd_row`) converts rows straight into the surface, native RGB565: the copy goes, 19.8 → 21.8 fps on swipes. Tried, no gain: gfx.c's by-column conversion (variant 2), an unrolled copy, -O3 (+100 KB). Left: drawing ~20 ms and conversion ~15 ms, figOS's own; the Display Engine could convert, but the emulator does not model it. The emulator counts instructions (icount shift 3), not memory stalls: the watch's rate is unknown | high (emulator) |
 
+## figOS firmware, DVFS
+
+| Finding | Detail | Confidence |
+|---|---|---|
+| Level table | 5 levels in RAM (`0x38002654`, 14-byte entries, state `0x3802A24C`): 20 = CPU 64 MHz / 1000 mV, 30 and 40 = 86 MHz, 50 = 96 MHz, 60 = 128 MHz / 1200 mV (also DSP/GPU/DE 171, JPEG 256). 60 is the top | high (emulator, runtime read) |
+| Calls | `soc_dvfs_set_level(level, user)` `0x10121D90`, `soc_dvfs_unset_level` `0x10121DB8`; both refuse while "dvfs locked" (byte behind their literal); the request `0x10121B9C` logs `level %d, is_set %d %s` | high (static + log) |
+| Stock use | boot holds 60 ("init"), the launcher sets 30 and unsets 60: the face runs at 86 MHz, idle drops to 64 | high (emulator log) |
+| figOS | `platform/board.c` `boost`: level 60 "figos" from start and on RESUME, unset on PAUSE (screen sleep, a stock popup). The emulator counts instructions, so its fps does not change; on the watch drawing runs up to 1.5x faster | high (emulator log), watch unmeasured |
+
 ## figOS firmware, one image
 
 The figOS firmware carries its App Loader and figOS in res_e (`firmware.toml` `res_e`), so one image from FMC is

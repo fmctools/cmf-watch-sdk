@@ -24,6 +24,16 @@
 
 static uint16_t *back, *front;   // the panel's frames (below)
 
+// ----- the CPU clock: the stock's DVFS keeps the core at 64-86 MHz on the face (levels 20/30); figOS draws on the CPU,
+// so while it's on screen it holds the top level, 60 (128 MHz, docs/recon.md "figOS firmware, DVFS"). JX402 1.0.0.73.
+static void boost(bool on)
+{
+    static bool held;
+    if (on == held) return;
+    held = on;
+    ((int (*)(int, const char *))(on ? 0x10121D91 : 0x10121DB9))(60, "figos");   // soc_dvfs_set_level / unset_level
+}
+
 // ----- input: loader events turned into the state figOS polls once a frame -----
 static struct {
     bool down, up_pending;          // a release figOS has not seen pressed yet still reads as pressed once
@@ -56,9 +66,9 @@ void wp2_input_poll(uint32_t timeout_ms)
             break;
         case WP2_CROWN: in.knob += ev.delta; break;
         case WP2_BUTTON: in.button_until = wp2_millis() + BUTTON_HOLD_MS; break;
-        case WP2_PAUSE: in.paused = true; break;
+        case WP2_PAUSE: in.paused = true; boost(false); break;
         // the stock drew over the panel meanwhile (or LVGL refreshed the view): every pixel again, nothing kept
-        case WP2_RESUME: in.paused = false; front = NULL; gfx_invalidate(); break;
+        case WP2_RESUME: in.paused = false; boost(true); front = NULL; gfx_invalidate(); break;
         }
     }
 }
@@ -81,7 +91,7 @@ int board_pclk_mhz = 40;
 int64_t qspi_us_issue, qspi_us_wait;                                 // (gfx.c's frame log reads them)
 uint32_t board_caps(void) { return BOARD_CAP_TOUCH | BOARD_CAP_KNOB | BOARD_CAP_TOP | BOARD_CAP_BATTERY | BOARD_CAP_EMISSIVE; }
 const char *board_name(void) { return "CMF Watch Pro 2"; }
-void board_init(void) {}
+void board_init(void) { boost(true); }
 int board_led_count(void) { return 0; }
 void board_leds(const uint8_t *rgb, int n) { (void)rgb; (void)n; }
 void *board_i2c(void) { return NULL; }
