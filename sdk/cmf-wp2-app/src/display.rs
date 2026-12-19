@@ -9,12 +9,13 @@ const ACQUIRE: u8 = 1;
 const TRY_ACQUIRE: u8 = 2;
 const PRESENT: u8 = 3;
 const DISCARD: u8 = 4;
+const PRESENT_RGB: u8 = 5;
 const AGAIN: i32 = -11;
 
 static DISPLAY_TAKEN: AtomicBool = AtomicBool::new(false);
 static REQUEST_BUSY: AtomicBool = AtomicBool::new(false);
 // The loader requires command buffers to be inside the app image.
-static mut REQUEST: [u8; 12] = [0; 12];
+static mut REQUEST: [u8; 20] = [0; 20];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisplayError {
@@ -118,6 +119,29 @@ impl Display<'_> {
     }
 }
 
+impl Display<'_> {
+    /// The figOS shell only: posts `area` (x0, y0, x1, y1, inclusive) of a 466 × 466 RGB888 frame at `rgb` (R, G, B
+    /// bytes, a firmware built with `rgb888`) as is. `Ok(false)`: the last one is still on its way, try again. The
+    /// pixels stay the loader's to read until [`Display::rgb_busy`] says false.
+    pub fn present_rgb(&mut self, rgb: *const u8, area: [i16; 4]) -> Result<bool, DisplayError> {
+        let mut tail = [0u8; 12];
+        tail[..4].copy_from_slice(&(rgb as usize as u32).to_le_bytes());
+        for (k, v) in area.iter().enumerate() {
+            tail[4 + 2 * k..6 + 2 * k].copy_from_slice(&v.to_le_bytes());
+        }
+        match request_rgb(self.api, tail) {
+            Ok(_) => Ok(true),
+            Err(AGAIN) => Ok(false),
+            Err(code) => Err(code.into()),
+        }
+    }
+
+    /// Whether the frame [`Display::present_rgb`] posted is still being read.
+    pub fn rgb_busy(&mut self) -> bool {
+        request_rgb(self.api, [0; 12]) == Err(AGAIN)
+    }
+}
+
 impl Drop for Display<'_> {
     fn drop(&mut self) {
         // Also releases a lease if the app forgot its Frame.
@@ -167,7 +191,7 @@ fn request(api: &Api, command: u8) -> Result<u32, i32> {
     }
     let p = core::ptr::addr_of_mut!(REQUEST);
     // Protocol version 1 returns the framebuffer address in the status word.
-    unsafe { p.write([0x1c, 8, 0, 0, command, 1, 0, 0, 0, 0, 0, 0]) };
+    unsafe { p.write([0x1c, 8, 0, 0, command, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) };
     let rc = (api.lv_submit)(p.cast(), 12);
     REQUEST_BUSY.store(false, Ordering::Release);
     if rc >= 0 {
@@ -175,4 +199,18 @@ fn request(api: &Api, command: u8) -> Result<u32, i32> {
     } else {
         Err(rc)
     }
+}
+
+// the same request record (the loader ties the lease to its address), 20 bytes long
+fn request_rgb(api: &Api, tail: [u8; 12]) -> Result<u32, i32> {
+    if REQUEST_BUSY.swap(true, Ordering::Acquire) {
+        return Err(-16);
+    }
+    let p = core::ptr::addr_of_mut!(REQUEST);
+    let mut req = [0x1c, 20, 0, 0, PRESENT_RGB, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    req[8..].copy_from_slice(&tail);
+    unsafe { p.write(req) };
+    let rc = (api.lv_submit)(p.cast(), 20);
+    REQUEST_BUSY.store(false, Ordering::Release);
+    if rc >= 0 { Ok(rc as u32) } else { Err(rc) }
 }

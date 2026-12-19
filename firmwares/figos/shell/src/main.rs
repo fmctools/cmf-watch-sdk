@@ -165,6 +165,24 @@ extern "C" fn wp2_frame() -> *mut u16 {
     }
 }
 
+/// figOS's RGB888 frame posted as is (board.c board_lcd_frame): 0 posted, 1 the last one still on its way, -1 not
+/// shown (paused, or a loader without it: the RGB565 path then)
+#[unsafe(no_mangle)]
+extern "C" fn wp2_present_rgb(px: *const u8, x0: i32, y0: i32, x1: i32, y1: i32) -> i32 {
+    let Some(display) = (unsafe { (*core::ptr::addr_of_mut!(DISPLAY)).as_mut() }) else { return -1 };
+    match display.present_rgb(px, [x0 as i16, y0 as i16, x1 as i16, y1 as i16]) {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(cmf_wp2_app::display::DisplayError::Paused) => -1,
+        Err(_) => -2,
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn wp2_rgb_busy() -> bool {
+    unsafe { (*core::ptr::addr_of_mut!(DISPLAY)).as_mut() }.is_some_and(|d| d.rgb_busy())
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn wp2_present() {
     if let Some(f) = unsafe { (*core::ptr::addr_of_mut!(FRAME)).take() } {

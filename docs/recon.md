@@ -1289,6 +1289,19 @@ Addresses for JX402 `1.0.0.73` (`wp2-core::stock`, `fw/wp2-loader/src/display.rs
 | Memory and fps | ResFbHeap with figOS running: loader 72 KB, image 1146 KB, arena 3476 KB (was 2628 KB), view surface 2 × 424 KB, 1.05 MiB free. 11-12 composer posts a second on the idle face in the emulator | high (emulator) || Fonts on NOR | the figOS firmware puts `target/figos-fonts.bin` (shell/build.rs: `figOSfnt`, size, FNV-1a, the fonts 4-aligned) at `0x10270000`, after app.bin and its stub, inside the ACTH size; it is read in place (XIP) like the stub's code. 21 of 38 instances plus Monaspace, 866 KB of the 876 KiB there; S.pkg's image 1146 → 621 KB, ResFbHeap free with figOS running 1.05 → 1.47 MiB (the arena stays at its 3.5 MiB maximum). The image refuses a firmware whose header does not match (`-2`) | high (emulator) |
 | Frame time | single core: figOS draws, then sends, one after the other (on its board the send runs on the second core with DMA). A full frame (189k px damaged) in the emulator: drawing 15-27 ms, figOS's RGB888 → RGB565 conversion 15.5 ms, clearing its frame 2 ms, the copy into the surface 5.5 ms; 19-20 fps. newlib-nano's byte-wise memset/memcpy cost 18 + 10 ms of that (full newlib instead), -Os → -O2 another 10 %. The fmctools/figOS `wp2` patch (`board_lcd_row`) converts rows straight into the surface, native RGB565: the copy goes, 19.8 → 21.8 fps on swipes. Tried, no gain: gfx.c's by-column conversion (variant 2), an unrolled copy, -O3 (+100 KB). Left: drawing ~20 ms and conversion ~15 ms, figOS's own; the Display Engine could convert, but the emulator does not model it. The emulator counts instructions (icount shift 3), not memory stalls: the watch's rate is unknown | high (emulator) |
 
+## figOS firmware, RGB888 frames
+
+figOS's own RGB888 frame goes to the panel as is: the LCDC converts it, figOS no longer does (the shell's
+`board_lcd_frame`, the loader's `PresentRgb`, `surface::post_rgb`). Addresses for JX402 `1.0.0.73`.
+
+| What | Finding | Confidence |
+|---|---|---|
+| LCDC source formats | `0x1010A9D8` (the LCDC driver, before a transfer) maps the buffer's pixel format: `0x20` RGB565 (2 B), `0x08`/`0x80` ARGB8888 (4 B, field 3), `0x01` RGB888 (3 B, field 2, `0x2000000` in `+0x2C` for the QSPI panel, `+0x1C` for the other mode). It always clears bit 4 there; the emulator models bit 4 as the R/B swap and reads RGB888 as B, G, R bytes | high (static), medium for bit 4 on hardware |
+| R, G, B order | `firmware.patch(rgb888=True)`: `bic r3, #0x10` → `orr` at `0x1010AA8A` and `0x1010AA9A` (the RGB888 case only), so figOS's R, G, B bytes show right. The emulator shows the right colours; on the watch red and blue would be swapped if bit 4 means something else there | high (emulator) |
+| Post | for one post the graphic buffer `begin_draw` hands out gets stride 466, bpp 24, format 1 and figOS's pixels, the surface format 1; `end_draw` with the damaged area. The stock fields come back in the next UI tick once `+0x38` (posts in flight) is 0, before LVGL or a popup draws there. A stock popup over figOS still shows (emulator) | high (emulator) |
+| Area | only the damaged rectangle is posted; whether the composer sends just that area was not checked, so figOS's retained frames (Orbit's moving parts) are off on this path | medium |
+| Frame time | 21.8 → 28 fps on swipes (emulator): conversion (15.5 ms) and the copy are gone, the clear is 1.3 ms; drawing ~23 ms and figOS's loop ~11 ms are left. The dither is gone (the LCDC truncates to RGB565) | high (emulator) |
+
 ## figOS firmware, AOD
 
 | Finding | Detail | Confidence |

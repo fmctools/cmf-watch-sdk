@@ -52,6 +52,10 @@ FACE_VIEW = 0x10
 # runs in PendSV, where printk's mutex asserts and the kernel panics. An app thread busy for > 10 ms (figOS drawing)
 # reboots the watch. `bls` that skips the printk for short runs (docs/recon.md, "figOS firmware, stage 3")
 HOG_PRINT = 0x1004D722
+# the LCDC driver's RGB888 source format (0x1010A9D8: 0x20 RGB565, 0x08/0x80 ARGB8888, 0x01 RGB888) clears the
+# controller's R/B swap bit (+0x2C / +0x1C bit 4): RGB888 comes in as B, G, R bytes. `bic` -> `orr` there takes R, G, B
+# (figOS's frame); the stock never posts RGB888 (docs/recon.md, "figOS firmware, RGB888 frames")
+LCDC_RGB888_SWAP = (0x1010AA8A, 0x1010AA9A)
 VIEW_RECORD = struct.Struct("<IIIIHHHH")
 VIEW_TABLE, VIEW_TABLE_END = 0x100004B8, 0x100013E8
 # 0x101461AC and 0x10055458 hold the same values but bound neighbouring tables (docs/recon.md)
@@ -358,7 +362,7 @@ def _swap_hook(out: bytearray, at: int, target: int) -> int:
 def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, reserve: bool = True,
           weak: int | None = None, label: str | None = None, drop_views: tuple[str, ...] = (),
           keep_widgets: tuple[int, ...] | None = None, empty_res_e: bool = False, quiet_hog: bool = False,
-          blob: tuple[int, bytes] | None = None, res_e_version: int | None = None, _verify: bool = True) -> bytes:
+          rgb888: bool = False, blob: tuple[int, bytes] | None = None, res_e_version: int | None = None, _verify: bool = True) -> bytes:
     """motor: stock vibrations at this many permille of their strength; reserve: the loader's heap reservation;
     weak: a fourth vibration level at this many permille; label: the firmware's name, "<version>-<label>" on the About page (add_label);
     drop_views: stock views (by name) whose entry in the stub's copy of the view table gets the stub's gone_view proc,
@@ -366,7 +370,7 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
     keep_widgets: the only stock widgets (wgt_reg ids) cards may show, the other registry slots are cleared (the app
     widget WGT_ID stays); empty_res_e: app.bin expects res_e at RES_E_EMPTY_VERSION, the version `ota-image
     --empty-res-e` gives the empty res_e (Cinder); quiet_hog: no "run time" printk from the thread switch hook
-    (HOG_PRINT); blob: (address, bytes) put on NOR at that address after everything else, read in place (figOS's
+    (HOG_PRINT); rgb888: RGB888 frames in R, G, B byte order (LCDC_RGB888_SWAP); blob: (address, bytes) put on NOR at that address after everything else, read in place (figOS's
     fonts); res_e_version: app.bin expects res_e at this version (res_e_version(), figOS's own res_e)."""
     if _verify and not hashlib.sha256(app).hexdigest().startswith(STOCK_SHA256_PREFIX):
         raise ValueError("not the stock JX402 1.0.0.73 app.bin (sha256 mismatch)")
@@ -388,6 +392,9 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
         raise ValueError("drop_views needs the stub (its copy of the view table and gone_view)")
     if quiet_hog:
         put(out, HOG_PRINT, b"\x0d\xd9", b"\x0d\xe0")  # bls -> b, past the printk
+    if rgb888:
+        for at in LCDC_RGB888_SWAP:
+            put(out, at, b"\x23\xf0\x10\x03", b"\x43\xf0\x10\x03")  # bic r3, r3, #0x10 -> orr
     if stub is not None:
         add_stub(out, stub, drop_views)
     if keep_widgets is not None:

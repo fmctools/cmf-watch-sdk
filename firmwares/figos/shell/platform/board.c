@@ -158,6 +158,19 @@ static void grow(box_t *b, int x0, int y0, int x1, int y1)
 
 bool board_lcd_direct(void) { return true; }
 
+// the frame as is: the LCDC takes figOS's RGB888 and sends RGB565 (wp2_present_rgb), no conversion or copy here.
+// Returns once the panel has it; false on a loader without it (-2): the rows path below from then on
+bool board_lcd_frame(const uint8_t *f, int x0, int y0, int x1, int y1)
+{
+    static bool off;
+    if (off) return false;
+    int rc;
+    while ((rc = wp2_present_rgb(f, x0, y0, x1 - 1, y1 - 1)) == 1) vTaskDelay(1);
+    if (rc == -2) { off = true; return false; }
+    while (rc == 0 && wp2_rgb_busy()) vTaskDelay(1);
+    return true;                                                // (paused: dropped, the resume repaints)
+}
+
 uint16_t *board_lcd_row(int x0, int x1, int y)
 {
     if (x0 < 0 || y < 0 || x1 > FIG_W || y >= FIG_H || x0 >= x1) return NULL;

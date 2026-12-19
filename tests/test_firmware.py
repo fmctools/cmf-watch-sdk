@@ -361,7 +361,9 @@ class FirmwareTest(unittest.TestCase):
         fields = (0x1025A0A1, 0x1025A0C1, 0x1025A0E1, 0x1025A100, 0, 0) + (SKIP,) * 5 + (0,) * 12 + (face, refuse, refused)
         stub = bytearray(b"WP2S" + struct.pack("<27I", 10, *fields) + bytes(0x100))
         struct.pack_into("<8H", stub, refused - 0x1025A080, 1, 22, 0, 0, 0, 0, 0, 0)
-        out = firmware.patch(STOCK, bytes(stub), quiet_hog=True)
+        out = firmware.patch(STOCK, bytes(stub), quiet_hog=True, rgb888=True)
+        for at in firmware.LCDC_RGB888_SWAP:
+            self.assertEqual(out[at - 0x10000000:][:4], b"\x43\xf0\x10\x03")
         table = struct.unpack_from("<I", out, firmware.VIEW_START_LITERALS[0] - 0x10000000)[0]
         procs = {}
         for at in range(table - 0x10000000, len(out) - firmware.VIEW_RECORD.size + 1, firmware.VIEW_RECORD.size):

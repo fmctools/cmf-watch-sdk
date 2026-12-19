@@ -23,6 +23,10 @@ void wp2_vibrate(uint16_t duty_permille);
 uint16_t *wp2_frame(void);
 // shows the frame wp2_frame gave
 void wp2_present(void);
+// figOS's RGB888 frame posted as is (area inclusive): 0 posted, 1 the last one still on its way, < 0 not shown
+int wp2_present_rgb(const uint8_t *px, int x0, int y0, int x1, int y1);
+// the frame wp2_present_rgb posted is still being read
+bool wp2_rgb_busy(void);
 // the memory the C heap lives in: one arena from the loader's memory service, taken once
 void *wp2_arena(size_t *bytes);
 // keeps the panel lit while on
