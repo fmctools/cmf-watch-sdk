@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# The figOS shell (firmwares/figos/shell) packed for the shell slot: target/S.pkg (/NAND:/wp2apps/S.pkg on the watch),
+# and its fonts, target/figos-fonts.bin, which `make fw FIRMWARE=figos` puts on NOR (firmware.toml blob).
+# Needs arm-none-eabi-gcc and llvm-objcopy: nix-shell -p gcc-arm-embedded llvm --run scripts/build-figos
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+git -C "$root" submodule update --init third_party/figOS
+elf=$root/firmwares/figos/shell/target/thumbv7em-none-eabi/release/figos-shell
+(cd "$root/firmwares/figos/shell" && cargo build --release)
+mkdir -p "$root/target"
+llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents "$elf" "$root/target/figos.bin"
+cd "$root"
+uv run --locked python -c "
+import sys
+from pathlib import Path
+from wp2apps import package
+image, elf = Path(sys.argv[2]).read_bytes(), Path(sys.argv[1]).read_bytes()
+relocs = package.relocations(elf)
+data = package.pack(image, name='figOS', version=1, kind=package.KIND_SHELL, entry=package.check_elf(image, elf),
+                    relocs=relocs, abi_minor=package.abi_minor(image, elf))
+Path(sys.argv[3]).write_bytes(data)
+print(f'{sys.argv[3]}: {len(data)} bytes, image {len(image)}, {len(relocs)} relocations')
+" "$elf" target/figos.bin target/S.pkg

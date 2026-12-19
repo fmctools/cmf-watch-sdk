@@ -1,0 +1,15 @@
+[package]
+name = "figos-wp2-stub"
+description = "figOS stub for the Watch Pro 2: the face is the figOS shell (docs/specs/2026-12-19-figos-firmware-design.md)"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+wp2-core = { path = "../../../fw/wp2-core" }
+wp2-stub = { path = "../../../fw/wp2-stub" }
+
+[[bin]]
+name = "figos-wp2-stub"
+test = false
+bench = false

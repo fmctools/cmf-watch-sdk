@@ -9,6 +9,8 @@ pub const LOADER_SLOT: u8 = 0xFF;
 pub const LAUNCH_BACK: u8 = 0x80;
 // StubRam.launch | this: a long press on that row: the loader shows the app's action sheet instead of starting it
 pub const LAUNCH_SHEET: u8 = 0x40;
+// StubRam.launch: start the shell (SHELL_SLOT) instead of a menu row (no LAUNCH_BACK or LAUNCH_SHEET bit, no slot + 1)
+pub const LAUNCH_SHELL: u8 = 0x3F;
 pub const LOADER_ABI_MINOR: u16 = 3;
 // the stub's own release, bumped with every stub change that goes out by OTA. A host reads it with INFO for
 // STUB_SLOT (docs/abi-1.4.md, "Stub version"): the watch reports 1.0.0.73 whatever app.bin it runs, so this is the
@@ -44,6 +46,9 @@ pub const STUB_VERSION: u32 = 19;
 pub const STUB_SLOT: u8 = 0xFE;
 // stub 15: BEGIN/DELETE for this slot install or remove the emoji pack, /NAND:/wp2apps/M.pkg (docs/emoji.md)
 pub const EMOJI_SLOT: u8 = 0xFD;
+// the figOS shell, /NAND:/wp2apps/S.pkg: a KIND_SHELL package the loader starts in place of the face
+pub const SHELL_SLOT: u8 = 0xFC;
+pub const SHELL_SIZE: u32 = 0x40_0000;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
 // stub 11: 128 KiB. A budget, not a reserve: the stub allocates exactly the image from ResFbHeap, and only while the
@@ -93,6 +98,7 @@ fn file_path(slot: u8, ext: &[u8; 3]) -> [u8; 24] {
     let name = match slot {
         LOADER_SLOT => b'L',
         EMOJI_SLOT => b'M',
+        SHELL_SLOT => b'S',
         _ => b"0123456789ABCDEF"[usize::from(slot & 15)],
     };
     let dir = &DIR[..DIR.len() - 1];
@@ -272,6 +278,7 @@ mod tests {
     fn slot_paths() {
         assert_eq!(&slot_path(LOADER_SLOT, false)[..21], b"/NAND:/wp2apps/L.pkg\0");
         assert_eq!(&slot_path(EMOJI_SLOT, false)[..21], b"/NAND:/wp2apps/M.pkg\0");
+        assert_eq!(&slot_path(SHELL_SLOT, false)[..21], b"/NAND:/wp2apps/S.pkg\0");
         assert_eq!(&slot_path(3, true)[..21], b"/NAND:/wp2apps/3.tmp\0");
         assert!(slot_path(3, true)[21..].iter().all(|&b| b == 0));
         assert_eq!(&DIR[..], b"/NAND:/wp2apps\0");

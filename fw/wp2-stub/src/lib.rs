@@ -59,6 +59,11 @@ pub struct StubHeader {
     pub gesture: Option<&'static swipe::Gesture>,
     /// version 9: replaces the view stack push's `bl` of the jump (0x101893EC, open.rs); None keeps the stock's
     pub push: Option<unsafe extern "C" fn()>,
+    /// version 10: the face's view (id 16) gets this proc in place of the stock presenter; None keeps the stock face
+    pub face_proc: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
+    /// version 10: the views in `refused` (0 ends the list) get this proc, which refuses PRELOAD
+    pub refuse_proc: extern "C" fn(u32, u32, *mut c_void) -> i32,
+    pub refused: &'static [u16; 8],
 }
 
 unsafe impl Sync for StubHeader {}
@@ -66,7 +71,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 9,
+    version: 10,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -90,6 +95,9 @@ pub const HEADER: StubHeader = StubHeader {
     gone_view: None,
     gesture: None,
     push: None,
+    face_proc: None,
+    refuse_proc: view::wp2_refuse,
+    refused: &[0; 8],
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.

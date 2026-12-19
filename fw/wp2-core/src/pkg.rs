@@ -1,10 +1,12 @@
-use crate::layout::{APP_SIZE, LOADER_ABI_MINOR, LOADER_SIZE, LOADER_SLOT, SLOTS};
+use crate::layout::{APP_SIZE, LOADER_ABI_MINOR, LOADER_SIZE, LOADER_SLOT, SHELL_SIZE, SHELL_SLOT, SLOTS};
 
 pub const HEADER_SIZE: usize = 0x40;
 const MAGIC: &[u8; 4] = b"WP2A";
 const CRC_SPAN: usize = 0x34;
 pub const KIND_APP: u8 = 0;
 pub const KIND_LOADER: u8 = 1;
+// a whole replacement UI (figOS, docs/specs/2026-12-19-figos-firmware-design.md): an app with no menu row
+pub const KIND_SHELL: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Header {
@@ -42,7 +44,7 @@ pub fn parse_header(raw: &[u8; HEADER_SIZE]) -> Result<Header, PkgError> {
         return Err(PkgError::HeaderCrc);
     }
     let kind = raw[6];
-    if kind > KIND_LOADER {
+    if kind > KIND_SHELL {
         return Err(PkgError::Kind);
     }
     let name: [u8; 24] = raw[8..0x20].try_into().unwrap();
@@ -67,6 +69,7 @@ pub fn parse_header(raw: &[u8; HEADER_SIZE]) -> Result<Header, PkgError> {
 pub fn check_slot(h: &Header, slot: u8) -> Result<(), PkgError> {
     let limit = match (slot, h.kind) {
         (LOADER_SLOT, KIND_LOADER) => LOADER_SIZE,
+        (SHELL_SLOT, KIND_SHELL) => SHELL_SIZE,
         (s, KIND_APP) if s < SLOTS => APP_SIZE,
         _ => return Err(PkgError::Kind),
     };
@@ -268,5 +271,11 @@ mod tests {
         let mut many = h;
         many.reloc_count = 5;
         assert_eq!(check_slot(&many, 0), Err(PkgError::Bounds));
+        let mut shell = h;
+        shell.kind = KIND_SHELL;
+        shell.image_size = 0x30_0000;
+        assert!(check_slot(&shell, SHELL_SLOT).is_ok());
+        assert_eq!(check_slot(&shell, 0), Err(PkgError::Kind));
+        assert_eq!(check_slot(&h, SHELL_SLOT), Err(PkgError::Kind));
     }
 }

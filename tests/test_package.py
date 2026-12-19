@@ -99,7 +99,9 @@ class PackageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no-movt"):
             package.relocations(fake_elf(1, [(0, 0x30)], rels=[(0x10, 47, TEXT)]))
         with self.assertRaisesRegex(ValueError, "absolute"):
-            package.relocations(fake_elf(1, [(0, 0x30)], rels=[(0x10, R_ARM_ABS32, SHN_ABS)]))
+            package.relocations(fake_elf(1, [(0, 0x30)], rels=[(0x10, R_ARM_THM_CALL, SHN_ABS)]))
+        # an absolute address is final, not relocated
+        self.assertEqual(package.relocations(fake_elf(1, [(0, 0x30)], rels=[(0x10, R_ARM_ABS32, SHN_ABS)])), [])
 
     def test_utf8_name_fits(self):
         self.assertEqual(package.parse(package.pack(b"\0" * 4, name="Вибро", version=1)).name, "Вибро")

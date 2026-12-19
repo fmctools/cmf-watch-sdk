@@ -11,3 +11,4 @@ __pycache__/
 .superpowers/
 
 /tests/probes/storage/target/
+/firmwares/figos/shell/target/

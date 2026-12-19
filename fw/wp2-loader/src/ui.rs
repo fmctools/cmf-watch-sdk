@@ -1,6 +1,6 @@
 use core::ffi::c_void;
 use core::ptr::{addr_of_mut, null, null_mut};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use wp2_core::gfx::{self, Canvas, H, W};
 use crate::plat::heap::{self, FB};
 use wp2_core::layout::E_NOMEM;
@@ -80,7 +80,23 @@ fn ui() -> &'static mut Ui {
     unsafe { &mut *addr_of_mut!(UI) }
 }
 
+// the figOS shell's view (StubRam.launch = LAUNCH_SHELL at PRELOAD): no image and no frame of ours; the shell draws
+// into the view's own surface (display.rs) and touch and crown come from the screen
+pub static SHELL: AtomicBool = AtomicBool::new(false);
+// the view's surface (view data +4), WP2
+pub static SURFACE: AtomicU32 = AtomicU32::new(0);
+pub static VIEW_CTX: AtomicU32 = AtomicU32::new(0);
+
+pub fn shell() -> bool {
+    SHELL.load(Ordering::Relaxed)
+}
+
 pub fn preload(view_id: u32) -> i32 {
+    let shell = crate::plat::stub_ram().launch == wp2_core::layout::LAUNCH_SHELL;
+    SHELL.store(shell, Ordering::Relaxed);
+    if shell {
+        return stock!(VIEW_LAYOUT, fn(u32) -> i32)(view_id);
+    }
     let fb = heap::alloc(FB, FB_BYTES, 0x40);
     if fb.is_null() {
         return E_NOMEM;
@@ -99,6 +115,21 @@ pub fn layout(data: *mut c_void, input: Cb, tick: Cb) -> Obj {
     let u = ui();
     u.disp = unsafe { *(data as *const Obj) };
     let scr = stock!(LV_DISP_GET_SCR_ACT, fn(Obj) -> Obj)(u.disp);
+    SURFACE.store(unsafe { *(data as *const u32).add(1) }, Ordering::Relaxed);
+    VIEW_CTX.store(data as u32 - 0x1C, Ordering::Relaxed);
+    if shell() {
+        // an image without a source draws nothing; full size it takes touch and crown as the app's image does
+        let hit = stock!(LV_IMG_CREATE, fn(Obj) -> Obj)(scr);
+        stock!(LV_OBJ_SET_SIZE, fn(Obj, i32, i32))(hit, W as i32, H as i32);
+        stock!(LV_OBJ_ADD_FLAG, fn(Obj, u32))(hit, FLAG_CLICKABLE);
+        for filter in [PRESSED, PRESSING, RELEASED, KNOB] {
+            stock!(LV_OBJ_ADD_EVENT_CB, fn(Obj, Cb, u32, *mut c_void) -> *mut c_void)(hit, input, filter, null_mut());
+        }
+        stock!(LV_DISP_ADD_KNOB_OBJ, fn(Obj))(hit);
+        u.timer = stock!(LV_TIMER_CREATE, fn(Cb, u32, *mut c_void) -> *mut c_void)(tick, 10, null_mut());
+        (u.scr, u.input) = (scr, Some(input));
+        return scr;
+    }
     u.front = 0;
     u.dsc[0] = frame_image(u.fb);
     u.img = stock!(LV_IMG_CREATE, fn(Obj) -> Obj)(scr);
@@ -219,8 +250,10 @@ pub fn mark(b: u32) {
     PENDING.store(gfx::merge(PENDING.load(Ordering::Relaxed), b), Ordering::Relaxed);
 }
 
-pub fn canvas() -> Canvas<'static> {
-    Canvas { px: unsafe { core::slice::from_raw_parts_mut(ui().fb as *mut u16, W * H) } }
+// none for the shell, which has no frame of ours
+pub fn canvas() -> Option<Canvas<'static>> {
+    let fb = ui().fb;
+    (!fb.is_null()).then(|| Canvas { px: unsafe { core::slice::from_raw_parts_mut(fb as *mut u16, W * H) } })
 }
 
 pub fn event_code(e: *mut c_void) -> u32 {

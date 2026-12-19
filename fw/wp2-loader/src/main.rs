@@ -157,6 +157,9 @@ mod view {
                 app::DEFOCUSED.store(msg == DEFOCUS && !m.asleep && !sliding, Ordering::Release);
                 // the panel is on once the view is focused: a WAKE that went to another view (or never came) must not
                 // keep direct drawing paused. m.asleep stays: the key that woke the panel is still eaten.
+                if msg == FOCUS {
+                    crate::display::refocus();
+                }
                 if msg == FOCUS && crate::display::suspended() {
                     crate::display::set_suspended(false);
                 }
@@ -381,6 +384,13 @@ mod view {
         let raw = core::mem::take(&mut crate::plat::stub_ram().launch);
         let want = raw & !(LAUNCH_BACK | LAUNCH_SHEET);
         m.back = raw & LAUNCH_BACK != 0;
+        if want == wp2_core::layout::LAUNCH_SHELL {
+            // ponytail: a shell that fails to load leaves the menu
+            if app::launch(wp2_core::layout::SHELL_SLOT).is_ok() {
+                show_app(true);
+            }
+            return;
+        }
         let Some(row) = m.entries.iter().position(|e| e.is_some_and(|e| e.slot + 1 == want)) else { return };
         if raw & LAUNCH_SHEET != 0 {
             // a long press in the stock list: the sheet alone, its answer pops back there (tick)

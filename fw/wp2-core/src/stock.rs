@@ -40,6 +40,18 @@ pub const VIEW_TABLE_END: u32 = 0x100013E8;
 pub const LV_DISP_GET_SCR_ACT: u32 = 0x101255E1;
 pub const LV_REFR_NOW: u32 = 0x101C76A7; // synchronous refresh of the given display (JX402 1.0.0.73)
 pub const VG_LITE_FINISH: u32 = 0x101915AD; // drains pending VG-Lite work, 0 on success
+// a view's surface (framework/display/surface/ui_surface.c of the Actions SDK; docs/recon.md "figOS firmware, stage 4"):
+// begin_frame(surface), begin_draw(surface, 3 = first | last, &graphic_buffer), end_draw(surface, &ui_region_t) posts
+// to the composer, end_frame(surface). surface +0x08 dirty i16 x1 y1 x2 y2, +0x10 buffers[2], +0x18 u8 count,
+// +0x19 u8 draw index, +0x38 posts in flight; graphic_buffer +0x0C pixels
+pub const SURFACE_BEGIN_FRAME: u32 = 0x101D7AE5;
+pub const SURFACE_BEGIN_DRAW: u32 = 0x101D7BB1;
+pub const SURFACE_END_DRAW: u32 = 0x101D7BB5;
+pub const SURFACE_END_FRAME: u32 = 0x101D7B9D;
+// (view context = view data - 0x1C): the GUI's pause op, LVGL stops refreshing the view's display
+pub const VIEW_PAUSE_DRAW: u32 = 0x1018E739;
+// (view context, full invalidate): LVGL refreshes the view's display again
+pub const VIEW_RESUME_DRAW: u32 = 0x1018E785;
 pub const LV_IMG_CREATE: u32 = 0x1013ED39;
 pub const LV_IMG_SET_SRC: u32 = 0x1013ED51;
 pub const LV_OBJ_SET_POS: u32 = 0x1012926D;

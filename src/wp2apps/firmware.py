@@ -42,6 +42,14 @@ GESTURE_LITERAL, STOCK_GESTURE = 0x10189144, 0x101FD85C
 # (docs/recon.md "Open animation")
 STUB_HEADER_V9 = struct.Struct("<4sIIIIIII5I5IIIIIIII")
 PUSH_JUMP_CALL, STOCK_JUMP = 0x101893EC, 0x101891F8
+# header version 10 adds the figOS face proc, the refusing proc and its view ids (firmwares/figos/wp2-stub)
+STUB_HEADER_V10 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIII")
+FACE_VIEW = 0x10
+# the thread switch-out hook printks "Thread %p run time %d ms" for a thread of priority <= 14 that ran > 10 ms; it
+# runs in PendSV, where printk's mutex asserts and the kernel panics. An app thread busy for > 10 ms (figOS drawing)
+# reboots the watch. `bls` that skips the printk for short runs (docs/recon.md, "figOS firmware, stage 3")
+HOG_PRINT = 0x1004D722
+VIEW_RECORD = struct.Struct("<IIIIHHHH")
 VIEW_TABLE, VIEW_TABLE_END = 0x100004B8, 0x100013E8
 # 0x101461AC and 0x10055458 hold the same values but bound neighbouring tables (docs/recon.md)
 VIEW_START_LITERALS = (0x1018BC24, 0x1018DF3C)
@@ -320,14 +328,17 @@ def _swap_hook(out: bytearray, at: int, target: int) -> int:
 
 def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, reserve: bool = True,
           weak: int | None = None, label: str | None = None, drop_views: tuple[str, ...] = (),
-          keep_widgets: tuple[int, ...] | None = None, empty_res_e: bool = False, _verify: bool = True) -> bytes:
+          keep_widgets: tuple[int, ...] | None = None, empty_res_e: bool = False, quiet_hog: bool = False,
+          blob: tuple[int, bytes] | None = None, _verify: bool = True) -> bytes:
     """motor: stock vibrations at this many permille of their strength; reserve: the loader's heap reservation;
     weak: a fourth vibration level at this many permille; label: the firmware's name, "<version>-<label>" on the About page (add_label);
     drop_views: stock views (by name) whose entry in the stub's copy of the view table gets the stub's gone_view proc,
     which closes the view again at once (Cinder);
     keep_widgets: the only stock widgets (wgt_reg ids) cards may show, the other registry slots are cleared (the app
     widget WGT_ID stays); empty_res_e: app.bin expects res_e at RES_E_EMPTY_VERSION, the version `ota-image
-    --empty-res-e` gives the empty res_e (Cinder)."""
+    --empty-res-e` gives the empty res_e (Cinder); quiet_hog: no "run time" printk from the thread switch hook
+    (HOG_PRINT); blob: (address, bytes) put on NOR at that address after everything else, read in place (figOS's
+    fonts)."""
     if _verify and not hashlib.sha256(app).hexdigest().startswith(STOCK_SHA256_PREFIX):
         raise ValueError("not the stock JX402 1.0.0.73 app.bin (sha256 mismatch)")
     if stub is not None and not reserve:
@@ -346,6 +357,8 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
         size = max(size, (end - APP_VBASE - 0x200 + 3) & ~3)
     if drop_views and stub is None:
         raise ValueError("drop_views needs the stub (its copy of the view table and gone_view)")
+    if quiet_hog:
+        put(out, HOG_PRINT, b"\x0d\xd9", b"\x0d\xe0")  # bls -> b, past the printk
     if stub is not None:
         add_stub(out, stub, drop_views)
     if keep_widgets is not None:
@@ -357,6 +370,12 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
     out += bytes(-len(out) % 4)
     if label:
         add_label(out, app, label)
+    if blob:
+        at, data = blob
+        if at < APP_VBASE + len(out) or at % 4 or at + len(data) > APP_VBASE + NOR_APP_SIZE:
+            raise ValueError(f"blob at {at:#x}..{at + len(data):#x} does not fit between the app's end "
+                             f"{APP_VBASE + len(out):#x} and the partition's {APP_VBASE + NOR_APP_SIZE:#x}")
+        out += bytes(at - APP_VBASE - len(out)) + data + bytes(-len(data) % 4)
     # stock size stops before the appended ksdfs tail; appended code must be covered
     fix_acth(out, None if stub is not None or label else size)
     check_acth(out)
@@ -385,16 +404,18 @@ def view_entries(app: bytes) -> list[tuple[str, bytes]]:
 def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> None:
     version = struct.unpack_from("<I", stub, 4)[0]
     header = {2: STUB_HEADER_V2, 3: STUB_HEADER_V3, 4: STUB_HEADER_V4, 5: STUB_HEADER_V5,
-              6: STUB_HEADER_V6, 7: STUB_HEADER_V7, 8: STUB_HEADER_V8, 9: STUB_HEADER_V9}.get(version, STUB_HEADER)
+              6: STUB_HEADER_V6, 7: STUB_HEADER_V7, 8: STUB_HEADER_V8, 9: STUB_HEADER_V9,
+              10: STUB_HEADER_V10}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
-    types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push = \
-        (*rest[5:], *(0,) * 12)[:12]
+    types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
+        refuse, refused = (*rest[5:], *(0,) * 15)[:15]
     base = APP_VBASE + STUB_OFFSET
-    hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push)
+    hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
+             refuse)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in (1, 2, 3, 4, 5, 6, 7, 8, 9) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 11) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if gesture:
@@ -425,8 +446,20 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     # a dropped view keeps its id and name; its proc is the stub's gone_view (no style desc), which closes it again
     out += b"".join(entry[:4] + struct.pack("<III", gone, 0, 0) + entry[16:] if name in drop_views else entry
                     for name, entry in entries)
+    refused_ids = set()
+    if refused:
+        if not base <= refused <= base + len(stub) - 16:
+            raise ValueError("bad stub refused list")
+        refused_ids = {v for v in struct.unpack_from("<8H", stub, refused - base) if v}
+    # figOS: the face's view takes the stub's face proc (no style desc), the refused views its refusing proc
+    for at in range(table - APP_VBASE, len(out), VIEW_RECORD.size):
+        rec = VIEW_RECORD.unpack_from(out, at)
+        if face and rec[4] == FACE_VIEW:
+            VIEW_RECORD.pack_into(out, at, view_name, face, 0, 0, *rec[4:])
+        elif rec[4] in refused_ids:
+            VIEW_RECORD.pack_into(out, at, rec[0], refuse, 0, 0, *rec[4:])
     for view_id in (VIEW_ID, *PAGE_VIEWS):
-        out += struct.pack("<IIIIHHHH", view_name, view_proc, 0, 0, view_id, 0x102, 466, 466)
+        out += VIEW_RECORD.pack(view_name, view_proc, 0, 0, view_id, 0x102, 466, 466)
     if len(out) - STUB_OFFSET > STUB_MAX:
         raise ValueError(f"stub and view table take {len(out) - STUB_OFFSET:#x} bytes; the limit is {STUB_MAX:#x}")
     for lit in VIEW_START_LITERALS:

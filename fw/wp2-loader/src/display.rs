@@ -21,6 +21,12 @@ static STATE: AtomicU8 = AtomicU8::new(OFF);
 static BACK: AtomicU32 = AtomicU32::new(0);
 static REQUEST: AtomicU32 = AtomicU32::new(0);
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
+// the shell's view got the focus back: the stock resumed LVGL's refresh, the next tick pauses it again
+static REPAUSE: AtomicBool = AtomicBool::new(false);
+
+pub fn refocus() {
+    REPAUSE.store(ui::shell() && active(), Ordering::Relaxed);
+}
 
 // The stock view dispatcher forwards messages with bit 7 set to the view callback.
 #[cfg(not(feature = "wp3"))]
@@ -99,6 +105,17 @@ pub fn open(request: u32) -> i32 {
     }
     if active() {
         return if owns_request(request) { 0 } else { BUSY };
+    }
+    #[cfg(not(feature = "wp3"))]
+    if ui::shell() {
+        if !surface::usable() {
+            return wp2_core::layout::E_NOMEM;
+        }
+        surface::lvgl(false);
+        REQUEST.store(request, Ordering::Relaxed);
+        BACK.store(0, Ordering::Relaxed);
+        STATE.store(READY, Ordering::Release);
+        return 0;
     }
     let back = heap::alloc(heap::FB, ui::FB_BYTES, 0x40);
     if back.is_null() {
@@ -182,6 +199,17 @@ fn acquire(wait: bool) -> Result<u32, i32> {
             return Err(PAUSED);
         }
         match STATE.compare_exchange(READY, LEASED, Ordering::Acquire, Ordering::Relaxed) {
+            #[cfg(not(feature = "wp3"))]
+            Ok(_) if ui::shell() => match surface::back() {
+                Some(px) => {
+                    BACK.store(px, Ordering::Relaxed);
+                    return Ok(px);
+                }
+                None => {
+                    STATE.store(READY, Ordering::Release);
+                    return Err(AGAIN);
+                }
+            },
             Ok(_) => return Ok(BACK.load(Ordering::Relaxed)),
             Err(QUEUED) if wait => stock!(OS_SLEEP, fn(u32))(5),
             Err(QUEUED) => return Err(AGAIN),
@@ -195,10 +223,18 @@ fn acquire(wait: bool) -> Result<u32, i32> {
 pub fn tick() {
     #[cfg(not(feature = "wp3"))]
     {
+        if REPAUSE.swap(false, Ordering::Relaxed) && active() {
+            surface::lvgl(false);
+        }
         if STATE.load(Ordering::Acquire) != QUEUED || app::event_paused() || suspended() {
             return;
         }
         let back = BACK.load(Ordering::Relaxed) as *mut u8;
+        if ui::shell() {
+            surface::post(back);
+            STATE.store(READY, Ordering::Release);
+            return;
+        }
         ui::swap_frame(back, |old| {
             BACK.store(old as u32, Ordering::Relaxed);
             STATE.store(READY, Ordering::Release);
@@ -211,7 +247,75 @@ pub fn tick() {
 pub fn stop() {
     STATE.store(OFF, Ordering::Release);
     let back = BACK.swap(0, Ordering::Relaxed);
+    #[cfg(not(feature = "wp3"))]
+    if ui::shell() {
+        surface::lvgl(true); // the menu shows again; the surface's buffers are the view's
+        return;
+    }
     if back != 0 {
         unsafe { heap::free(heap::FB, back as *mut u8) };
+    }
+}
+
+/// The figOS shell draws into its view's own surface, the two frames the stock posts to the panel, instead of an
+/// image LVGL copies there: 848 KB less PSRAM and one full-frame copy less per frame (docs/recon.md "figOS firmware,
+/// stage 4"). LVGL stops refreshing the view meanwhile. UI thread, but `back` (app thread) only reads.
+#[cfg(not(feature = "wp3"))]
+pub mod surface {
+    use crate::plat::stock::{SURFACE_BEGIN_DRAW, SURFACE_BEGIN_FRAME, SURFACE_END_DRAW, SURFACE_END_FRAME,
+                             VIEW_PAUSE_DRAW, VIEW_RESUME_DRAW};
+    use crate::ui::{SURFACE, VIEW_CTX};
+    use core::sync::atomic::Ordering;
+
+    fn at<T: Copy>(off: u32) -> T {
+        unsafe { ((SURFACE.load(Ordering::Relaxed) + off) as *const T).read_volatile() }
+    }
+
+    pub fn usable() -> bool {
+        SURFACE.load(Ordering::Relaxed) != 0 && at::<u8>(0x18) == 2 && at::<u16>(0) == 466 && at::<u16>(2) == 466
+    }
+
+    pub fn lvgl(on: bool) {
+        let view = VIEW_CTX.load(Ordering::Relaxed);
+        if on {
+            stock!(VIEW_RESUME_DRAW, fn(u32, bool))(view, true);
+        } else {
+            stock!(VIEW_PAUSE_DRAW, fn(u32))(view);
+        }
+    }
+
+    /// App thread: the pixels of the buffer the next post draws into, once the panel no longer scans it (the stock
+    /// begin_draw waits the same way); None while the stock holds the surface without two buffers
+    pub fn back() -> Option<u32> {
+        for _ in 0..200 {
+            if !usable() {
+                return None;
+            }
+            if at::<u32>(0x38) < 2 {
+                let buf: u32 = at(0x10 + 4 * u32::from(at::<u8>(0x19) & 1));
+                return (buf != 0).then(|| unsafe { ((buf + 0x0C) as *const u32).read_volatile() });
+            }
+            stock!(crate::plat::stock::OS_SLEEP, fn(u32))(1);
+        }
+        None
+    }
+
+    /// UI thread: posts the frame drawn at `px` whole. The dirty box is emptied first, so the stock copies nothing
+    /// into the back buffer (the shell copies its own damage, board.c)
+    pub fn post(px: *mut u8) {
+        let s = SURFACE.load(Ordering::Relaxed);
+        crate::plat::load::sync_psram(px, crate::ui::FB_BYTES);
+        unsafe { ((s + 8) as *mut [i16; 4]).write_volatile([466, 466, 0, 0]) };
+        if stock!(SURFACE_BEGIN_FRAME, fn(u32) -> i32)(s) != 0 {
+            return;
+        }
+        let mut buf = 0u32;
+        if stock!(SURFACE_BEGIN_DRAW, fn(u32, u32, *mut u32) -> i32)(s, 3, &mut buf) == 0 {
+            // ponytail: a buffer other than the app's (LVGL refreshed in between) is posted anyway; the app repaints
+            // on RESUME
+            let area: [i16; 4] = [0, 0, 465, 465];
+            stock!(SURFACE_END_DRAW, fn(u32, *const [i16; 4]) -> i32)(s, &area);
+        }
+        stock!(SURFACE_END_FRAME, fn(u32) -> i32)(s);
     }
 }

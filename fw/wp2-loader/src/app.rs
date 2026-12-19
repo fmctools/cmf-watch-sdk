@@ -107,7 +107,9 @@ pub fn launch(slot: u8) -> Result<(), i32> {
     // the slot's named files are this app's (another app's that were there go)
     crate::owner::adopt(slot, &h.name);
     svc::start(slot, h.abi_minor);
-    ui::canvas().fill_rect(0, 0, 466, 466, 0);
+    if let Some(mut c) = ui::canvas() {
+        c.fill_rect(0, 0, 466, 466, 0);
+    }
     ui::PENDING.store(gfx::EMPTY, Ordering::Relaxed);
     ui::PUBLISHED.store(gfx::FULL, Ordering::Release);
     let buf = unsafe { &mut *addr_of_mut!(THREAD_BUF) };
@@ -233,7 +235,8 @@ extern "C" fn fill_rect(x: i16, y: i16, w: u16, h: u16, c: u16) {
     if crate::display::active() {
         return;
     }
-    ui::canvas().fill_rect(x, y, w, h, c);
+    let Some(mut canvas) = ui::canvas() else { return };
+    canvas.fill_rect(x, y, w, h, c);
     ui::mark(gfx::rect_box(x, y, w, h));
 }
 
@@ -241,7 +244,7 @@ extern "C" fn fill_rect(x: i16, y: i16, w: u16, h: u16, c: u16) {
 /// `fill_rect`. The pixels are range-checked against the app block in `lv::submit` before this runs.
 pub fn blit(px: *const u16, x: i16, y: i16, w: u16, h: u16) -> i32 {
     let src = unsafe { core::slice::from_raw_parts(px, usize::from(w) * usize::from(h)) };
-    if ui::canvas().blit(x, y, w, h, src) {
+    if ui::canvas().is_some_and(|mut c| c.blit(x, y, w, h, src)) {
         ui::mark(gfx::rect_box(x, y, w, h));
     }
     0
@@ -252,7 +255,8 @@ extern "C" fn draw_text(x: i16, y: i16, text: *const u8, len: usize, c: u16) {
         return;
     }
     let s = unsafe { core::slice::from_raw_parts(text, len.min(TEXT_MAX)) };
-    let end = ui::canvas().text(x, y, s, c);
+    let Some(mut canvas) = ui::canvas() else { return };
+    let end = canvas.text(x, y, s, c);
     ui::mark(gfx::rect_box(x, y, end.wrapping_sub(x) as u16, 16));
 }
 

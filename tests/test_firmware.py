@@ -355,6 +355,32 @@ class FirmwareTest(unittest.TestCase):
             self.assertRegex(xml, re.compile(r"res_e\.bin</file_name>(?:(?!</partition>).)*<version>0x6</version>", re.S))
             self.assertEqual(paths.app_from(image), app)
 
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_v10_face_and_refused_views(self):
+        face, refuse, refused = 0x1025A121, 0x1025A0C1, 0x1025A140
+        fields = (0x1025A0A1, 0x1025A0C1, 0x1025A0E1, 0x1025A100, 0, 0) + (SKIP,) * 5 + (0,) * 12 + (face, refuse, refused)
+        stub = bytearray(b"WP2S" + struct.pack("<27I", 10, *fields) + bytes(0x100))
+        struct.pack_into("<8H", stub, refused - 0x1025A080, 1, 22, 0, 0, 0, 0, 0, 0)
+        out = firmware.patch(STOCK, bytes(stub), quiet_hog=True)
+        table = struct.unpack_from("<I", out, firmware.VIEW_START_LITERALS[0] - 0x10000000)[0]
+        procs = {}
+        for at in range(table - 0x10000000, len(out) - firmware.VIEW_RECORD.size + 1, firmware.VIEW_RECORD.size):
+            rec = firmware.VIEW_RECORD.unpack_from(out, at)
+            procs.setdefault(rec[4], rec[1])
+        self.assertEqual(procs[firmware.FACE_VIEW], face)
+        self.assertEqual((procs[1], procs[22]), (refuse, refuse))
+        self.assertNotIn(procs[0x14], (face, refuse))
+        self.assertEqual(out[firmware.HOG_PRINT - 0x10000000:][:2], b"\x0d\xe0")
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_blob_at_address(self):
+        out = firmware.patch(STOCK, fake_stub(), blob=(0x10270000, b"fnt"))
+        self.assertEqual(out[0x270000:], b"fnt\0")
+        firmware.check_acth(bytearray(out))
+        for at in (0x10200000, 0x10270002, 0x1034AFFE):
+            with self.assertRaises(ValueError):
+                firmware.patch(STOCK, fake_stub(), blob=(at, b"fnt"))
+
     def test_motor_hook_encoding(self):
         # llvm-objdump of movw r12, #358; mul r3, r3, r12; lsrs r3, r3, #10; b.w 0x100FB4B4 at 0x10259F00
         hook = firmware.motor_hook(350)

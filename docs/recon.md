@@ -1244,3 +1244,48 @@ is deleted.
 | Loader menu (FMC) | the menu and the app's frame are on one LVGL display: on a tap on a row the app starts, its frame (image, or the LVGL root it makes) stays hidden until `app::READY` (its first `show()` or its first wait for an event: ABI calls are synchronous, so an LVGL app's tree is built by then; at most 400 ms), then it slides in from x = W with radius circle + `clip_corner`, the menu container behind it at `(x − W) / 4` (`fw/wp2-loader/src/swipe.rs` `open`). A touch meanwhile is eaten and puts the frame home at once | high (emulator) |
 | Cinder list → view 240 | the stub's slide waits for `StubRam.open_ready`, which the loader sets once its first screen is up (the app's first frame, or the menu, the sheet or an error); the app's frame is in the view before it moves | high (emulator) |
 | Not checked | a real watch: two live views for the 200 ms (memory, the corner copy per step), the screen going off mid-slide (the slide is timed, so it lands at its end on the next tick; not run), stock views whose presenter fills in later than 48 ms (they slide in with what they had) | — |
+
+## figOS firmware, stage 1 (docs/specs/2026-12-19-figos-firmware-design.md)
+
+Emulator probes 2026-12-19 on the FMC `app-wp2.bin` (stub 15) with the view table copy edited by hand: the clock's
+record (view `0x10`) replaced by the stub's own (`wp2_view_proc`), so the loader stands where the face was. Tools:
+`harness.heap`, a contiguous walk of `ResFbHeap` blocks (`{next, size & 0xFFFFFF}` headers from `0x380A9340`, the walk
+ends at the end marker), capstone. Nothing of this is in a firmware yet.
+
+| Item | Value | Confidence |
+|---|---|---|
+| `ResFbHeap`, stock idle on the face | 6.46 MiB total, 2.07 MiB used (two 424 KiB RGB565 frames, 8×81 KiB, 193 KiB, small blocks), 4.39 MiB free in one block; after `harness.walk()` free stays 1.53 MiB (the view cache keeps ~2.9 MiB); lowest ever 1.36 MiB | high (emulator) |
+| Clock record | `0x102603C8` in the copy (stub 15 build): name `0x102193B9`, proc 0, presenter `0x1006E3F5` at `+8`, id `0x10`, `0x0102`, 466×466. A firmware that takes view 16 can fall back to the stock clock by calling that presenter | high (static); the fallback is not tried |
+| Clock entry points | `0x1005DAAC` enters the clock (`0x101AD140(prop 0x51, 0x10, 1)`; property `0x51` = 0 → the language view `0xA4` instead, first boot) and has 7 callers; `0x1005D89C` (8 callers) runs before every clock jump. Hooking callers is a losing game: taking the view id catches them all | high (static) |
+| Boot into our view | with a loader installed the boot ends in view 16 = the loader (`view_stack: jump 16 -> 16`); the "Paired" popup's close (`launcher ui_enter clock view`), a long press and the charge popup all keep it | high (emulator) |
+| Boot without a loader | the stub refuses view 16, the boot splash (view 42) stays on screen; no fault, no way out without the fallback above | high (emulator) |
+| Button, swipe right | at view-stack depth 1 the launcher sends both to the app list (`jump 16 -> 18`). While an app runs the loader already takes `0x04000001` and `…0071` (`map_key`), so neither leaves | high (emulator) |
+| Swipe down / up | open the control centre (view 1) and the notification list (view 22) as view-cache neighbours of the clock, no view-stack jump, also over a running app | high (emulator) |
+| Gesture lock | `0x1018EE14()` takes it (a `u8` counter at `+1` of the gesture struct; the first lock cancels a drag in progress), `0x1018EEA4()` releases (`gesture lock cnt already 0` on underflow). Stock msgboxes take it while open. With one lock held, swipes in all directions over view 16 open nothing; the app keeps running | high (emulator) |
+| View-cache neighbours | `view_cache: init 16` creates views 22, 1, 208, 209, 210, 211 (notifications, control centre, widget cards) right after view 16, whoever serves 16; they took ~3.2 MiB (4.74 MiB free without them, 1.48 MiB with them, the app running). Refusing them in the firmware's view table (a proc that returns `REFUSE` at PRELOAD) is the next thing to try | high (emulator); the refusal is not tried |
+| Direct display in view 16 | `direct-cube` (full 466×466 RGB565 frames, `api.display()`): **55–56 fps** in the emulator (`[composer] post fps`), the same after a blank and wake; no fault, one boot. Hardware fps is not measured | high (emulator) |
+
+## figOS firmware, stage 3
+
+| What | Finding | Confidence |
+|---|---|---|
+| Thread run-time printk | the switch-out hook `0x1004D6E8` adds a thread's run time and, for priority ≤ 14 (`ldrsb [thread, #0xE]`) and a run > 10 ms, `printk("Thread %p %-10s run time %d ms")`. It runs in PendSV: printk takes a mutex, `mutex.c:101` asserts (`!arch_is_in_isr()`) and the kernel panics. An app at `APP_PRIO` 14 that computes > 10 ms between blocking calls reboots the watch. `bls` at `0x1004D722` → `b` skips only the printk (`firmware.patch(quiet_hog=True)`) | high (emulator) |
+| Refusing neighbours | a proc that returns `REFUSE` (-2) at PRELOAD for views 1 and 22: `view 22 preload failed`, no retry, no fault; the face works | high (emulator) |
+| Fault catch | MemManage `CFSR 0x82` / `MMFAR 0x138` from a NULL `calloc` in figOS; the stock fault handler then logs from the exception and asserts the same way. Breakpoints on the VTOR (`0x2FFB4A00`) fault vectors and the stacked PC at `PSP+24` name the faulting code | high |
+| Memory with figOS | ResFbHeap free with figOS running: 1.05 MiB (the memory service's floor); `S.pkg` image 1.17 MB, arena ≥ 2.5 MiB, the direct display's two frames 868 KB | high (emulator) |
+
+## figOS firmware, stage 4
+
+The shell draws into view 16's own surface, not into the loader's two frames: −848 KB of ResFbHeap, one copy less.
+Addresses for JX402 `1.0.0.73` (`wp2-core::stock`, `fw/wp2-loader/src/display.rs` `surface`).
+
+| What | Finding | Confidence |
+|---|---|---|
+| Surface functions | `surface_begin_frame` `0x101D7AE4`, `surface_begin_draw` `0x101D7BB0` (flags 3 = first + last, `&graphic_buffer*` out), `surface_end_draw` `0x101D7BB4` (surface, inclusive i16 x1,y1,x2,y2), `surface_end_frame` `0x101D7B9C`; `end_draw` posts the buffer to the display composer | high (emulator) |
+| Surface layout | +0 w u16, +2 h, +4 pixel format, +8 dirty area i16×4 (empty = `{w, h, 0, 0}`), +0x10 two `graphic_buffer*`, +0x18 u8 count, +0x19 u8 draw index, +0x1B flags (bit 2 in frame), +0x1C frame sem, +0x38 posts in flight, +0x3C post sem, +0x54 callbacks; `graphic_buffer` +4 stride u16, +6 bpp, +0xC pixels | high |
+| Swap copy | `begin_frame` copies the dirty area front → back unless the dirty area is empty; the shell clears it before each frame, figOS copies its own damage | high |
+| LVGL off the surface | `view_pause_draw(view_ctx)` `0x1018E738`, `view_resume_draw(view_ctx, full)` `0x1018E784` (GUI ops table `*(0x38043A78)[type]` +8/+0xC); `view_ctx` = layout data − 0x1C, the surface is data[1]. The stock resumes drawing right after a view gets focus: the loader pauses again on FOCUS | high |
+| Crown | a KNOB event callback on an object makes it the display's knob object; the stock reselects it at the first turn (`knob_obj*`). A sourceless full-size `lv_img` with the input callbacks takes touch and crown | high |
+| Memory and fps | ResFbHeap with figOS running: loader 72 KB, image 1146 KB, arena 3476 KB (was 2628 KB), view surface 2 × 424 KB, 1.05 MiB free. 11-12 composer posts a second on the idle face in the emulator | high (emulator) || Fonts on NOR | the figOS firmware puts `target/figos-fonts.bin` (shell/build.rs: `figOSfnt`, size, FNV-1a, the fonts 4-aligned) at `0x10270000`, after app.bin and its stub, inside the ACTH size; it is read in place (XIP) like the stub's code. 21 of 38 instances plus Monaspace, 866 KB of the 876 KiB there; S.pkg's image 1146 → 621 KB, ResFbHeap free with figOS running 1.05 → 1.47 MiB (the arena stays at its 3.5 MiB maximum). The image refuses a firmware whose header does not match (`-2`) | high (emulator) |
+| Frame time | single core: figOS draws, then sends, one after the other (on its board the send runs on the second core with DMA). A full frame (189k px damaged) in the emulator: drawing 15-27 ms, figOS's RGB888 → RGB565 conversion 15.5 ms, clearing its frame 2 ms, the copy into the surface 5.5 ms; 19-20 fps. newlib-nano's byte-wise memset/memcpy cost 18 + 10 ms of that (full newlib instead), -Os → -O2 another 10 %. The emulator counts instructions (icount shift 3), not memory stalls: the watch's rate is unknown | high (emulator) |
+

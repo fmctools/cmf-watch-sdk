@@ -93,3 +93,8 @@ fn release(ram: &mut StubRam) {
     ram.loader_block = 0;
     ram.loader_active = 0;
 }
+
+// a view the firmware does without (StubHeader.refused): the view cache skips it, so it costs no memory
+pub extern "C" fn wp2_refuse(_view_id: u32, msg: u32, _data: *mut c_void) -> i32 {
+    if msg == PRELOAD { REFUSE } else { 0 }
+}

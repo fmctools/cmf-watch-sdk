@@ -1,0 +1,24 @@
+# The figOS image: figOS (third_party/figOS) and its platform layer (platform/, C) behind the loader's app entry
+# (src/main.rs). Its own workspace: it links C and newlib, which nothing else in the SDK does.
+[package]
+name = "figos-shell"
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+build = "build.rs"
+
+[dependencies]
+cmf-wp2-app = { path = "../../../sdk/cmf-wp2-app" }
+
+[[bin]]
+name = "figos-shell"
+test = false
+bench = false
+
+[workspace]
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1

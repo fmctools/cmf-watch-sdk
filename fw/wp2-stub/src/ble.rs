@@ -6,7 +6,7 @@ use wp2_core::chan::{listening, session_word, MSG_MAX};
 use wp2_core::layout::{
     blob_path, data_path, slot_path, widget_path, stub_ram, StubRam, APP_PAUSED, APP_SIZE, APP_V11, DIR, EMOJI_SLOT,
     LOADER_ABI_MINOR, LOADER_SIZE,
-    LOADER_SLOT, STUB_VERSION,
+    LOADER_SLOT, SHELL_SIZE, SHELL_SLOT, STUB_VERSION,
 };
 use wp2_core::pkg::{check_slot, crc32, file_size, parse_header, HEADER_SIZE, KIND_APP};
 use wp2_core::widget::{trailer_head, trailer_len, TRAILER_HEAD};
@@ -398,7 +398,7 @@ fn begin(ram: &mut StubRam, slot: u8, size: u32, crc: u32) -> Status {
     if busy(ram, slot) && !behind_face(ram) {
         return Status::Busy;
     }
-    let limit = if slot == LOADER_SLOT { LOADER_SIZE } else { APP_SIZE };
+    let limit = match slot { LOADER_SLOT => LOADER_SIZE, SHELL_SLOT => SHELL_SIZE, _ => APP_SIZE };
     let bad = if slot == EMOJI_SLOT {
         !(emoji::HEAD + emoji::ENTRY + emoji::GLYPH..=emoji::MAX_SIZE).contains(&size)
     } else {

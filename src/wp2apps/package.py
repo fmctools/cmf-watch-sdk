@@ -14,6 +14,8 @@ ABI = 1
 ABI_MINOR = 0
 KIND_APP = 0
 KIND_LOADER = 1
+KIND_SHELL = 2  # figOS; wp2-core pkg.rs
+SHELL_SIZE = 0x400000
 APP_SIZE = 0x20000
 LOADER_SIZE = 0x20000  # stub 11; wp2-core layout.rs
 LOADER_SIZE_OLD = 0x10000  # what stubs up to 10 take
@@ -126,11 +128,11 @@ PC_RELATIVE = {0, 3, 10, 11, 30, 42, 51, 53, 54, 102, 103}
 def _check(image: bytes, name: bytes, kind: int, entry: int, relocs: Sequence[int]) -> None:
     if not 1 <= len(name) <= NAME_BYTES:
         raise ValueError(f"name must be 1..{NAME_BYTES} UTF-8 bytes, got {len(name)}")
-    if kind not in (KIND_APP, KIND_LOADER):
+    if kind not in (KIND_APP, KIND_LOADER, KIND_SHELL):
         raise ValueError(f"unknown kind {kind}")
     if not 0 <= entry < len(image):
         raise ValueError(f"entry {entry:#x} is outside the {len(image)}-byte image")
-    limit = APP_SIZE if kind == KIND_APP else LOADER_SIZE
+    limit = {KIND_APP: APP_SIZE, KIND_LOADER: LOADER_SIZE, KIND_SHELL: SHELL_SIZE}[kind]
     if len(image) > limit:
         raise ValueError(f"image is {len(image)} bytes; the region holds {limit}")
     previous = -1
@@ -220,9 +222,10 @@ def relocations(elf: bytes) -> list[int]:
                 raise ValueError(f"unsupported relocation type {typ} at {r_offset:#x}; "
                                  "build with -C target-feature=+no-movt")
             shndx, = struct.unpack_from("<H", elf, symtab + 16 * sym + 14)
-            if shndx == SHN_ABS and typ != 0:
+            if shndx == SHN_ABS and typ != R_ARM_ABS32 and typ != 0:
                 raise ValueError(f"relocation at {r_offset:#x} targets an absolute symbol")
-            if typ == R_ARM_ABS32:
+            # a word holding an absolute address (figOS's fonts on NOR) is final: the loader must not move it
+            if typ == R_ARM_ABS32 and shndx != SHN_ABS:
                 offsets.append(r_offset)
     return sorted(offsets)
 
