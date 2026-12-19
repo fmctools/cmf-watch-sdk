@@ -101,6 +101,13 @@ uint32_t board_te_count(int64_t *t_rise) { if (t_rise) *t_rise = 0; return 0; }
 bool board_te_wait(int waiter, uint32_t n, int timeout_ms) { (void)waiter; (void)n; (void)timeout_ms; return false; }
 int board_te_period_us(void) { return 0; }
 void board_pmu_longpress(bool on) { (void)on; }
+// the AOD: figOS locks and draws its ambient face; the CPU back to the stock's clock meanwhile
+bool board_ambient(void)
+{
+    bool a = wp2_ambient();
+    boost(!a && !in.paused);
+    return a;
+}
 void board_pmu_guard(void) {}
 void board_power_off(void) {}
 bool board_accel(float *ax, float *ay, float *az) { *ax = *ay = 0; *az = 1; return false; }
@@ -182,11 +189,12 @@ void board_lcd_sync(void)
 
 // ----- power: the stock owns sleep and the panel; figOS's frame loop just waits -----
 void pm_init(void) {}
-bool pm_enabled(void) { return false; }
+bool pm_enabled(void) { return true; }   // os.c sleep_locked: waits for the next due time or an input event
 void pm_screen(bool on) { (void)on; }
 void pm_busy(pm_busy_t what, bool on) { (void)what; (void)on; }
 bool pm_awake(void) { return true; }
-bool pm_wait(int ms) { wp2_input_poll(0); vTaskDelay(pdMS_TO_TICKS(ms < 1 ? 1 : ms > 30 ? 30 : ms)); return false; }
+// blocks on the loader's events up to ms (-1: none due; a second at most, then the loop looks again)
+bool pm_wait(int ms) { wp2_input_poll(ms < 0 || ms > 1000 ? 1000 : ms < 1 ? 1 : ms); return false; }
 void pm_kick(void) {}
 int64_t pm_woken_at(void) { return 0; }
 void pm_sleep_stats(int64_t *us, uint32_t *n) { if (us) *us = 0; if (n) *n = 0; }

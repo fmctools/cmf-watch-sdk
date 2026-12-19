@@ -200,6 +200,9 @@ pub struct StubRam {
     pub opens: u32,
     // e2e: the slide's length in ms instead of open.rs SLIDE_MS (0), to catch frames in the middle of it
     pub open_ms: u16,
+    // figOS: 1 while the screen sleeps into the always-on display figOS draws (the figOS stub's AOD hook sets it,
+    // the late-resume hook wfproc.rs wp2_wake clears it)
+    pub aod: u8,
 }
 
 pub const VERSION_MAGIC: u32 = 0x5653_5057; // "WPSV"

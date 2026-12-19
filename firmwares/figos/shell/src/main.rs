@@ -143,6 +143,12 @@ extern "C" fn wp2_keep_screen_on(on: bool) {
     api().keep_screen_on(on);
 }
 
+// the screen sleeps into figOS's always-on display (StubRam aod: the figOS stub's AOD hook, cleared at late-resume)
+#[unsafe(no_mangle)]
+extern "C" fn wp2_ambient() -> bool {
+    unsafe { core::ptr::read_volatile(&wp2_core::layout::stub_ram().aod) != 0 }
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn wp2_frame() -> *mut u16 {
     unsafe {

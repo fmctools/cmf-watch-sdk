@@ -9,6 +9,8 @@ build = "build.rs"
 
 [dependencies]
 cmf-wp2-app = { path = "../../../sdk/cmf-wp2-app" }
+# StubRam: the figOS stub's always-on display flag
+wp2-core = { path = "../../../fw/wp2-core" }
 
 [[bin]]
 name = "figos-shell"

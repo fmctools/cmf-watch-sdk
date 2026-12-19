@@ -44,6 +44,9 @@ STUB_HEADER_V9 = struct.Struct("<4sIIIIIII5I5IIIIIIII")
 PUSH_JUMP_CALL, STOCK_JUMP = 0x101893EC, 0x101891F8
 # header version 10 adds the figOS face proc, the refusing proc and its view ids (firmwares/figos/wp2-stub)
 STUB_HEADER_V10 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIII")
+# header version 11 adds the AOD hook (figOS's always-on display): early-suspend's call of the stock AOD enter
+STUB_HEADER_V11 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIII")
+AOD_CALL, STOCK_AOD_ENTER = 0x1005E13C, 0x100677C0
 FACE_VIEW = 0x10
 # the thread switch-out hook printks "Thread %p run time %d ms" for a thread of priority <= 14 that ran > 10 ms; it
 # runs in PendSV, where printk's mutex asserts and the kernel panics. An app thread busy for > 10 ms (figOS drawing)
@@ -432,17 +435,17 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     version = struct.unpack_from("<I", stub, 4)[0]
     header = {2: STUB_HEADER_V2, 3: STUB_HEADER_V3, 4: STUB_HEADER_V4, 5: STUB_HEADER_V5,
               6: STUB_HEADER_V6, 7: STUB_HEADER_V7, 8: STUB_HEADER_V8, 9: STUB_HEADER_V9,
-              10: STUB_HEADER_V10}.get(version, STUB_HEADER)
+              10: STUB_HEADER_V10, 11: STUB_HEADER_V11}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
-        refuse, refused = (*rest[5:], *(0,) * 15)[:15]
+        refuse, refused, aod = (*rest[5:], *(0,) * 16)[:16]
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
-             refuse)
+             refuse, aod)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 11) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 12) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if gesture:
@@ -518,6 +521,8 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         put(out, GESTURE_LITERAL, struct.pack("<I", STOCK_GESTURE), struct.pack("<I", gesture))
     if push:
         put(out, PUSH_JUMP_CALL, thumb_bl(PUSH_JUMP_CALL, STOCK_JUMP), thumb_bl(PUSH_JUMP_CALL, push & ~1))
+    if aod:
+        put(out, AOD_CALL, thumb_bl(AOD_CALL, STOCK_AOD_ENTER), thumb_bl(AOD_CALL, aod & ~1))
     if emoji:
         put(out, EMOJI_OPEN_CALL, thumb_bl(EMOJI_OPEN_CALL, STOCK_FS_OPEN), thumb_bl(EMOJI_OPEN_CALL, emoji & ~1))
     if types:

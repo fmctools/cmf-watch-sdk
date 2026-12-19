@@ -27,3 +27,5 @@ void wp2_present(void);
 void *wp2_arena(size_t *bytes);
 // keeps the panel lit while on
 void wp2_keep_screen_on(bool on);
+// the screen sleeps into the always-on display figOS draws (the AOD setting on, figOS on top)
+bool wp2_ambient(void);
