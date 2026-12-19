@@ -4,7 +4,7 @@
 
 ## Intent
 
-The owner wants [figOS](https://github.com/lcoutodemos/figOS) (Apache-2.0, a Wear OS-like shell for round
+The owner wants [figOS](https://github.com/lcoutodemos/figOS) (built from the fork [fmctools/figOS](https://github.com/fmctools/figOS), branch `wp2`, where the watch's patches live; Apache-2.0, a Wear OS-like shell for round
 ESP32-S3 watches) as an alternative firmware for the Watch Pro 2: the watch boots into figOS's face, launcher,
 tiles, quick settings and Settings; nothing of the stock UI shows. It is a firmware folder next to FMC and Cinder,
 `firmwares/figos/`, installed and removed through the stock OTA like them. About shows `1.0.0.73-figos`.

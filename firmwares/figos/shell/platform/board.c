@@ -111,9 +111,9 @@ void board_wake_disarm(void) {}
 esp_codec_dev_handle_t board_speaker(void) { return NULL; }
 esp_codec_dev_handle_t board_mic(void) { return NULL; }
 
-// ----- the panel: figOS sends each frame as RGB565 bands (bytes swapped, as on its QSPI wire), then board_lcd_sync.
-// The direct display has two buffers and figOS sends only what changed, so a new back buffer first gets the area the
-// frame before it changed, from the front buffer. -----
+// ----- the panel: the loader's direct display, two buffers in memory. figOS converts each row straight into the back
+// buffer (board_lcd_row, the fmctools/figOS patch), native RGB565. figOS sends only what changed, so a new back buffer
+// first gets the area the frame before it changed, from the front buffer. -----
 static struct host_panel { int dummy; } the_panel;
 static struct host_panel_io { int dummy; } the_io;
 typedef struct { int x0, y0, x1, y1; } box_t;
@@ -136,28 +136,28 @@ static void grow(box_t *b, int x0, int y0, int x1, int y1)
     if (y1 > b->y1) b->y1 = y1;
 }
 
-esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x0, int y0, int x1, int y1, const void *data)
+bool board_lcd_direct(void) { return true; }
+
+uint16_t *board_lcd_row(int x0, int x1, int y)
 {
-    (void)p;
-    if (x0 < 0 || y0 < 0 || x1 > FIG_W || y1 > FIG_H || x0 >= x1 || y0 >= y1) return ESP_FAIL;
+    if (x0 < 0 || y < 0 || x1 > FIG_W || y >= FIG_H || x0 >= x1) return NULL;
     if (!back) {
         back = wp2_frame();
-        if (!back) return ESP_OK;                                   // paused: the frame is dropped, resume repaints
+        if (!back) return NULL;                                     // paused: the frame is dropped, resume repaints
         if (front && drawn_before.x1 > drawn_before.x0)
-            for (int y = drawn_before.y0; y < drawn_before.y1; y++)
-                memcpy(back + y * FIG_W + drawn_before.x0, front + y * FIG_W + drawn_before.x0,
+            for (int r = drawn_before.y0; r < drawn_before.y1; r++)
+                memcpy(back + r * FIG_W + drawn_before.x0, front + r * FIG_W + drawn_before.x0,
                        (size_t)(drawn_before.x1 - drawn_before.x0) * 2);
         drawn = (box_t){ 0 };
     }
-    // two pixels a word, each byte-swapped (rev16): figOS sends even windows (gfx.c send_frame), so rows of the band and
-    // of the frame (932 bytes a row) are word-aligned
-    const uint32_t *s = data;
-    int words = (x1 - x0) / 2;
-    for (int y = y0; y < y1; y++) {
-        uint32_t *d = (uint32_t *)(back + y * FIG_W + x0);
-        for (int i = 0; i < words; i++) { uint32_t v = *s++; __asm__("rev16 %0, %1" : "=r"(v) : "r"(v)); d[i] = v; }
-    }
-    grow(&drawn, x0, y0, x1, y1);
+    grow(&drawn, x0, y, x1, y + 1);
+    return back + y * FIG_W + x0;
+}
+
+// only reached when board_lcd_row said no (paused): nothing to show it on
+esp_err_t esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t p, int x0, int y0, int x1, int y1, const void *data)
+{
+    (void)p; (void)x0; (void)y0; (void)x1; (void)y1; (void)data;
     return ESP_OK;
 }
 
