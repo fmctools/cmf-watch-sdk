@@ -127,7 +127,9 @@ def ota_image(image: Path, app: bytes, tmp: Path, version_code: int | None = Non
     if empty_res_e:
         res_e = EMPTY_SDFS
     if res_e is not None:
-        stored = firmware.xz_chunks(res_e)
+        # 32 KiB chunks as the stock's resources: the resource installer's XZ input buffer is 64 KiB ("XzDecode error!
+        # in_bufsize 0x10000 < ..." for one 2 MiB chunk, docs/recon.md "figOS firmware, one image")
+        stored = firmware.xz_chunks(res_e, 0x8000)
         (outer / "parts/res_e.bin.part").write_bytes(stored)
         xml = (outer / "ota.xml").read_text()
         block = re.search(r"<partition>(?:(?!</partition>).)*<file_name>res_e\.bin</file_name>.*?</partition>", xml, re.S)
