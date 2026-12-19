@@ -4,6 +4,7 @@ import importlib.util
 import contextlib
 import hashlib
 import io
+import json
 import tempfile
 import os
 from pathlib import Path
@@ -166,6 +167,33 @@ class LoaderDraft(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             self.draft(env={"FMC_AUTO": "1"}, live_image="loader.wp2app")
         self.assertEqual(e.exception.code, 0)
+
+
+class CustomFirmwareDraft(unittest.TestCase):
+    def test_version_counts_on_from_the_draft(self):
+        live = {"id": "live", "image": "", "name": "figOS", "summary": "", "description": "d", "device": "watch_pro_2",
+                "author": "a", "kind": "custom", "base": "", "stub": 0, "version": "1.0.0.73-figos.0", "changelog": []}
+        old = {"id": "mine", "kind": "custom", "name": "figOS (draft 0000000)", "version": "1.0.0.73-figos.1",
+               "changelog": [{"version": "1.0.0.73-figos.1", "notes": "first", "stub": 19}]}
+        sent = []
+        def call(method, path, token, fields=None, upload=None):
+            if method == "GET":
+                return {"items": [old]} if "?" in path else live
+            sent.append(fields)
+            return {"id": "mine"}
+        img = bytearray(0x80)
+        img[0x60:0x60 + 14] = b"jx402_01_3089c"
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(fmc, "login", return_value="t"), \
+             mock.patch.object(fmc, "call", side_effect=call), mock.patch.object(fmc, "live_id", return_value="live"), \
+             mock.patch.object(fmc.subprocess, "run", return_value=mock.Mock(stdout="ok", stderr="")), \
+             mock.patch.dict(os.environ, {"GITHUB_SHA": "abc1234def", "FMC_NOTES": "second", "FMC_AUTO": ""}), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            path = Path(d) / "fw-figos.bin"
+            path.write_bytes(bytes(img))
+            fmc.draft("firmware", str(path), "figos")
+        self.assertEqual(sent[0]["version"], "1.0.0.73-figos.2")
+        self.assertEqual([e["version"] for e in json.loads(sent[0]["changelog"])],
+                         ["1.0.0.73-figos.2", "1.0.0.73-figos.1"])
 
 
 if __name__ == "__main__":
