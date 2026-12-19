@@ -36,14 +36,14 @@ BUILT_STUB = paths.ROOT / "target/wp2-stub.bin"
 def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0x1025A100, applist=0, widget=0,
               entry=None, guard=None, types=None,
               proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None, grid=None, emoji=None,
-              cards_read=None, gone=None, gesture=None, push=None):
+              cards_read=None, gone=None, gesture=None, push=None, ble_disconn=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
     image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
     late-resume hook; grid: a header version 5 with the Grid View layout; emoji: a header version 6 with the emoji font
     open; cards_read, gone: a header version 7 with the card list read and the deleted views' proc (0 = none);
     gesture: a header version 8 with the gesture table's address (0 = none); push: a header version 9 with the open
-    animation's push hook (0 = none)."""
+    animation's push hook (0 = none); ble_disconn: a header version 10 with the 3 BLE disconnect alert hooks (0 = none)."""
     fields = (boot, ble, view_proc, view_name, applist, widget)
     version = 1
     if guard is not None or types is not None:
@@ -52,18 +52,20 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
         fields, version = fields + (TYPES_AT, proc_list or 0, image_cf or 0, image_unpack or 0, source or 0), 3
     if wake is not None:
         fields, version = fields + (wake,), 4
-    later = (emoji, cards_read, gone, gesture, push)
+    later = (emoji, cards_read, gone, gesture, push, ble_disconn)
     if grid is not None or any(p is not None for p in later):
         fields += ((SKIP,) * 5 + (0,) * 5 + (0,))[len(fields) - 6:]
         fields, version = fields + (grid or 0,), 5
     if any(p is not None for p in later):
         fields, version = fields + (emoji or 0,), 6
-    if cards_read is not None or gone is not None or gesture is not None or push is not None:
+    if cards_read is not None or gone is not None or gesture is not None or push is not None or ble_disconn is not None:
         fields, version = fields + (cards_read or 0, gone or 0), 7
-    if gesture is not None or push is not None:
+    if gesture is not None or push is not None or ble_disconn is not None:
         fields, version = fields + (gesture or 0,), 8
-    if push is not None:
-        fields, version = fields + (push,), 9
+    if push is not None or ble_disconn is not None:
+        fields, version = fields + (push or 0,), 9
+    if ble_disconn is not None:
+        fields, version = fields + tuple(ble_disconn), 10
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -156,7 +158,8 @@ def synthetic_app():
     for at, target in ((firmware.BOOT_CALL, firmware.STOCK_HEAP_INIT), (firmware.BLE_CALL, firmware.STOCK_BLE_READ),
                        *((at, target) for at, target, _ in firmware.GUARD_WP2),
                        (PROC_LIST_CALL, STOCK_IMAGE_LIST), *((c, STOCK_IMAGE_CF) for c in IMAGE_CF_CALLS),
-                       (IMAGE_UNPACK_CALL, STOCK_IMAGE_UNPACK), (WAKE_CALL, STOCK_RESUME)):
+                       (IMAGE_UNPACK_CALL, STOCK_IMAGE_UNPACK), (WAKE_CALL, STOCK_RESUME),
+                       *firmware.BLE_DISCONN_SITES):
         app[at - 0x10000000:at - 0x10000000 + 4] = firmware.thumb_bl(at, target)
     return app
 
@@ -846,6 +849,17 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual(nor[0x24000:0x24010], b"\1" * 16)
         self.assertEqual(nor[0x24010:0x24000 + 0x34B000], b"\xff" * (0x34B000 - 16))
         self.assertEqual(len(nor), 0x400000)
+
+    def test_ble_disconnect_hooks_patched(self):
+        hooks = (0x1025A101, 0x1025A111, 0x1025A121)
+        out = synthetic_app()
+        firmware.add_stub(out, fake_stub(ble_disconn=hooks))
+        for (at, _), hook in zip(firmware.BLE_DISCONN_SITES, hooks):
+            self.assertEqual(out[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_bl(at, hook & ~1))
+        skipped = synthetic_app()
+        firmware.add_stub(skipped, fake_stub(ble_disconn=(0, 0, 0)))
+        for at, stock in firmware.BLE_DISCONN_SITES:
+            self.assertEqual(skipped[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_bl(at, stock))
 
     def test_stage_nor_too_big(self):
         with self.assertRaises(ValueError):

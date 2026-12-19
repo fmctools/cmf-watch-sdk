@@ -59,6 +59,10 @@ pub struct StubHeader {
     pub gesture: Option<&'static swipe::Gesture>,
     /// version 9: replaces the view stack push's `bl` of the jump (0x101893EC, open.rs); None keeps the stock's
     pub push: Option<unsafe extern "C" fn()>,
+    /// version 10: BLE disconnect alert hooks (ble.rs); None keeps the stock calls
+    pub ble_disconn_1: Option<unsafe extern "C" fn()>,
+    pub ble_disconn_2: Option<unsafe extern "C" fn()>,
+    pub ble_disconn_3: Option<unsafe extern "C" fn()>,
 }
 
 unsafe impl Sync for StubHeader {}
@@ -66,7 +70,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 9,
+    version: 10,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -90,6 +94,9 @@ pub const HEADER: StubHeader = StubHeader {
     gone_view: None,
     gesture: None,
     push: None,
+    ble_disconn_1: Some(ble::wp2_ble_disconnect_1),
+    ble_disconn_2: Some(ble::wp2_ble_disconnect_2),
+    ble_disconn_3: Some(ble::wp2_ble_disconnect_3),
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.

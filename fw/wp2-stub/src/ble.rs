@@ -15,9 +15,10 @@ use wp2_core::aes;
 use wp2_core::emoji;
 use wp2_core::cards::{page_slot, APP_WIDGET, PAGE_VIEW};
 use wp2_core::stock::{
-    APP_SECRET, AUTHKEY, CARDS_SAVE, CARDS_STORE, KV_GET, OS_SLEEP, SESSION_KEY, STREAM_SPACE, SYS_CLOCK_TICK_GET,
-    WEWEAR_CTX,
+    APP_SECRET, AUTHKEY, CARDS_SAVE, CARDS_STORE, CMU_PWMCLK, KV_GET, OS_SLEEP, PWM_DEVICE, PWM_OFF,
+    PWM_PIN_SET_CYCLES, SESSION_KEY, STREAM_SPACE, SYS_CLOCK_TICK_GET, WEWEAR_CTX,
 };
+use wp2_core::pwm::{pulse, pwm_params, STOCK_CLOCK};
 
 const READ_PAYLOAD: u32 = 0x100CC285;
 const DECRYPT: u32 = 0x101B608D;
@@ -36,6 +37,124 @@ const MAX_REPLY: usize = 1 + HEADER_SIZE;
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wp2_ble_default() {
     core::arch::naked_asm!("mov r2, r5", "b.w {c}", c = sym wp2_ble_c)
+}
+
+/// Hook 1: Replaces `bl 0x1014C818` ("Ble disconnected MAC") at 0x1015F778.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_ble_disconnect_1() {
+    core::arch::naked_asm!(
+        "push {{r4, lr}}",
+        "ldr r4, ={orig_fn}",
+        "blx r4",
+        "bl {hook}",
+        "pop {{r4, pc}}",
+        orig_fn = const 0x1014_C819u32,
+        hook = sym wp2_ble_disconnect_c,
+    )
+}
+
+/// Hook 2: Replaces `bl 0x101B9A32` ("wewear connect: 0") at 0x100CC130.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_ble_disconnect_2() {
+    core::arch::naked_asm!(
+        "push {{r4, lr}}",
+        "ldr r4, ={orig_fn}",
+        "blx r4",
+        "bl {hook}",
+        "pop {{r4, pc}}",
+        orig_fn = const 0x101B_9A33u32,
+        hook = sym wp2_ble_disconnect_c,
+    )
+}
+
+/// Hook 3: Replaces `bl 0x101464B4` inside the `r4 == 0` disconnect-only block at 0x100E0568.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_ble_disconnect_3() {
+    core::arch::naked_asm!(
+        "push {{r4, lr}}",
+        "ldr r4, ={orig_fn}",
+        "blx r4",
+        "bl {hook}",
+        "pop {{r4, pc}}",
+        orig_fn = const 0x1014_64B5u32,
+        hook = sym wp2_ble_disconnect_c,
+    )
+}
+
+fn pwm_buzz_once(duty_permille: u16, freq_hz: u16, ms: u32) {
+    let Some((clk, period)) = pwm_params(freq_hz) else { return };
+    let set: extern "C" fn(u32, u32, u32, u32, u32) -> i32 = unsafe { transmute(PWM_PIN_SET_CYCLES as usize) };
+    let off: extern "C" fn(u32, u32) -> i32 = unsafe { transmute(PWM_OFF as usize) };
+    let sleep: extern "C" fn(u32) = unsafe { transmute(OS_SLEEP as usize) };
+    unsafe { (CMU_PWMCLK as *mut u32).write_volatile(clk) };
+    set(PWM_DEVICE, 0, period.into(), pulse(period, duty_permille).into(), 1);
+    sleep(ms);
+    off(PWM_DEVICE, 0);
+    unsafe { (CMU_PWMCLK as *mut u32).write_volatile(STOCK_CLOCK) };
+}
+
+extern "C" fn wp2_ble_disconnect_c() {
+    // 0. 4-second debounce across the 3 disconnect hooks
+    let tick_fn: extern "C" fn() -> u64 = unsafe { transmute(SYS_CLOCK_TICK_GET as usize) };
+    let now = (tick_fn() as u32) | 1;
+    let last_ptr = &raw mut stub_ram().disconn_tick;
+    let last = unsafe { core::ptr::read_volatile(last_ptr) };
+    if last != 0 && now.wrapping_sub(last) < 4000 {
+        return;
+    }
+
+    // 1. Respect Do Not Disturb (all_notdisturb_mode at g_sys_config 0x380077F8 + 0xEC)
+    let dnd = unsafe { core::ptr::read_volatile((0x3800_77F8usize + 0xEC) as *const u32) };
+    if dnd != 0 {
+        return;
+    }
+
+    // 2. Check if any installed slot created the disable marker `/NAND:/wp2apps/<slot>_d_off`
+    let mut path = *b"/NAND:/wp2apps/0_d_off\0";
+    for &slot_ch in b"0123456789ABCDEF" {
+        path[15] = slot_ch;
+        let mut f: File = [0; 0x2C];
+        if fs::open(&mut f, &path, fs::READ) == 0 {
+            fs::close(&mut f);
+            return;
+        }
+    }
+
+    // Mark timestamp before alerting so concurrent hooks skip immediately
+    unsafe { core::ptr::write_volatile(last_ptr, now) };
+
+    // 3. Push a standard notification ("Bluetooth" / "Phone disconnected") + popup (0x105)
+    let title = b"Bluetooth";
+    let body = b"Phone disconnected";
+    let mut msg = [0u8; 64];
+    msg[0] = 0; // generic notification icon
+    msg[1] = 0;
+    // msg[2..6] = 0 (big-endian timestamp)
+    msg[6] = title.len() as u8;
+    msg[7..7 + title.len()].copy_from_slice(title);
+    let body_start = 7 + title.len();
+    msg[body_start..body_start + body.len()].copy_from_slice(body);
+    let total_len = (body_start + body.len()) as u32;
+
+    let insert_msg: extern "C" fn(*const u8, u32) = unsafe { transmute(0x100C_45A5usize) };
+    let msgbox_popup: extern "C" fn(u16, usize) -> i32 = unsafe { transmute(0x101B_9EEFusize) };
+    let refresh_view: extern "C" fn(u32, u32, u32) = unsafe { transmute(0x101D_7327usize) };
+    insert_msg(msg.as_ptr(), total_len);
+    msgbox_popup(0x105, 0);
+    refresh_view(0x16, 0, 0);
+
+    // 4. Direct PWM double-buzz (150ms ON / 250ms OFF / 150ms ON), protected by sys_wake_lock(1)
+    let wake_lock: extern "C" fn(u32) = unsafe { transmute(0x101B_ACB5usize) };
+    let wake_unlock: extern "C" fn(u32) = unsafe { transmute(0x101B_ACBBusize) };
+    let sleep: extern "C" fn(u32) = unsafe { transmute(OS_SLEEP as usize) };
+    wake_lock(1);
+    pwm_buzz_once(850, 150, 150);
+    sleep(250);
+    pwm_buzz_once(850, 150, 150);
+    wake_unlock(1);
 }
 
 // Replaces `bl 0x100CC284` (read the payload into buf) in the stock default branch; frame is host-order.
