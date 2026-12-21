@@ -478,6 +478,9 @@ can't be read back. So the stub answers its own release:
   set it. Order: any; with an older loader or stub the drag is the loader's own as before.
 - Stub 46 (no ABI bump, no header change): ongoing activities, the chip on the watch face ("Ongoing activity" below).
   `StubRam.ongoing` is its function for the loader (package version 8), 0 on the Watch 3 Pro.
+- Stub 61 (no ABI bump, no header change): the `code` widget record on both
+  watches (a card in the app's two colors with a square code and four lines, `docs/widget-push.md`). The loader takes
+  a `code` record only on stub 61 or later (`widget::first_stub`), `-22` before.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 
