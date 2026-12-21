@@ -79,7 +79,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 36 = notifications: an archive and a vibration per app for the app that asks (fw/wp2-stub/src/notes.rs); a double
 //      press also does an action (DOUBLE_ACTIONS, key.rs) and tells the app it starts (StubRam.shortcut); stub header
 //      version 18; the Watch 3 Pro stub is unchanged
-pub const STUB_VERSION: u32 = 36;
+// 37 = the `code` widget record (widget.rs T_CODE): a card in the app's own two colours with a square code (a QR)
+//      and its lines, on both watches
+pub const STUB_VERSION: u32 = 37;
 // this build's stub takes every model's slot count
 const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSION >= crate::model::WP3.slots_stub);
 /// the Watch 3 Pro's first stub with widget cards and app pages (the loader's sheet offers them from this one on)

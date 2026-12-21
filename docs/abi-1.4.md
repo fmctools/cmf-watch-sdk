@@ -461,6 +461,9 @@ can't be read back. So the stub answers its own release:
   double press ("Double press" below). Stub header version 18 adds `popup` and `buzz`, the `bl` sites `0x100D7496` and
   `0x100E595A`. `StubRam` grows by `note_seen`, `note_slot` and `shortcut`. The Watch 3 Pro stub is unchanged. Order:
   the OTA, then the loader; each works with the other's old version.
+- Stub 37 (no ABI bump): the `code` widget record on both watches (a card in the app's two colours with a square
+  code and four lines, `docs/widget-push.md`). The loader takes a `code` record only on stub 37 or later
+  (`widget::first_stub`), `-22` before.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 
