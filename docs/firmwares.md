@@ -4,8 +4,8 @@ A firmware is the stock `app.bin` of one or more watch models patched with a stu
 The core all firmwares share lives in `fw/` and `src/wp2apps/`; what makes a firmware itself lives in
 `firmwares/<name>/`. The folder name is the firmware's name: About shows `<version>-<name>` (lowercase letters and
 digits, at most 19 characters with the version).
-figOS is the exception: it is built in the fmctools/figOS fork (`boards/wp2/firmware`, pinned here as
-`third_party/figOS`), which uses this repository as a submodule; the release workflow builds it from there.
+figOS is the exception: it is built and released by the fmctools/figOS fork (`boards/wp2/firmware`, its own
+release workflow), which uses this repository as a submodule and its `scripts/publish-fmc`.
 
 ```text
 fw/wp2-core/        shared no_std logic (host-tested)

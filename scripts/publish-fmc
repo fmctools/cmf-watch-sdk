@@ -7,8 +7,10 @@
   publish-fmc draft firmware target/fw-wp3.bin wp3   the same for the Watch 3 Pro (its own FMC records)
   publish-fmc draft firmware target/fw-cinder.bin cinder   Cinder (firmwares/cinder), a Watch Pro 2 firmware of its
                                                  own: one record of kind `custom`; it takes the wp2 App Loader
-  publish-fmc draft firmware target/fw-figos.bin figos   figOS (the fmctools/figOS fork, third_party/figOS): the same way as Cinder; its image
-                                                 carries figOS (res_e) and no App Loader
+  publish-fmc draft firmware fw-figos.bin figos  figOS, run by the fmctools/figOS repository's own release workflow
+                                                 (this repository is its submodule): the same way as Cinder, but
+                                                 new means another image than the live one or the draft's, not a
+                                                 higher STUB_VERSION; its image carries figOS (res_e), no App Loader
   publish-fmc promote DRAFT_ID SHA256 OUT_DIR    the draft's image onto the live record, the draft deleted;
                                                  leaves the image and the description
                                                  (<kind>-notes.md) in OUT_DIR, prints the git tag
@@ -22,7 +24,9 @@ Watch 3 Pro: FMC_LIVE_PATCHED_WP3, FMC_LIVE_LOADER_WP3, the ids of its two live 
 admin UI, with a version such as 1.0.1.77-wp3.0 and stub 0); without them a wp3 draft is refused.
 Cinder: FMC_LIVE_PATCHED_CINDER, its live record (kind `custom`, so FMC Companion, which offers the newest `patched`
 record of the watch's device, never offers it to FMC users; version 1.0.0.73-cinder.0, stub 0).
-figOS: FMC_LIVE_PATCHED_FIGOS, the same kind of record (version 1.0.0.73-figos.0, stub 0).
+figOS: FMC_LIVE_PATCHED_FIGOS, the same kind of record (version 1.0.0.73-figos.0, stub 0); FMC_SOURCE, the figOS
+checkout whose commits make the generated notes (default: this repository); FMC_STUB, the stub its image carries
+(default: this repository's STUB_VERSION). Its tags are figos-vN, N the version's last number.
 
 Release notes go into `firmwares.changelog` ([{version, stub?, notes}], newest first), which FMC Companion shows under
 What's new. Generated notes are the subjects of the commits since the live release's tag that touch its sources.
@@ -60,7 +64,7 @@ PATHS = {"wp2": {"patched": ["fw/wp2-stub", "fw/wp2-core", "firmwares/fmc/wp2-st
          "wp3": {"patched": ["firmwares/fmc/wp3-stub", "fw/wp2-core", "firmwares/fmc/firmware.toml"],
                  "loader": ["fw/wp2-loader", "fw/wp2-core"]},
          "cinder": {"patched": ["fw/wp2-stub", "fw/wp2-core", "firmwares/cinder/wp2-stub", "firmwares/cinder/firmware.toml"]},
-         "figos": {"patched": ["third_party/figOS"]}}  # built in the fork (boards/wp2/firmware)
+         "figos": {"patched": ["."]}}  # every commit of the figOS checkout (FMC_SOURCE)
 FIRMWARE_KINDS = ("patched", "custom")  # a firmware image's record kinds; Cinder's and figOS's are custom
 
 
@@ -124,6 +128,8 @@ def live_id(model, kind):
 
 
 def tag_of(rec, model="wp2"):
+    if model == "figos":  # figOS's releases don't follow the stub: the version's counter (1.0.0.73-figos.3: figos-v3)
+        return f"figos-v{re.fullmatch(r'.*?(\d+)', rec['version'])[1]}"
     tag = f"loader-{rec['version']}" if rec["kind"] == "loader" else f"stub-v{rec['stub']}"
     return tag if model == "wp2" else f"{model}-{tag}"  # wp2 tags unchanged
 
@@ -137,10 +143,11 @@ def note(subject):
 
 def notes_since(kind, tag, model="wp2"):
     # ponytail: commit subjects as written; FMC_NOTES overrides when they read too technical
-    have = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"], cwd=ROOT, capture_output=True)
+    src = Path(os.environ.get("FMC_SOURCE") or ROOT) if model == "figos" else ROOT
+    have = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"], cwd=src, capture_output=True)
     need(have.returncode == 0, f"no tag {tag} (a model's first release, or a checkout without tags): set FMC_NOTES")
     log = subprocess.run(["git", "log", "--no-merges", "--format=%s", f"{tag}..HEAD", "--", *PATHS[model][kind]],
-                         cwd=ROOT, capture_output=True, text=True)
+                         cwd=src, capture_output=True, text=True)
     need(log.returncode == 0, f"git log {tag}..HEAD: {log.stderr.strip()} (the checkout needs the tags)")
     return "\n".join(n for n in map(note, log.stdout.splitlines()) if n)
 
@@ -159,8 +166,14 @@ def draft(what, path, model="wp2"):
     sha7 = os.environ["GITHUB_SHA"][:7]
     if kind == "patched":
         need(live["kind"] in FIRMWARE_KINDS, f"the live record {lid} is a {live['kind']}, not a firmware")
-        stub = stub_version()
-        new(stub > live["stub"], f"STUB_VERSION {stub} is not above the live record's stub {live['stub']}")
+        if model == "figos":  # figOS changes without its stub: new is an image the live record and the draft don't have
+            stub = int(os.environ.get("FMC_STUB") or stub_version())
+            sha = hashlib.sha256(data).digest()
+            new(all(not r or not r.get("image") or hashlib.sha256(file_of(r, token)).digest() != sha for r in (live, old)),
+                "the live figOS record or its draft is this same image")
+        else:
+            stub = stub_version()
+            new(stub > live["stub"], f"STUB_VERSION {stub} is not above the live record's stub {live['stub']}")
         board = data[0x60:0x60 + 28].split(b"\0")[0].decode(errors="replace")
         need(board == BOARD[model], f"the image is for board {board!r}, not {BOARD[model]}")
         verify = subprocess.run(["uv", "run", "--locked", "fwkit", "verify", path], cwd=ROOT, capture_output=True, text=True)
@@ -205,7 +218,7 @@ def promote(draft_id, sha256, out, model="wp2"):
     kind = "loader" if rec["kind"] == "loader" else "patched"
     live = call("GET", f"{RECORDS}/{live_id(model, kind)}", token)
     need(live["kind"] == rec["kind"], f"draft kind {rec['kind']} is not the live record's {live['kind']}")
-    if kind == "patched":
+    if kind == "patched" and model != "figos":  # (figOS: its draft is new by its image, checked when it was made)
         need(rec["stub"] > live["stub"], f"draft stub {rec['stub']} is not above the live stub {live['stub']}")
     sfx = "" if model == "wp2" else f"-{model}"
     name = f"loader{sfx}.wp2app" if rec["kind"] == "loader" else f"app_loader{sfx.replace('-', '_')}_stub{rec['stub']}.bin"

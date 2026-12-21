@@ -1,4 +1,0 @@
-[submodule "third_party/figOS"]
-	path = third_party/figOS
-	url = https://github.com/fmctools/figOS
-	branch = wp2

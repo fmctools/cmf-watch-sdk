@@ -81,6 +81,7 @@ class ReleaseNotes(unittest.TestCase):
         self.assertEqual(fmc.tag_of({"kind": "loader", "version": "2026-11-29-abc1234"}, "wp3"),
                          "wp3-loader-2026-11-29-abc1234")
         self.assertEqual(fmc.PATHS["wp3"]["patched"][0], "firmwares/fmc/wp3-stub")
+        self.assertEqual(fmc.tag_of({"kind": "custom", "stub": 19, "version": "1.0.0.73-figos.3"}, "figos"), "figos-v3")
 
 
 class PromotionVerification(unittest.TestCase):
@@ -194,6 +195,42 @@ class CustomFirmwareDraft(unittest.TestCase):
         self.assertEqual(sent[0]["version"], "1.0.0.73-figos.2")
         self.assertEqual([e["version"] for e in json.loads(sent[0]["changelog"])],
                          ["1.0.0.73-figos.2", "1.0.0.73-figos.1"])
+
+    def figos_draft(self, live_image, env):
+        live = {"id": "live", "image": "fw.bin" if live_image is not None else "", "name": "figOS", "summary": "",
+                "description": "d", "device": "watch_pro_2", "author": "a", "kind": "custom", "base": "", "stub": 19,
+                "version": "1.0.0.73-figos.3", "changelog": [], "collectionId": "c"}
+        img = bytearray(0x80)
+        img[0x60:0x60 + 14] = b"jx402_01_3089c"
+        sent = []
+        def call(method, path, token, fields=None, upload=None):
+            if path.startswith("/api/files/"):
+                return live_image
+            if method == "GET":
+                return {"items": []} if "?" in path else live
+            sent.append(fields)
+            return {"id": "new"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(fmc, "login", return_value="t"), \
+             mock.patch.object(fmc, "call", side_effect=call), mock.patch.object(fmc, "live_id", return_value="live"), \
+             mock.patch.object(fmc.subprocess, "run", return_value=mock.Mock(stdout="ok", stderr="")), \
+             mock.patch.dict(os.environ, {"GITHUB_SHA": "abc1234def", "FMC_NOTES": "n", "FMC_STUB": "19", **env}), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            path = Path(d) / "fw-figos.bin"
+            path.write_bytes(bytes(img))
+            if live_image == b"same":
+                live_image = bytes(img)
+            fmc.draft("firmware", str(path), "figos")
+        return sent
+
+    def test_figos_is_new_by_its_image_not_its_stub(self):
+        sent = self.figos_draft(b"another image", {"FMC_AUTO": ""})  # the same stub as the live record's
+        self.assertEqual(sent[0]["version"], "1.0.0.73-figos.4")
+        self.assertEqual(sent[0]["stub"], 19)
+
+    def test_figos_same_image_is_skipped_on_push(self):
+        with self.assertRaises(SystemExit) as e:
+            self.figos_draft(b"same", {"FMC_AUTO": "1"})
+        self.assertEqual(e.exception.code, 0)
 
 
 if __name__ == "__main__":
