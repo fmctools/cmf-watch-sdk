@@ -80,7 +80,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      press also does an action (DOUBLE_ACTIONS, key.rs) and tells the app it starts (StubRam.shortcut); stub header
 //      version 18; the Watch 3 Pro stub is unchanged
 // 37 = the `code` widget record (widget.rs T_CODE): a card in the app's own two colours with a square code (a QR)
-//      and its lines, on both watches
+//      and its lines, on both watches; Watch 3 Pro: the full-size app widget (wgt_reg 0x19, 374x374, a card of its
+//      own) for apps that declare `F_WIDGET_FULL`, where a `code` record is a round card; stub header version 6
 pub const STUB_VERSION: u32 = 37;
 // this build's stub takes every model's slot count
 const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSION >= crate::model::WP3.slots_stub);
