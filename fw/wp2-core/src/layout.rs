@@ -487,6 +487,25 @@ pub struct StubRam {
     pub music: u32,
 }
 
+/// Where `Wp3Ram` starts in the model's 4 KiB, right after StubRam's ceiling.
+pub const WP3_RAM_AT: u32 = 0xE00;
+
+/// The Watch 3 Pro FMC stub's own state (firmwares/fmc/wp3-stub), past StubRam's 0xE00 ceiling in the rest of the
+/// model's STUB_RAM_SIZE. The Watch Pro 2 keeps msg.rs's buffer and bat.rs's subscription there; the Watch 3 Pro uses
+/// neither, so StubRam stays as it is for every firmware. The stub zeroes it at boot with StubRam; read it only on a
+/// Watch 3 Pro, from a stub whose version has the field.
+#[repr(C)]
+pub struct Wp3Ram {
+    // goal buzz (stub header version 5, goal.rs): the type 5 widget states that opted in, the rhythm's lv_timer, the
+    // tick clock (ms) at the tap and the strength last sent to the chip
+    pub goal_widgets: [u32; crate::goal::WIDGETS],
+    pub goal_timer: u32,
+    pub goal_start: u32,
+    pub goal_sent: u8,
+}
+
+const _: () = assert!(WP3_RAM_AT as usize + core::mem::size_of::<Wp3Ram>() <= STUB_RAM_SIZE as usize);
+
 pub const NO_FACE: u8 = 0xFF;
 
 pub const VERSION_MAGIC: u32 = 0x5653_5057; // "WPSV"
@@ -518,6 +537,11 @@ pub const APP_V11: u8 = 1;
 pub const APP_PAUSED: u8 = 2;
 
 const _: () = assert!(core::mem::size_of::<StubRam>() <= 0xE00);
+
+/// The Watch 3 Pro's Wp3Ram (`stub_ram` is the model's StubRam address).
+pub fn wp3_ram(stub_ram: u32) -> &'static mut Wp3Ram {
+    unsafe { &mut *((stub_ram + WP3_RAM_AT) as *mut Wp3Ram) }
+}
 
 #[cfg(target_os = "none")]
 pub fn stub_ram() -> &'static mut StubRam {

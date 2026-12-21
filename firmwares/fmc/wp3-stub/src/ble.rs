@@ -38,6 +38,11 @@ pub fn ram() -> &'static mut StubRam {
     unsafe { &mut *(M.stub_ram as *mut StubRam) }
 }
 
+/// FMC's own state past StubRam (layout::Wp3Ram)
+pub fn wp3_ram() -> &'static mut wp2_core::layout::Wp3Ram {
+    wp2_core::layout::wp3_ram(M.stub_ram)
+}
+
 // Replaces `bl read_payload` in the stock default branch (`ble_call`); the frame pointer is in r4 there (r5 on WP2).
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
