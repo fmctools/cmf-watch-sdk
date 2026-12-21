@@ -1526,7 +1526,7 @@ Ghidra on the view manager's post `0x1018CDF4`, the composer `0x1010184C`/`0x101
 | Cost | the same swipes in the emulator: 14.9 posts/s on average without the hook, 13.7 with it | medium (one run) |
 | Not checked | a real watch: the third layer and the copy's cost at the panel's frame rate, and stale CPU cache lines over what the GPU drew | — |
 
-## figOS firmware, stage 1 (docs/specs/2026-12-19-figos-firmware-design.md)
+## figOS firmware, stage 1
 
 Emulator probes 2026-12-19 on the FMC `app-wp2.bin` (stub 15) with the view table copy edited by hand: the clock's
 record (view `0x10`) replaced by the stub's own (`wp2_view_proc`), so the loader stands where the face was. Tools:
@@ -1622,7 +1622,7 @@ emulator's full OTA.
 ## figOS firmware, phone link and messages
 
 figOS shows the phone's Bluetooth link in its quick settings and Settings (Wi-Fi is gone from its UI) and the phone's
-notifications as its own. The shell reads both straight from the stock's RAM (`firmwares/figos/shell/src/main.rs`
+notifications as its own. The shell reads both straight from the stock's RAM (the fmctools/figOS fork, `boards/wp2/`:
 `wp2_phone_link`, `wp2_note`, `wp2_message`). Addresses for JX402 `1.0.0.73`.
 
 | What | Finding | Confidence |

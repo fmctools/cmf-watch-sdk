@@ -26,7 +26,7 @@ queued for the other one (as a new host key always did).
 ## Writing a host (a phone companion)
 
 What a host next to Nothing X does, in order. Implementations: the Python host (`link.Session.open_channel`,
-`Channel(channel_key=True)`) and WireKit in the workout iPhone app (`KSession`), which is iOS only.
+`Channel(channel_key=True)`) and WireKit in the iPhone app (`KSession`, the separate workout-companion repository), which is iOS only.
 
 1. **Use the link the phone already has.** The watch takes one central, and on the phone it is the system's link
    that Nothing X holds. iOS: `retrieveConnectedPeripherals(withServices: [FFF0])`, else connect.
