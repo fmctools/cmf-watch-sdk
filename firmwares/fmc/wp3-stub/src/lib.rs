@@ -15,6 +15,7 @@ pub mod crown;
 mod fs;
 pub mod goal;
 mod menu;
+pub mod notice;
 
 use core::ffi::c_void;
 use wp2_core::model;

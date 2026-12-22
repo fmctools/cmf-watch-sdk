@@ -234,6 +234,9 @@ WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
 WP3_STUB_HEADER_V5 = struct.Struct("<4sI15I")
 # version 6 adds the crown hook (firmwares/fmc/wp3-stub crown.rs)
 WP3_STUB_HEADER_V6 = struct.Struct("<4sI16I")
+# version 7 adds the notification hooks (stub 63, firmwares/fmc/wp3-stub notice.rs, docs/notifications.md): the ANCS
+# Notification Source and Data Source calls, the attribute request call and the message popup's proc word
+WP3_STUB_HEADER_V7 = struct.Struct("<4sI20I")
 # version 0x10 is Ember's (firmwares/ember/wp3-stub main.rs): version 4, then its own nine: view 1's proc, the
 # composer's post, the gesture table's scroll callback, CardList's read of the cards, the proc of a deleted view, the
 # text fonts' open, the picture of a slot's frame, the scroll bar's table (4) and the accent's (4 and the face colors)
@@ -243,13 +246,16 @@ WP3_STUB_HEADER_EMBER_11 = struct.Struct("<4sI22I")
 # version 0x12 adds the step to another color in the face editor
 WP3_STUB_HEADER_EMBER_12 = struct.Struct("<4sI23I")
 WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
-               5: WP3_STUB_HEADER_V5, 6: WP3_STUB_HEADER_V6, 0x10: WP3_STUB_HEADER_EMBER,
-               0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12}
+               5: WP3_STUB_HEADER_V5, 6: WP3_STUB_HEADER_V6, 7: WP3_STUB_HEADER_V7,
+               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12}
 WP3_FACE_COLOR = (0x101CF1E0, 0x101CF0EC)  # as FACE_COLOR_CALL
 # crown reversal (docs/recon.md, "Crown reversal after a finger scroll"): the indev proc 0x101375B8's vertical crown
 # branch stores vect.y and scroll_sum.x with `strd r2, r1, [r4, #0x34]` and leaves scroll_sum.y; the patcher puts a
 # `bl` to the stub's crown hook there, which also clears scroll_sum.y
 WP3_CROWN_CALL, WP3_STOCK_CROWN = 0x101378A6, bytes.fromhex("c4e90d21")
+# wp2-core notice.rs wp3: (site, stock target) of the three `bl`s, then the popup proc's registry word and its value
+WP3_NOTICE_CALLS = ((0x1003A83E, 0x100392D8), (0x1003B252, 0x1003AB2C), (0x1003A854, 0x10039398))
+WP3_NOTICE_PROC_WORD, WP3_NOTICE_PROC = 0x10001478, 0x10053FB5
 # goal buzz (docs/recon.md, "Goal buzz"): entry 5 (type 5, Briqbot's clips) of the widget type table 0x1022082C,
 # its create and destroy words, and the create's literal of the tap handler (each the only reference to its value)
 WP3_GOAL_SITES = ((0x102208A8, 0x100D7F25), (0x102208AC, 0x101D5C4D), (0x100D7FAC, 0x101D5C1F))
@@ -965,14 +971,15 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
     Version 3: also the boot hook with the ResFbHeap shrunk by StubRam, and the BLE default-branch hook.
     Versions 5 to 0xF are FMC's: version 4 and FMC's hooks. Version 5: also the goal buzz: type 5's create/destroy table
     words and its tap handler literal (WP3_GOAL_SITES). Version 6: also the crown hook, a `bl` in place of the vertical
-    crown branch's store (WP3_CROWN_CALL)."""
+    crown branch's store (WP3_CROWN_CALL). Version 7: also the notification hooks: three `bl`s of the ANCS client and the
+    message popup's proc word."""
     if len(stub) < WP3_STUB_HEADER.size:
         raise ValueError("bad stub header")
     magic, version = struct.unpack_from("<4sI", stub)
     if magic != b"WP3S" or version not in WP3_HEADERS or len(stub) < WP3_HEADERS[version].size:
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
-    widget, ember, goal, crown = None, (), (), None
+    widget, ember, goal, crown, notice = None, (), (), None, ()
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -986,6 +993,9 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         if 6 <= version < 0x10:
             crown = fields[15]
             code += (crown,)
+        if 7 <= version < 0x10:
+            notice = fields[16:20]
+            code += notice
     base = APP_VBASE + WP3_STUB_OFFSET
     if version >= 0x10:
         ember = fields[12:]
@@ -1085,6 +1095,12 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         put(out, site, struct.pack("<I", stock), struct.pack("<I", hook))
     if crown is not None:
         put(out, WP3_CROWN_CALL, WP3_STOCK_CROWN, thumb_bl(WP3_CROWN_CALL, crown & ~1))
+
+    if notice:
+        ns, request, ds, proc = notice
+        for (site, stock), hook in zip(WP3_NOTICE_CALLS, (ns, request, ds)):
+            put(out, site, thumb_bl(site, stock), thumb_bl(site, hook & ~1))
+        put(out, WP3_NOTICE_PROC_WORD, struct.pack("<I", WP3_NOTICE_PROC), struct.pack("<I", proc))
 
 
 def add_emoji(out: bytearray, font: bytes) -> None:

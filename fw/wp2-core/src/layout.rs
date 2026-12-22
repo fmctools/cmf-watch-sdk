@@ -136,7 +136,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 61 is left to an open change (the code widget)
 // 62 = Watch 3 Pro: a crown click back the other way right after a finger scroll is no longer lost (crown.rs);
 //      stub header version 6
-pub const STUB_VERSION: u32 = 62;
+// 63 = iPhone notifications closer to the phone's own (docs/notifications.md, wp2-core notice.rs): the icon pack in
+//      ICON_SLOT, the seen list (/NAND:/wp2apps/apps.seen, proto SEEN), the popup's app line, subtitle, whole message
+//      and action buttons; Watch 3 Pro only, stub header version 7
+pub const STUB_VERSION: u32 = 63;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -159,6 +162,13 @@ pub const SHELL_SIZE: u32 = 0x40_0000;
 pub const WASM_SLOT: u8 = 0xFB;
 // /NAND2:, a FAT volume in res_e (stub nand2.rs): INFO of this slot answers its state (StubRam::volume)
 pub const VOLUME_SLOT: u8 = 0xFA;
+// stub 63: BEGIN/DELETE for this slot install or remove the notification icon pack, /NAND:/wp2apps/T.pkg (notice.rs)
+pub const ICON_SLOT: u8 = 0xF9;
+// stub 63: the ANCS app ids the watch has seen (notice::Seen), read by the phone with proto SEEN
+pub const SEEN_PATH: &[u8] = b"/NAND:/wp2apps/apps.seen\0";
+/// stub 63: who decides which apps notify. Absent: every app (the stub opens the stock per-app mask for each
+/// notification, so no phone app is needed). A first byte `p`: the mask a phone app wrote, as stock.
+pub const NOTIFY_PATH: &[u8] = b"/NAND:/wp2apps/notify.cfg\0";
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
 /// StubRam.magic, "S2PW"
@@ -275,6 +285,7 @@ pub fn slot_name(slot: u8) -> u8 {
         EMOJI_SLOT => b'M',
         SHELL_SLOT => b'S',
         WASM_SLOT => b'W',
+        ICON_SLOT => b'T',
         _ => SLOT_NAMES.get(usize::from(slot)).copied().unwrap_or(b'_'),
     }
 }
@@ -505,6 +516,8 @@ pub struct Wp3Ram {
     pub goal_timer: u32,
     pub goal_start: u32,
     pub goal_sent: u8,
+    // notifications (stub 63, notice.rs): their state block in ResFbHeap, 0 until the first ANCS request
+    pub notice: u32,
 }
 
 const _: () = assert!(WP3_RAM_AT as usize + core::mem::size_of::<Wp3Ram>() <= STUB_RAM_SIZE as usize);
