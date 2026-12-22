@@ -20,6 +20,7 @@ pub mod heap;
 pub mod memory;
 pub mod motion;
 pub mod notes;
+pub mod notice;
 pub mod layout;
 pub mod lvcmd;
 pub mod model;
