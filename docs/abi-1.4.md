@@ -478,6 +478,10 @@ can't be read back. So the stub answers its own release:
   set it. Order: any; with an older loader or stub the drag is the loader's own as before.
 - Stub 46 (no ABI bump, no header change): ongoing activities, the chip on the watch face ("Ongoing activity" below).
   `StubRam.ongoing` is its function for the loader (package version 8), 0 on the Watch 3 Pro.
+- Stub 62 (no ABI bump; 61 is taken by an open change): on the Watch 3 Pro, stub header version 6 adds the crown
+  hook: a crown click back the other way right after a finger scroll is no longer lost (`docs/recon.md`, "Crown
+  reversal after a finger scroll"). Nothing for the loader to gate; the number tells the stubs apart. The Watch Pro 2
+  stub is unchanged.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 

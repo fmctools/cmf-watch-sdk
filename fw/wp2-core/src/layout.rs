@@ -133,7 +133,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 60 = Ember on the Watch Pro 2: the app list and Grid icons picked in Settings > Icon type (fw/icons/mine
 //      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
 //      in accent.rs `load`; no file = figOS's, as before. No new hook
-pub const STUB_VERSION: u32 = 60;
+// 61 is left to an open change (the code widget)
+// 62 = Watch 3 Pro: a crown click back the other way right after a finger scroll is no longer lost (crown.rs);
+//      stub header version 6
+pub const STUB_VERSION: u32 = 62;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

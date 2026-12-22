@@ -11,6 +11,7 @@
 pub mod applist;
 mod ble;
 mod card;
+pub mod crown;
 mod fs;
 pub mod goal;
 mod menu;
