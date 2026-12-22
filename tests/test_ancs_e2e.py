@@ -9,7 +9,7 @@ from tests.e2e import harness
 from wp2apps import firmware, paths
 
 MESSAGES, ENTRY, ENTRIES = 0x3800BFD4, 0xFC, 10  # the stock's message list (docs/recon.md "Message list")
-PACKET, PACKET_MAX = harness.STUB_RAM + 0xD78, 0x78  # free: past StubRam's fields (<= 0xD70), before call()'s moved spin (0xDF0)
+PACKET, PACKET_MAX = harness.STUB_RAM + 0xD78, 0x78  # free: past StubRam's fields (0xD70), before call()'s moved spin (0xDF0)
 
 
 def answer(app: str, title: bytes, message: bytes) -> bytes:
