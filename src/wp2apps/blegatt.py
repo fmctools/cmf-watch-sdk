@@ -1,9 +1,32 @@
+import sys
+import time
 from contextlib import asynccontextmanager
 
 from bleak import BleakClient, BleakScanner
 
 NAME = "CMF Watch Pro 2"
 ATT_OVERHEAD = 3
+# BlueZ (seen with bleak on Linux, a real Watch 3 Pro) delivers every notification twice, 1 to 4 ms apart. The second
+# copy of the handshake's INFO reply then answers the next INFO ("unexpected stub version reply 00"). Genuine
+# identical frames, such as INFO of two empty slots, come a request apart (about 120 ms).
+REPEAT_WINDOW = 0.03
+FILTER_REPEATS = sys.platform.startswith("linux")
+
+
+class Repeats:
+    """Drops the second copy of a notification delivered twice: equal bytes within REPEAT_WINDOW seconds. Only the
+    second: a third identical one is passed on."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock, self.last = clock, None
+
+    def repeat(self, data: bytes) -> bool:
+        now = self.clock()
+        if self.last and self.last[0] == data and now - self.last[1] < REPEAT_WINDOW:
+            self.last = None
+            return True
+        self.last = (data, now)
+        return False
 
 
 def looks_like_cmf(name: str | None) -> bool:
@@ -25,7 +48,14 @@ class Gatt:
 
     async def subscribe(self, uuid: str, callback) -> None:
         # bleak picks notify or indicate from the characteristic's properties
-        await self.client.start_notify(uuid, lambda _sender, data: callback(bytes(data)))
+        repeats = Repeats() if FILTER_REPEATS else None
+
+        def notified(_sender, data):
+            data = bytes(data)
+            if repeats is None or not repeats.repeat(data):
+                callback(data)
+
+        await self.client.start_notify(uuid, notified)
 
 
 async def scan(timeout: float = 5.0):
