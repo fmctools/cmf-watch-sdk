@@ -476,6 +476,18 @@ model! {
     ps_free: Option<u32> = Func,
     /// a free wake-lock id held while the mic records
     mic_wake_id: Option<u32> = Id,
+    // --- speaker: the stock audio_track (stock.rs AUDIO_TRACK_CREATE note; loader audio.rs)
+    audio_track_create: Option<u32> = Func,
+    audio_track_destroy: Option<u32> = Func,
+    audio_track_stop: Option<u32> = Func,
+    audio_track_write: Option<u32> = Func,
+    audio_track_start: Option<u32> = Func,
+    audio_track_set_volume: Option<u32> = Func,
+    audio_track_get_stream: Option<u32> = Func,
+    /// pointer to the audio volume config; the highest level is the byte at +2
+    audio_cfg: Option<u32> = Ram,
+    /// a free wake-lock id held while the speaker plays
+    audio_wake_id: Option<u32> = Id,
     gps_state: Option<u32> = Ram,
     gps_info: Option<u32> = Ram,
     /// the motion sensor driver's batch descriptor (`motion::desc`)
@@ -821,6 +833,16 @@ pub const WP2: Model = Model {
     ps_free: Some(stock::PS_FREE),
     // mirrors wp2-loader mic.rs WAKE_ID
     mic_wake_id: Some(0xF2),
+    audio_track_create: Some(stock::AUDIO_TRACK_CREATE),
+    audio_track_destroy: Some(stock::AUDIO_TRACK_DESTROY),
+    audio_track_stop: Some(stock::AUDIO_TRACK_STOP),
+    audio_track_write: Some(stock::AUDIO_TRACK_WRITE),
+    audio_track_start: Some(stock::AUDIO_TRACK_START),
+    audio_track_set_volume: Some(stock::AUDIO_TRACK_SET_VOLUME),
+    audio_track_get_stream: Some(stock::AUDIO_TRACK_GET_STREAM),
+    audio_cfg: Some(stock::AUDIO_CFG),
+    // mirrors wp2-loader audio.rs WAKE_ID
+    audio_wake_id: Some(0xF1),
     gps_state: Some(stock::GPS_STATE),
     gps_info: Some(stock::GPS_INFO),
     motion_desc: Some(stock::MOTION_DESC),
@@ -1280,6 +1302,20 @@ pub const WP3: Model = Model {
     ps_free: Some(0x1019_C6F1),
     // plan: ids below 0x118 are views here and 0x118..0x146 popups; 0x147 is the menu view, pages start at 0x151
     mic_wake_id: Some(0x14B),
+    // source: own: the factory speaker test (0x1003EAC0..0x1003EBD0; `audio_data_play_test_start` on the Watch Pro 2)
+    // calls create, get_stream, stream_get_space, start, stop and destroy in the same order; write and set_volume
+    // line up with the map's matches. set_volume clamps through 0x1015A4F4, the same code as 0x1014DDD4 with this
+    // pointer. All called on the stock in the emulator (the DAC opened at 16 kHz and took the samples)
+    audio_track_create: Some(0x1015_B7B5),
+    audio_track_destroy: Some(0x1015_BB35),
+    audio_track_stop: Some(0x1015_BBE5),
+    audio_track_write: Some(0x1015_BCB1),
+    audio_track_start: Some(0x1015_BE19),
+    audio_track_set_volume: Some(0x1015_BEC1),
+    audio_track_get_stream: Some(0x1015_BF71),
+    audio_cfg: Some(0x3805_2B6C),
+    // plan: the id after the mic's
+    audio_wake_id: Some(0x14C),
     // source: disasm gps_service 0x101AF020: the u8 at +1 is 2 once the receiver is enabled, 0 after a disable
     gps_state: Some(0x3808_4D48),
     // source: disasm getter 0x100DDAEC (property 0x69) returns 0x380113D0, the copy published after each GGA; from

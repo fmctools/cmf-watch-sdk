@@ -186,6 +186,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tone-probe"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+]
+
+[[package]]
 name = "ui-gallery"
 version = "0.1.0"
 dependencies = [

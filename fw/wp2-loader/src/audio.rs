@@ -1,5 +1,5 @@
 // The speaker for apps (docs/abi-1.4.md, "Audio"): 16-bit mono PCM through the stock audio_track, as the factory
-// speaker test plays it (wp2_core::stock, AUDIO_TRACK_*).
+// speaker test plays it (wp2_core::stock, AUDIO_TRACK_*; the Watch 3 Pro's values in wp2_core::model).
 //
 // Safety model. Every stock audio call runs on the UI thread (the UI tick): the app thread only copies samples into
 // RING, so a force stop or crash, which aborts the app thread wherever it is, can never leave a stock audio lock
@@ -14,14 +14,20 @@
 use core::ptr::{addr_of_mut, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU8, Ordering};
 use crate::plat::heap::{self, RES};
-use wp2_core::layout::stub_ram;
+use crate::plat::stub_ram;
 use wp2_core::lvcmd::{audio_level, AudioCmd};
-use wp2_core::stock::*;
+use crate::plat::stock::*;
 
 const E_ARG: i32 = -22;
 const E_NOMEM: i32 = -12;
 const E_NOTCONN: i32 = -107;
+#[cfg(not(feature = "wp3"))]
 const WAKE_ID: u32 = 0xF1;
+#[cfg(feature = "wp3")]
+const WAKE_ID: u32 = match wp2_core::model::WP3.audio_wake_id {
+    Some(id) => id,
+    None => panic!("WP3 model value missing"),
+};
 const VOLUME_UNSET: u8 = 0xFF;
 const MAX_LEVEL_DEFAULT: u8 = 16;
 
@@ -72,11 +78,6 @@ fn take_ring() -> bool {
 
 // app thread (lv_submit). `p`..`p + len` checked against the app block here.
 pub fn request(cmd: AudioCmd) -> i32 {
-    // the speaker is not ported to the Watch 3 Pro; the mic is (mic.rs)
-    #[cfg(feature = "wp3")]
-    if !matches!(cmd, AudioCmd::MicOpen | AudioCmd::MicRead { .. } | AudioCmd::MicClose) {
-        return crate::plat::E_NOTSUP;
-    }
     match cmd {
         AudioCmd::Open { rate_khz } => {
             // no room for the ring: as a track that could not be made (STATE and WRITE answer -12)
@@ -170,7 +171,7 @@ fn drop_queued() {
 }
 
 // UI tick
-pub fn tick(running: bool, paused: bool) { #[cfg(feature = "wp3")] return;
+pub fn tick(running: bool, paused: bool) {
     let t = track();
     let khz = WANT_KHZ.load(Ordering::Acquire);
     let want = WANT_GEN.load(Ordering::Acquire);
@@ -227,7 +228,7 @@ fn feed(t: &Track) {
 }
 
 // UI thread, app thread aborted
-pub fn stop() { #[cfg(feature = "wp3")] return;
+pub fn stop() {
     WANT_KHZ.store(0, Ordering::Release);
     VOLUME.store(VOLUME_UNSET, Ordering::Relaxed);
     VOLUME_DIRTY.store(false, Ordering::Relaxed);

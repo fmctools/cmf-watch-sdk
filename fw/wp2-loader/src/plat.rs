@@ -99,6 +99,14 @@ mod wp3 {
     pub mod stock {
         use super::{opt, M};
         pub use wp2_core::stock::{LV_STYLE_ANIM_SPEED, LV_STYLE_BG_COLOR, LV_STYLE_BG_IMG_SRC, LV_STYLE_BG_OPA, LV_STYLE_PAD_BOTTOM, LV_STYLE_PAD_LEFT, LV_STYLE_RADIUS, LV_STYLE_TEXT_ALIGN, LV_STYLE_TEXT_COLOR, LV_STYLE_TEXT_FONT, LV_STYLE_TEXT_OPA, LV_STYLE_TRANSLATE_X, LV_STYLE_WIDTH};
+        pub const AUDIO_CFG: u32 = opt(M.audio_cfg);
+        pub const AUDIO_TRACK_CREATE: u32 = opt(M.audio_track_create);
+        pub const AUDIO_TRACK_DESTROY: u32 = opt(M.audio_track_destroy);
+        pub const AUDIO_TRACK_GET_STREAM: u32 = opt(M.audio_track_get_stream);
+        pub const AUDIO_TRACK_SET_VOLUME: u32 = opt(M.audio_track_set_volume);
+        pub const AUDIO_TRACK_START: u32 = opt(M.audio_track_start);
+        pub const AUDIO_TRACK_STOP: u32 = opt(M.audio_track_stop);
+        pub const AUDIO_TRACK_WRITE: u32 = opt(M.audio_track_write);
         pub const CMU_PWMCLK: u32 = opt(M.cmu_pwmclk); // not on this model: 0, callers check
         pub const FONT_32M: u32 = M.font_32m;
         pub const FONT_OPEN_STOCK: u32 = M.font_open_stock;
@@ -225,6 +233,7 @@ mod wp3 {
         pub const SPORT1_SCENE: u32 = opt(M.sport1_scene); // not on this model: 0, callers check
         pub const SPORT1_TEXTS: u32 = opt(M.sport1_texts); // not on this model: 0, callers check
         pub const STREAM_FREE: u32 = opt(M.stream_free);
+        pub const STREAM_GET_SPACE: u32 = M.stream_space;
         pub const STREAM_LENGTH: u32 = opt(M.stream_length);
         pub const SYS_CLOCK_TICK_GET: u32 = M.sys_clock_tick_get;
         pub const TIME_ZONE: u32 = opt(M.time_zone); // not on this model: 0, callers check
@@ -234,6 +243,7 @@ mod wp3 {
         pub const VIEW_LAYOUT: u32 = M.view_layout;
         pub const WAKE_LOCK: u32 = M.wake_lock;
         pub const WAKE_UNLOCK: u32 = M.wake_unlock;
+        pub use wp2_core::stock::AUDIO_STREAM_TYPE;
     }
 
     pub mod view {

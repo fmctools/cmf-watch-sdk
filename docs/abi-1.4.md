@@ -894,8 +894,7 @@ for it and leaves the feature off its screen.
 | `steps` | yes | `-95` |
 | `alarm`, `notify` | yes | `-95` |
 | `Class::Music` (the music tile) | yes | `-95` |
-| AUDIO (the speaker) | yes | `-95` |
-| MIC | yes | yes |
+| AUDIO, MIC | yes | yes |
 | FILE (`file_read`, `file_write`, `file_delete`, `emoji_read`) | yes | `-95` |
 | Memory arena | yes | `-95` (`MemoryError::Unsupported`) |
 | Direct display | yes | `DisplayError::Unsupported` |
