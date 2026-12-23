@@ -1,5 +1,5 @@
 //! Mic test app (docs/abi-1.4.md, "Mic"); a canvas app, no LVGL. Opens the mic and shows what arrives: a level bar
-//! (the loudest sample of the last read), the loudest sample so far, bytes a second and the total. A tap closes and
+//! (the loudest sample of the last 200 ms, on a doubling scale), the loudest sample so far, bytes a second and the total. A tap closes and
 //! opens the mic, BUTTON returns.
 #![no_std]
 #![no_main]
@@ -62,10 +62,12 @@ fn line(api: &Api, y: i16, label: &str, v: i32, color: u16) {
 fn draw(api: &Api, on: bool, level: i32) {
     api.rect(0, 40, 466, 400, 0);
     api.text(CX - 8 * 3, 90, if on { "MIC" } else { "OFF" }, if on { GREEN } else { GREY });
-    // the bar: full width at a full-scale sample
+    // the bar: one fifteenth of its width for each doubling of the loudest sample (6 dB), full at a full-scale
+    // sample, so quiet speech shows too; the mark is where upstream measured speech on a Watch Pro 2 (3500)
     api.rect(83, 150, 300, 30, GREY);
-    let w = (level.clamp(0, 32767) * 300 / 32767) as u16;
-    api.rect(83, 150, w.max(1), 30, if level > 30000 { RED } else { GREEN });
+    let steps = 32 - (level.clamp(0, 32767) as u32).leading_zeros(); // 0..=15
+    api.rect(83, 150, (steps as u16 * 20).max(1), 30, if level > 30000 { RED } else { GREEN });
+    api.rect(83 + 12 * 20, 142, 2, 46, WHITE);
     line(api, 210, "NOW ", level, WHITE);
     line(api, 245, "PEAK ", get(3), WHITE);
     line(api, 280, "B/S ", get(4), WHITE);

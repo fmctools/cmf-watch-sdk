@@ -151,6 +151,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mic-probe"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+]
+
+[[package]]
 name = "motion-probe"
 version = "0.1.0"
 dependencies = [
