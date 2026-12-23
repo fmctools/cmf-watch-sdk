@@ -1,5 +1,5 @@
 // The mic for apps (docs/abi-1.4.md, "Mic"): 16 kHz 16-bit PCM from the stock audio_record, as the factory mic
-// test records (wp2_core::stock, REC_*). Passed on as the recorder makes it: the emulator gives 32000 B/s (mono);
+// test records (wp2_core::stock, REC_*; the Watch 3 Pro's values in wp2_core::model). Passed on as the recorder makes it: the emulator gives 32000 B/s (mono);
 // the factory test splits it as two channels, so an app tells them apart by the rate.
 //
 // Same safety model as audio.rs: every stock call runs on the UI tick; the app thread only copies out of PCM. The
@@ -9,37 +9,17 @@
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use crate::plat::stub_ram;
 use wp2_core::lvcmd::AudioCmd;
-#[cfg(not(feature = "wp3"))]
-use wp2_core::stock::*;
-#[cfg(feature = "wp3")]
-use wp3::*;
-
-// Watch 3 Pro (jx402_08 1.0.1.77): the same calls, as its factory mic test `mic_data_start_capture` (0x1003E6xx)
-// makes them in the same order with the same arguments (static analysis); create, start, length, read, stop,
-// destroy and the frees were called on the stock firmware in the emulator. Not heard on a real watch yet.
-#[cfg(feature = "wp3")]
-mod wp3 {
-    pub use crate::plat::stock::{WAKE_LOCK, WAKE_UNLOCK};
-    pub const REC_CREATE: u32 = 0x1015_A84D;
-    pub const REC_DESTROY: u32 = 0x1015_AB6D;
-    pub const REC_START: u32 = 0x101E_EACB;
-    pub const REC_STOP: u32 = 0x101E_EAEB;
-    pub const REC_READ: u32 = 0x101E_EB49;
-    pub const REC_STREAM: u32 = 0x101E_EB53;
-    pub const STREAM_LENGTH: u32 = 0x101E_E151;
-    pub const RING_STREAM: u32 = 0x1015_3931;
-    pub const STREAM_FREE: u32 = 0x101E_DE77;
-    pub const PS_ALLOC: u32 = 0x1019_C665;
-    pub const PS_FREE: u32 = 0x1019_C6F1;
-}
+use crate::plat::stock::*;
 
 const E_ARG: i32 = -22;
 const E_NOMEM: i32 = -12;
 #[cfg(not(feature = "wp3"))]
 const WAKE_ID: u32 = 0xF2;
-// on this model ids below 0x118 are views and 0x118..0x146 popups; 0x147 is the menu view, 0x14A a known user
 #[cfg(feature = "wp3")]
-const WAKE_ID: u32 = 0x14B;
+const WAKE_ID: u32 = match wp2_core::model::WP3.mic_wake_id {
+    Some(id) => id,
+    None => panic!("WP3 model value missing"),
+};
 /// The stock's ring and ours (256 ms of mono, 128 ms of stereo).
 const STREAM_SIZE: u32 = 4096;
 const PCM_SIZE: u32 = 8192;

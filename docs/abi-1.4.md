@@ -637,6 +637,9 @@ whether the stream is 1 or 2 channels, downsamples to 8 kHz, automatic gain: the
   ~3,500-4,500, noise ~50 RMS): `mic::Voice` keeps channel 0 and applies a gain (target peak 22,000, at most x12). `mic_read` returns
   the bytes taken (0: none yet) or `-12` when the mic could not be opened. `pcm` must be a `static`.
 - A pause stops it, `RESUME` starts it again; exit, crash and force stop end it. While it records the panel stays lit.
+- Watch 3 Pro: the same calls at that model's addresses (`wp2_core::model::WP3`, `rec_*`), which its factory mic
+  test makes in the same order. Proven in the emulator (`sdk/examples/mic-probe`: about 31,100 B/s, mono, silence) and
+  heard on a real watch through the same example (2026-12-23); its level and channel count there are not measured yet.
 - Privacy: an app records only while the user asked it to (a held button, a dictation screen) and sends audio only to
   its own host.
 
@@ -891,7 +894,8 @@ for it and leaves the feature off its screen.
 | `steps` | yes | `-95` |
 | `alarm`, `notify` | yes | `-95` |
 | `Class::Music` (the music tile) | yes | `-95` |
-| AUDIO, MIC | yes | `-95` |
+| AUDIO (the speaker) | yes | `-95` |
+| MIC | yes | yes |
 | FILE (`file_read`, `file_write`, `file_delete`, `emoji_read`) | yes | `-95` |
 | Memory arena | yes | `-95` (`MemoryError::Unsupported`) |
 | Direct display | yes | `DisplayError::Unsupported` |

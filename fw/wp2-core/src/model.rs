@@ -462,6 +462,20 @@ model! {
     hr_wear: Option<u32> = Ram,
     hr_owner: Option<u32> = Ram,
     hr_bpm: Option<u32> = Ram,
+    // --- mic: the stock audio_record and its ring stream (stock.rs REC_CREATE note; loader mic.rs)
+    rec_create: Option<u32> = Func,
+    rec_destroy: Option<u32> = Func,
+    rec_start: Option<u32> = Func,
+    rec_stop: Option<u32> = Func,
+    rec_read: Option<u32> = Func,
+    rec_stream: Option<u32> = Func,
+    stream_length: Option<u32> = Func,
+    ring_stream: Option<u32> = Func,
+    stream_free: Option<u32> = Func,
+    ps_alloc: Option<u32> = Func,
+    ps_free: Option<u32> = Func,
+    /// a free wake-lock id held while the mic records
+    mic_wake_id: Option<u32> = Id,
     gps_state: Option<u32> = Ram,
     gps_info: Option<u32> = Ram,
     /// the motion sensor driver's batch descriptor (`motion::desc`)
@@ -794,6 +808,19 @@ pub const WP2: Model = Model {
     hr_wear: Some(stock::HR_WEAR),
     hr_owner: Some(stock::HR_OWNER),
     hr_bpm: Some(stock::HR_BPM),
+    rec_create: Some(stock::REC_CREATE),
+    rec_destroy: Some(stock::REC_DESTROY),
+    rec_start: Some(stock::REC_START),
+    rec_stop: Some(stock::REC_STOP),
+    rec_read: Some(stock::REC_READ),
+    rec_stream: Some(stock::REC_STREAM),
+    stream_length: Some(stock::STREAM_LENGTH),
+    ring_stream: Some(stock::RING_STREAM),
+    stream_free: Some(stock::STREAM_FREE),
+    ps_alloc: Some(stock::PS_ALLOC),
+    ps_free: Some(stock::PS_FREE),
+    // mirrors wp2-loader mic.rs WAKE_ID
+    mic_wake_id: Some(0xF2),
     gps_state: Some(stock::GPS_STATE),
     gps_info: Some(stock::GPS_INFO),
     motion_desc: Some(stock::MOTION_DESC),
@@ -1237,6 +1264,22 @@ pub const WP3: Model = Model {
     hr_wear: Some(0x2FF9_BFB8),
     hr_owner: Some(0x3806_4DA2),
     hr_bpm: Some(0x3806_4DA3),
+    // source: own: the factory mic test `mic_data_start_capture` (0x1003E6B0..0x1003E8A0) makes these calls in the
+    // Watch Pro 2 test's order with its arguments (create(5, khz, khz, 1, 1, stream)); the map's matches agree. Called
+    // on the stock in the emulator, and the mic heard on a real watch through the loader (2026-12-23)
+    rec_create: Some(0x1015_A84D),
+    rec_destroy: Some(0x1015_AB6D),
+    rec_start: Some(0x101E_EACB),
+    rec_stop: Some(0x101E_EAEB),
+    rec_read: Some(0x101E_EB49),
+    rec_stream: Some(0x101E_EB53),
+    stream_length: Some(0x101E_E151),
+    ring_stream: Some(0x1015_3931),
+    stream_free: Some(0x101E_DE77),
+    ps_alloc: Some(0x1019_C665),
+    ps_free: Some(0x1019_C6F1),
+    // plan: ids below 0x118 are views here and 0x118..0x146 popups; 0x147 is the menu view, pages start at 0x151
+    mic_wake_id: Some(0x14B),
     // source: disasm gps_service 0x101AF020: the u8 at +1 is 2 once the receiver is enabled, 0 after a disable
     gps_state: Some(0x3808_4D48),
     // source: disasm getter 0x100DDAEC (property 0x69) returns 0x380113D0, the copy published after each GGA; from

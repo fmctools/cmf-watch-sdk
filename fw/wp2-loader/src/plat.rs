@@ -197,9 +197,18 @@ mod wp3 {
         pub const PROP_PHONE_LINK: u32 = M.prop_phone_link;
         pub const PROP_VIBRATE: u32 = M.prop_vibrate;
         pub const PROP_VOLUME: u32 = M.prop_volume;
+        pub const PS_ALLOC: u32 = opt(M.ps_alloc);
+        pub const PS_FREE: u32 = opt(M.ps_free);
         pub const PWM_DEVICE: u32 = opt(M.pwm_device); // not on this model: 0, callers check
+        pub const REC_CREATE: u32 = opt(M.rec_create);
+        pub const REC_DESTROY: u32 = opt(M.rec_destroy);
+        pub const REC_READ: u32 = opt(M.rec_read);
+        pub const REC_START: u32 = opt(M.rec_start);
+        pub const REC_STOP: u32 = opt(M.rec_stop);
+        pub const REC_STREAM: u32 = opt(M.rec_stream);
         pub const RETURN_CB: u32 = M.return_cb;
         pub const RETURN_CLOCK: u32 = M.return_clock;
+        pub const RING_STREAM: u32 = opt(M.ring_stream);
         pub const RTC_GET_TIME: u32 = opt(M.rtc_get_time); // not on this model: 0, callers check
         pub const SCENE_CLOSE: u32 = M.scene_close;
         pub const SCENE_IMGS: u32 = M.scene_imgs;
@@ -215,6 +224,8 @@ mod wp3 {
         pub const SPORT1_IMGS: u32 = opt(M.sport1_imgs); // not on this model: 0, callers check
         pub const SPORT1_SCENE: u32 = opt(M.sport1_scene); // not on this model: 0, callers check
         pub const SPORT1_TEXTS: u32 = opt(M.sport1_texts); // not on this model: 0, callers check
+        pub const STREAM_FREE: u32 = opt(M.stream_free);
+        pub const STREAM_LENGTH: u32 = opt(M.stream_length);
         pub const SYS_CLOCK_TICK_GET: u32 = M.sys_clock_tick_get;
         pub const TIME_ZONE: u32 = opt(M.time_zone); // not on this model: 0, callers check
         pub const UX2SYS_GET: u32 = M.ux2sys_get;
