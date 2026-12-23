@@ -256,6 +256,24 @@ pub fn complete(buf: &[u8]) -> Option<(usize, Reply<'_>)> {
     Some((at, r))
 }
 
+/// How long the GetAppAttributes reply at the start of `buf` is, once it is complete: `[1, app id, 0]`, then
+/// `(id, u16 length, value)` for the one attribute the stock asks for (DisplayName).
+pub fn app_complete(buf: &[u8]) -> Option<usize> {
+    if buf.first() != Some(&1) {
+        return None;
+    }
+    let end = buf.iter().skip(1).position(|&b| b == 0)? + 1;
+    let n = u16::from_le_bytes([*buf.get(end + 2)?, *buf.get(end + 3)?]) as usize;
+    let total = end + 4 + n;
+    (buf.len() >= total).then_some(total)
+}
+
+/// The app id of a complete GetAppAttributes reply (`app_complete`).
+pub fn app_id(reply: &[u8]) -> &[u8] {
+    let end = reply.iter().skip(1).position(|&b| b == 0).map_or(reply.len(), |p| p + 1);
+    &reply[1.min(end)..end]
+}
+
 /// Writes the reply the stock parser gets: ids 0..=5 only (it gives up at id 6 and later), the title and message cut
 /// to `title_max` and `message_max` bytes on a UTF-8 boundary. Returns the length.
 pub fn stock_reply(r: &Reply, title_max: usize, message_max: usize, out: &mut [u8]) -> usize {
@@ -320,8 +338,17 @@ pub mod wp3 {
     /// GetNotificationAttributes `(conn, uid)`: AppId, Title, Subtitle, Message (MTU - 3 each), MessageSize, Date
     pub const REQUEST: u32 = 0x1003_AB2C;
     pub const REQUEST_CALL: u32 = 0x1003_B252;
-    /// after its write the stock request clears this u16 (the state block 0x3805E1C8 + 10)
+    /// the Data Source parser's mode, u16 (the state block 0x3805E1C8 + 10): 1 while it waits for a GetAppAttributes
+    /// reply (set by that request), 0 for notification replies (the stock request clears it after its write); in mode 1
+    /// it drops a command 0 reply
     pub const REQUEST_STATE: u32 = 0x3805_E1D2;
+    /// the mode 1 parser's own state, u16 (0x3805E1BA + 8): 0 expects the command byte; it is left at 1 (the next
+    /// attribute id) after a reply, where a text byte becomes an index into its attribute-name table
+    pub const APP_STATE: u32 = 0x3805_E1C2;
+    /// the app id of the stock's last GetAppAttributes request, a C string of up to 64 bytes: the mode 1 parser steps
+    /// over a reply's app id by this string's length, not by the reply's own terminator
+    pub const APP_ASKED: u32 = 0x3806_18D5;
+    pub const APP_ASKED_MAX: usize = 64;
     /// Data Source parser `(conn, data, len)`, a streaming state machine fed each fragment; called at `DS_CALL`
     pub const DS_PARSER: u32 = 0x1003_9398;
     pub const DS_CALL: u32 = 0x1003_A854;
@@ -442,6 +469,36 @@ pub fn img_size(header: u32) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_reply_is_complete_only_with_its_whole_name() {
+        let mut r = std::vec![1u8];
+        r.extend_from_slice(b"com.apple.mobilemail\0");
+        r.extend_from_slice(&[0, 4, 0]);
+        r.extend_from_slice(b"Mail");
+        assert_eq!(app_complete(&r), Some(r.len()));
+        assert_eq!(app_id(&r), b"com.apple.mobilemail");
+        for cut in 0..r.len() {
+            assert_eq!(app_complete(&r[..cut]), None, "cut {cut}");
+        }
+        assert_eq!(app_complete(&[0, 1, 2, 3, 4]), None);
+    }
+
+    #[test]
+    fn a_reply_in_fragments_is_complete_at_its_last_one() {
+        let mut r = std::vec![0u8, 72, 0, 0, 0];
+        for id in 0..8u8 {
+            let v: &[u8] = if id == MESSAGE { &[b's'; 300] } else { b"x" };
+            r.push(id);
+            r.extend_from_slice(&(v.len() as u16).to_le_bytes());
+            r.extend_from_slice(v);
+        }
+        for cut in [5, 182, 244, r.len() - 1] {
+            assert!(complete(&r[..cut]).is_none(), "cut {cut}");
+        }
+        let (n, reply) = complete(&r).unwrap();
+        assert_eq!((n, reply.uid, reply.attrs[MESSAGE as usize].len()), (r.len(), 72, 300));
+    }
 
     fn pack(ids: &[(&str, &str)]) -> std::vec::Vec<u8> {
         let mut entries: std::vec::Vec<(u32, &str)> = ids.iter().map(|(id, name)| (fnv1a32(id.as_bytes()), *name)).collect();
