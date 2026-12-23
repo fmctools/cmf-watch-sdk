@@ -897,6 +897,12 @@ tile, param n app slot n - 1, drawn from the slot's `.wgt` record (`wp2_core::wi
 package name). Pages: 24 view records `0x151..0x168` (name and proc of the menu view 0x147) follow the menu record in
 the copied view table; a card of type 2 with view `0x151 + slot` is that app's page.
 
+Stub header version 6 adds a second registry entry, id `0x19`, size class 4 (374x374, a card of its own), with the same
+callbacks: the full-size app widget. The patcher appends both pointers to the copied table and raises the bound to
+`cmp r0, #0x19`. The card list stores it like the wide widget (`cards::Fmt::app_widget_full`)
+but never shares its card. Confidence: emulator (2026-12-20, a member card app: drawn, updated by `PUSH`, kept
+over a hard reset); not yet on a real watch.
+
 | Budget | Stub 22 | Stub 32 | Limit | Confidence |
 |---|---|---|---|---|
 | WP3 stub (`wp3-stub.bin`) | `0x411D` | `0x5DD5` (24 021 B) | | high (build) |
@@ -1596,3 +1602,24 @@ is touched.
 
 The custom color (loader with setting version 2) adds no address either: it lives in the same setting file, read with the
 stock fs `read` the loader already uses.
+
+## Goal buzz (Watch 3 Pro, stub header version 5)
+
+A face's type 5 procedural widget (Briqbot's tap-through clips) can ask for a buzz on its goal clips. The flag is bit
+value 2 at payload offset 0x14 of the face's 0x5C record (`goal::GOAL_BUZZ`; value 1 is the Pro 2's replay-on-wake
+flag). The stock firmware never reads that byte (create 0x100D7F25 and update 0x101D5C83 read the record's other
+fields only), so a flagged face behaves the same on stock 1.0.1.77: tested in the emulator, no fault, no buzz.
+
+- Widget type table 0x1022082C, entries of 0x18 bytes (type, create, destroy, update, tick, optional). Entry 5:
+  create word at 0x102208A8 (0x100D7F25), destroy word at 0x102208AC (0x101D5C4D). The patcher swaps both words.
+- Type 5 create allocates 0x1C bytes of state at record+0x24 and registers the tap handler 0x101D5C1F (event code 7,
+  user data = state) through the literal at 0x100D7FAC, the only reference to that value. The patcher points the
+  literal at the stub's handler, which calls the stock one first.
+- The stock handler sets state+0x14 = (clip + 1) % 3. The stub buzzes after the handler when the new clip is 1 or 2.
+- The rhythm runs on an lv_timer (20 ms) that reads `sys_clock_tick_get` (ms). It does not count ticks, because LVGL
+  runs the timer about every 33 ms in the emulator and counting stretched every blast. Pattern 260 on, 120 off,
+  260 on, 120 off, 680 on. Every blast stays under the chip's 1 s continuous re-arm.
+- `stock_vibrate` 0x100DA77D goes straight to the haptic driver's ops (`*0x380270AC`, ops+0x18) and checks no user
+  setting, so the watch's vibration level and Do Not Disturb do not mute it.
+- Emulator proof (motor.log, two goal taps then one back to the clock): flagged face 3 blasts per goal tap and none on
+  the third tap; the same face unflagged and the flagged face on stock firmware: nothing.
