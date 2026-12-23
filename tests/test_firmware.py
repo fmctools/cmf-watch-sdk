@@ -151,6 +151,21 @@ def wp3_stub_v4(wid=0x18, size_class=3, tap=0x102BD2E5, boot=0x102BD2E5, ble=0x1
     return head + bytes(0x40 - len(head)) + entry + bytes(size)
 
 
+def wp3_stub_v6():
+    """A v5 header's fields with zeroed goal hooks do not pass, so: v4's entry, three hooks, and a second entry."""
+    widget = 0x102BD280 + 0x60
+    hook = 0x102BD2E5
+    head = b"WP3S" + struct.pack("<17I", 6, *WP3_HOOKS, WP3_NAME, hook, 0x102BD2F1, widget, hook, hook, hook, widget + 0x20)
+    entries = b"".join(struct.pack("<BBHII5I", wid, cls, 0, 0, hook, *[hook] * 5) for wid, cls in ((0x18, 3), (0x19, 4)))
+    return head + bytes(0x60 - len(head)) + entries + bytes(0x100)
+
+
+def wp3_stub_v7(crown=0x102BD2E9):
+    """wp3_stub_v6 with the crown hook after the second entry's word."""
+    v6 = wp3_stub_v6()
+    return b"WP3S" + struct.pack("<I", 7) + v6[8:0x48] + struct.pack("<I", crown) + v6[0x4C:]
+
+
 def wp3_synthetic_app():
     """Zeros with the stock values at every site add_stub_wp3 checks, and a recognisable view table."""
     app = bytearray(firmware.WP3_STUB_OFFSET)
@@ -829,6 +844,54 @@ class FirmwareTest(unittest.TestCase):
         # a v3 stub needs the stock bytes at the boot and BLE calls too
         with self.assertRaisesRegex(ValueError, "unexpected bytes"):
             firmware.add_stub_wp3(wp3_synthetic_app(), stub)
+
+    def test_wp3_v6_adds_the_full_size_widget(self):
+        out = bytearray(wp3_v4_synthetic_app())
+        for site, stock in firmware.WP3_GOAL_SITES:
+            struct.pack_into("<I", out, site - 0x10000000, stock)
+        firmware.add_stub_wp3(out, wp3_stub_v6())
+        lit = struct.unpack_from("<I", out, firmware.WP3_WGT_LITERAL - 0x10000000)[0]
+        self.assertEqual(struct.unpack_from("<H", out, firmware.WP3_WGT_BOUND - 0x10000000)[0], 0x2819)
+        table = struct.unpack_from("<26I", out, lit - 0x10000000)
+        self.assertEqual(table[24:], (0x102BD280 + 0x60, 0x102BD280 + 0x80))
+        bad = bytearray(wp3_stub_v6())
+        bad[0x80] = 0x18  # the second entry must be the next id
+        with self.assertRaisesRegex(ValueError, "widget id"):
+            firmware.add_stub_wp3(bytearray(wp3_v4_synthetic_app()), bytes(bad))
+
+    def test_wp3_v7_adds_the_crown_hook(self):
+        app = bytearray(wp3_v4_synthetic_app())
+        for site, stock in firmware.WP3_GOAL_SITES:
+            struct.pack_into("<I", app, site - 0x10000000, stock)
+        at = firmware.WP3_CROWN_CALL - 0x10000000
+        app[at:at + 4] = firmware.WP3_STOCK_CROWN
+        out = bytearray(app)
+        firmware.add_stub_wp3(out, wp3_stub_v7())
+        self.assertEqual(out[at:at + 4], firmware.thumb_bl(firmware.WP3_CROWN_CALL, 0x102BD2E8))
+        self.assertEqual(struct.unpack_from("<H", out, firmware.WP3_WGT_BOUND - 0x10000000)[0], 0x2819)
+        v6 = bytearray(app)
+        firmware.add_stub_wp3(v6, wp3_stub_v6())
+        self.assertEqual(v6[at:at + 4], firmware.WP3_STOCK_CROWN)
+        for bad in (wp3_stub_v7(crown=0x102BD2E8), wp3_stub_v7(crown=0x1025A0C1)):  # no Thumb bit, outside the stub
+            with self.assertRaisesRegex(ValueError, "stub header"):
+                firmware.add_stub_wp3(bytearray(app), bad)
+        stale = bytearray(app)
+        stale[at:at + 4] = bytes.fromhex("c4e90c21")
+        with self.assertRaisesRegex(ValueError, "unexpected bytes"):
+            firmware.add_stub_wp3(stale, wp3_stub_v7())
+
+    @skipUnless(STOCK_WP3 is not None, "needs the stock jx402_08 1.0.1.77 app.bin (or WP3_STOCK_APP)")
+    def test_wp3_stock_bytes_at_the_crown_site(self):
+        img = STOCK_WP3
+        at = firmware.WP3_CROWN_CALL - 0x10000000
+        # movs r1, #0; strd r2, r1, [r4, #0x34]; str r1, [r4, #0x30]: the vertical branch, which leaves [r4, #0x3c]
+        self.assertEqual(img[at - 2:at + 6], bytes.fromhex("0021") + firmware.WP3_STOCK_CROWN + bytes.fromhex("2163"))
+        # the horizontal branch 0x10137926 clears [r4, #0x3c] (`strne r1, [r4, #0x3c]`)
+        self.assertEqual(img[0x1013792E - 0x10000000:0x10137930 - 0x10000000], bytes.fromhex("e163"))
+        out = firmware.patch_wp3(img, wp3_stub_v7())
+        firmware.check_acth(out)
+        self.assertEqual(out[at:at + 4], firmware.thumb_bl(firmware.WP3_CROWN_CALL, 0x102BD2E8))
+        self.assertEqual(out[at - 2:at] + out[at + 4:at + 6], bytes.fromhex("00212163"))
 
     def test_wp3_v4_adds_widget_registry_and_pages(self):
         app = wp3_v4_synthetic_app()

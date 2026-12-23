@@ -162,7 +162,21 @@ WP3_STUB_HEADER_V3 = struct.Struct("<4sI11I")
 # version 4 adds the app widget's wgt_reg entry (firmwares/fmc/wp3-stub card.rs): a copy of the stock registry with it
 # as WP3_WGT_ID, and the app page views WP3_PAGE_VIEWS with the view proc
 WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
-WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4}
+# version 5 adds the goal buzz hooks: type 5's create, destroy and tap handler (firmwares/fmc/wp3-stub goal.rs)
+WP3_STUB_HEADER_V5 = struct.Struct("<4sI15I")
+# version 6 adds the full-size app widget's wgt_reg entry, id WP3_WGT_ID + 1 (card.rs WIDGET_FULL)
+WP3_STUB_HEADER_V6 = struct.Struct("<4sI16I")
+# version 7 adds the crown hook (firmwares/fmc/wp3-stub crown.rs)
+WP3_STUB_HEADER_V7 = struct.Struct("<4sI17I")
+WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
+               5: WP3_STUB_HEADER_V5, 6: WP3_STUB_HEADER_V6, 7: WP3_STUB_HEADER_V7}
+# crown reversal (docs/recon.md, "Crown reversal after a finger scroll"): the indev proc 0x101375B8's vertical crown
+# branch stores vect.y and scroll_sum.x with `strd r2, r1, [r4, #0x34]` and leaves scroll_sum.y; the patcher puts a
+# `bl` to the stub's crown hook there, which also clears scroll_sum.y
+WP3_CROWN_CALL, WP3_STOCK_CROWN = 0x101378A6, bytes.fromhex("c4e90d21")
+# goal buzz (docs/recon.md, "Goal buzz"): entry 5 (type 5, Briqbot's clips) of the widget type table 0x1022082C,
+# its create and destroy words, and the create's literal of the tap handler (each the only reference to its value)
+WP3_GOAL_SITES = ((0x102208A8, 0x100D7F25), (0x102208AC, 0x101D5C4D), (0x100D7FAC, 0x101D5C1F))
 # model.rs wgt_reg, wgt_free_id, wgt_reg_literal, wgt_reg_bound: 24 stock entries, read only by the lookup
 # 0x1009498C (`cmp r0, #0x17` there, the table's literal at 0x1009499C), which only the card layout calls
 WP3_WGT_REG, WP3_WGT_COUNT = 0x1021BEA0, 24
@@ -676,7 +690,10 @@ def patch_wp3(app: bytes, stub: bytes, *, label: str | None = None) -> bytes:
 def add_stub_wp3(out: bytearray, stub: bytes) -> None:
     """Version 1: the guard only. Version 2: also the app-list update slots and the stub's view, whose record goes
     into a copy of the view table after the stub (the stock literals are repointed at the copy, as on WP2).
-    Version 3: also the boot hook with the ResFbHeap shrunk by StubRam, and the BLE default-branch hook."""
+    Version 3: also the boot hook with the ResFbHeap shrunk by StubRam, and the BLE default-branch hook.
+    Version 5: also the goal buzz: type 5's create/destroy table words and its tap handler literal (WP3_GOAL_SITES).
+    Version 6: also the full-size app widget, the registry entry after the app widget's.
+    Version 7: also the crown hook, a `bl` in place of the vertical crown branch's store (WP3_CROWN_CALL)."""
     if len(stub) < WP3_STUB_HEADER.size:
         raise ValueError("bad stub header")
     magic, version = struct.unpack_from("<4sI", stub)
@@ -684,6 +701,9 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
     widget = None
+    widgets = []
+    goal = ()
+    crown = None
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -691,13 +711,22 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
         code += hooks
         if version >= 4:
             widget = fields[11]
+        if version >= 5:
+            goal = fields[12:15]
+            code += goal
+        widgets = [fields[11]] if version >= 4 else []
+        if version >= 6:
+            widgets.append(fields[15])
+        if version >= 7:
+            crown = fields[16]
+            code += (crown,)
     base = APP_VBASE + WP3_STUB_OFFSET
     if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in code):
         raise ValueError("bad stub header")
     if view_name is not None and not base <= view_name < base + len(stub):
         raise ValueError("bad stub header")
-    if widget is not None:
-        check_wp3_widget(stub, base, widget)
+    for i, entry in enumerate(widgets):
+        check_wp3_widget(stub, base, entry, WP3_WGT_ID + i)
     if len(stub) > WP3_STUB_MAX:
         raise ValueError(f"stub takes {len(stub):#x} bytes; the limit is {WP3_STUB_MAX:#x}")
     if len(out) != WP3_STUB_OFFSET:
@@ -721,9 +750,10 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
         out += bytes(-len(out) % 4)
         registry = APP_VBASE + len(out)
         stock = out[WP3_WGT_REG - APP_VBASE:WP3_WGT_REG - APP_VBASE + 4 * WP3_WGT_COUNT]
-        out += stock + struct.pack("<I", widget)
+        out += stock + struct.pack(f"<{len(widgets)}I", *widgets)
         put(out, WP3_WGT_LITERAL, struct.pack("<I", WP3_WGT_REG), struct.pack("<I", registry))
-        put(out, WP3_WGT_BOUND, struct.pack("<H", 0x2800 | WP3_WGT_COUNT - 1), struct.pack("<H", 0x2800 | WP3_WGT_ID))
+        last = WP3_WGT_ID + len(widgets) - 1
+        put(out, WP3_WGT_BOUND, struct.pack("<H", 0x2800 | WP3_WGT_COUNT - 1), struct.pack("<H", 0x2800 | last))
     if len(out) - WP3_STUB_OFFSET > WP3_STUB_MAX:
         raise ValueError(f"stub and view table take {len(out) - WP3_STUB_OFFSET:#x} bytes; "
                          f"the limit is {WP3_STUB_MAX:#x}")
@@ -740,6 +770,10 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
             put(out, lit, struct.pack("<I", WP3_HEAP_OLD), struct.pack("<I", WP3_HEAP_NEW))
         put(out, WP3_BOOT_CALL, thumb_bl(WP3_BOOT_CALL, WP3_STOCK_HEAP_INIT), thumb_bl(WP3_BOOT_CALL, boot & ~1))
         put(out, WP3_BLE_CALL, thumb_bl(WP3_BLE_CALL, WP3_STOCK_BLE_READ), thumb_bl(WP3_BLE_CALL, ble & ~1))
+    for (site, stock), hook in zip(WP3_GOAL_SITES, goal):
+        put(out, site, struct.pack("<I", stock), struct.pack("<I", hook))
+    if crown is not None:
+        put(out, WP3_CROWN_CALL, WP3_STOCK_CROWN, thumb_bl(WP3_CROWN_CALL, crown & ~1))
 
 
 def add_emoji(out: bytearray, font: bytes) -> None:
@@ -754,13 +788,13 @@ def add_emoji(out: bytearray, font: bytes) -> None:
     out += bytes(-len(out) % 4)
 
 
-def check_wp3_widget(stub: bytes, base: int, widget: int) -> None:
-    """The header's wgt_reg entry: inside the stub, id WP3_WGT_ID, a size class the stock size table has (0..4), and
+def check_wp3_widget(stub: bytes, base: int, widget: int, want: int) -> None:
+    """A wgt_reg entry of the header: inside the stub, id `want`, a size class the stock size table has (0..4), and
     the tap action and the five callbacks Thumb functions inside the stub (card.rs WgtReg)."""
     if not (base <= widget and widget - base + 0x24 <= len(stub)) or widget % 4:
         raise ValueError("bad stub header: widget entry outside the stub")
     wid, size_class, _state, _scene, tap, *callbacks = struct.unpack_from("<BBHII5I", stub, widget - base)
-    if wid != WP3_WGT_ID or size_class > 4:
+    if wid != want or size_class > 4:
         raise ValueError(f"bad stub header: widget id {wid:#x} class {size_class}")
     if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in [tap, *callbacks]):
         raise ValueError("bad stub header: widget callback outside the stub")

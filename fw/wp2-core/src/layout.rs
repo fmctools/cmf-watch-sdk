@@ -79,7 +79,12 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 36 = notifications: an archive and a vibration per app for the app that asks (fw/wp2-stub/src/notes.rs); a double
 //      press also does an action (DOUBLE_ACTIONS, key.rs) and tells the app it starts (StubRam.shortcut); stub header
 //      version 18; the Watch 3 Pro stub is unchanged
-pub const STUB_VERSION: u32 = 36;
+// 37 = the `code` widget record (widget.rs T_CODE): a card in the app's own two colours with a square code (a QR)
+//      and its lines, on both watches; Watch 3 Pro: the full-size app widget (wgt_reg 0x19, 374x374, a card of its
+//      own) for apps that declare `F_WIDGET_FULL`, where a `code` record is a round card; stub header version 6
+// 38 = Watch 3 Pro: a crown click back the other way right after a finger scroll is no longer lost (crown.rs);
+//      stub header version 7
+pub const STUB_VERSION: u32 = 38;
 // this build's stub takes every model's slot count
 const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSION >= crate::model::WP3.slots_stub);
 /// the Watch 3 Pro's first stub with widget cards and app pages (the loader's sheet offers them from this one on)
@@ -311,6 +316,12 @@ pub struct StubRam {
     pub note_slot: u8,
     // stub 36: 1 = `launch` comes from a double press; the loader takes it and sends the app SHORTCUT
     pub shortcut: u8,
+    // Watch 3 Pro goal buzz (stub header version 5, goal.rs): the type 5 widget states that opted in, the rhythm's
+    // lv_timer, the tick clock (ms) at the tap and the strength last sent to the chip. Zeroed at boot like the rest
+    pub goal_widgets: [u32; crate::goal::WIDGETS],
+    pub goal_timer: u32,
+    pub goal_start: u32,
+    pub goal_sent: u8,
 }
 
 pub const NO_FACE: u8 = 0xFF;
