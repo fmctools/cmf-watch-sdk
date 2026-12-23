@@ -7,13 +7,39 @@
 // buffer from the media heap holds the stock's ring stream and PCM; it is freed only once the app thread is gone
 // (`stop`), so a read can never meet a freed buffer.
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-use wp2_core::layout::stub_ram;
+use crate::plat::stub_ram;
 use wp2_core::lvcmd::AudioCmd;
+#[cfg(not(feature = "wp3"))]
 use wp2_core::stock::*;
+#[cfg(feature = "wp3")]
+use wp3::*;
+
+// Watch 3 Pro (jx402_08 1.0.1.77): the same calls, as its factory mic test `mic_data_start_capture` (0x1003E6xx)
+// makes them in the same order with the same arguments (static analysis); create, start, length, read, stop,
+// destroy and the frees were called on the stock firmware in the emulator. Not heard on a real watch yet.
+#[cfg(feature = "wp3")]
+mod wp3 {
+    pub use crate::plat::stock::{WAKE_LOCK, WAKE_UNLOCK};
+    pub const REC_CREATE: u32 = 0x1015_A84D;
+    pub const REC_DESTROY: u32 = 0x1015_AB6D;
+    pub const REC_START: u32 = 0x101E_EACB;
+    pub const REC_STOP: u32 = 0x101E_EAEB;
+    pub const REC_READ: u32 = 0x101E_EB49;
+    pub const REC_STREAM: u32 = 0x101E_EB53;
+    pub const STREAM_LENGTH: u32 = 0x101E_E151;
+    pub const RING_STREAM: u32 = 0x1015_3931;
+    pub const STREAM_FREE: u32 = 0x101E_DE77;
+    pub const PS_ALLOC: u32 = 0x1019_C665;
+    pub const PS_FREE: u32 = 0x1019_C6F1;
+}
 
 const E_ARG: i32 = -22;
 const E_NOMEM: i32 = -12;
+#[cfg(not(feature = "wp3"))]
 const WAKE_ID: u32 = 0xF2;
+// on this model ids below 0x118 are views and 0x118..0x146 popups; 0x147 is the menu view, 0x14A a known user
+#[cfg(feature = "wp3")]
+const WAKE_ID: u32 = 0x14B;
 /// The stock's ring and ours (256 ms of mono, 128 ms of stereo).
 const STREAM_SIZE: u32 = 4096;
 const PCM_SIZE: u32 = 8192;
@@ -30,7 +56,7 @@ static REC: AtomicU32 = AtomicU32::new(0);
 static STREAM: AtomicU32 = AtomicU32::new(0);
 
 // app thread
-pub fn request(cmd: AudioCmd) -> i32 { #[cfg(feature = "wp3")] return crate::plat::E_NOTSUP; // not ported to the Watch 3 Pro
+pub fn request(cmd: AudioCmd) -> i32 {
     match cmd {
         AudioCmd::MicOpen => {
             ERROR.store(0, Ordering::Relaxed);
@@ -106,7 +132,7 @@ fn open() {
 }
 
 // UI tick
-pub fn tick(running: bool, paused: bool) { #[cfg(feature = "wp3")] return;
+pub fn tick(running: bool, paused: bool) {
     let want = WANT.load(Ordering::Acquire);
     if !running || paused || !want {
         close();
@@ -142,7 +168,7 @@ pub fn tick(running: bool, paused: bool) { #[cfg(feature = "wp3")] return;
 }
 
 // UI thread, app thread aborted
-pub fn stop() { #[cfg(feature = "wp3")] return;
+pub fn stop() {
     WANT.store(false, Ordering::Release);
     close();
     ERROR.store(0, Ordering::Relaxed);

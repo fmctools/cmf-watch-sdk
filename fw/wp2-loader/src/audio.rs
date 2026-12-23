@@ -71,7 +71,12 @@ fn take_ring() -> bool {
 }
 
 // app thread (lv_submit). `p`..`p + len` checked against the app block here.
-pub fn request(cmd: AudioCmd) -> i32 { #[cfg(feature = "wp3")] return crate::plat::E_NOTSUP; // not ported to the Watch 3 Pro
+pub fn request(cmd: AudioCmd) -> i32 {
+    // the speaker is not ported to the Watch 3 Pro; the mic is (mic.rs)
+    #[cfg(feature = "wp3")]
+    if !matches!(cmd, AudioCmd::MicOpen | AudioCmd::MicRead { .. } | AudioCmd::MicClose) {
+        return crate::plat::E_NOTSUP;
+    }
     match cmd {
         AudioCmd::Open { rate_khz } => {
             // no room for the ring: as a track that could not be made (STATE and WRITE answer -12)
