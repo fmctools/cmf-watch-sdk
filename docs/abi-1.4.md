@@ -625,6 +625,10 @@ Wire format: `[0x18, n, 0, 0, cmd, …]`, alone in a batch: 1 OPEN `[rate_khz]`,
 4 VOLUME `[percent]`, 5 STATE → bytes still queued. The simulator (64-bit) sends WRITE/READ pointers as `u64`
 (`n` = 13).
 
+- Watch 3 Pro: the same `audio_track` calls at that model's addresses (`wp2_core::model::WP3`). The stock volume
+  table of the loader's stream type is flat there, so `audio_volume` scales the samples in the loader (a square law:
+  50 % is -12 dB). Heard on a real watch (`sdk/examples/tone-probe`, 2026-12-23).
+
 ## Mic (loader 6, no ABI bump)
 
 The mic, as the stock factory mic test drives it (`audio_record`, addresses in `wp2_core::stock`). Same AUDIO record.

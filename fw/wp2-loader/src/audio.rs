@@ -214,7 +214,10 @@ fn feed(t: &Track) {
     let Some(r) = ring() else { return };
     while n > 0 {
         let chunk = n.min(RING_SIZE - at);
+        #[cfg(not(feature = "wp3"))]
         let wrote = stock!(AUDIO_TRACK_WRITE, fn(u32, *const u8, u32) -> i32)(t.handle, r[at..].as_ptr(), chunk as u32);
+        #[cfg(feature = "wp3")]
+        let wrote = track_write(t, &r[at..at + chunk]);
         if wrote <= 0 {
             break;
         }
@@ -225,6 +228,40 @@ fn feed(t: &Track) {
         n -= chunk;
         at = (at + chunk) % RING_SIZE;
     }
+}
+
+// Watch 3 Pro: the stock volume table of stream type 5 is flat there (16 entries of -375 at config +0x1C, read in
+// the emulator; a real watch sounded the same at every level), so AUDIO_TRACK_SET_VOLUME changes nothing and the
+// loader scales the samples on their way to the track. Bytes written, as the stock call; an even count.
+#[cfg(feature = "wp3")]
+fn track_write(t: &Track, pcm: &[u8]) -> i32 {
+    use wp2_core::lvcmd::{audio_gain, audio_scale};
+    let write = stock!(AUDIO_TRACK_WRITE, fn(u32, *const u8, u32) -> i32);
+    let percent = VOLUME.load(Ordering::Relaxed);
+    if percent == VOLUME_UNSET || percent >= 100 {
+        return write(t.handle, pcm.as_ptr(), pcm.len() as u32);
+    }
+    let gain = audio_gain(percent);
+    let mut scaled = [0u8; 256];
+    let mut done = 0;
+    while done < pcm.len() {
+        let n = (pcm.len() - done).min(scaled.len()) & !1;
+        if n == 0 {
+            break;
+        }
+        for (out, s) in scaled[..n].chunks_exact_mut(2).zip(pcm[done..done + n].chunks_exact(2)) {
+            out.copy_from_slice(&audio_scale(i16::from_le_bytes([s[0], s[1]]), gain).to_le_bytes());
+        }
+        let wrote = write(t.handle, scaled.as_ptr(), n as u32);
+        if wrote <= 0 {
+            return if done > 0 { done as i32 } else { wrote };
+        }
+        done += wrote as usize;
+        if wrote as usize != n {
+            break;
+        }
+    }
+    done as i32
 }
 
 // UI thread, app thread aborted
