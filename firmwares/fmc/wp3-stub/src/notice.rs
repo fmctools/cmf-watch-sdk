@@ -59,6 +59,8 @@ const TOP_MID: u32 = 2;
 const CENTER: u32 = 9;
 const CONTENT: i32 = 0x2000_07D1;
 const LONG_DOT: u32 = 1;
+// the subtitle's box: one line of font34, the 50 px between its top (164) and the body's (214)
+const SUB_H: i32 = 50;
 const FLEX_COLUMN: u32 = 1;
 const FLEX_START: u32 = 0;
 const FLEX_CENTER: u32 = 2;
@@ -835,8 +837,9 @@ fn layout(st: &mut State, d: Obj) {
         st.sub_obj = l as u32;
         prop(l, P_TEXT_FONT, font34);
         prop(l, P_TEXT_COLOR, WHITE);
+        // one line, cut with an ellipsis as on the iPhone: the body below starts one line under it
         stock!(M.lv_label_set_long_mode, fn(Obj, u32) -> ())(l, LONG_DOT);
-        set_size(l, 380, CONTENT);
+        set_size(l, 380, SUB_H);
         prop(l, P_TEXT_ALIGN, 2);
         align(l, TOP_MID, 0, 164);
     }
