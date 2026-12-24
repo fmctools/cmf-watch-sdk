@@ -10,6 +10,7 @@ pub mod card;
 pub mod dots;
 pub mod emoji;
 pub mod font;
+pub mod frame;
 pub mod key;
 pub mod msg;
 pub mod notes;
@@ -117,6 +118,8 @@ pub struct StubHeader {
     pub accent: Option<&'static accent::Hooks>,
     /// version 20: the round scroll bar's look (scrollbar.rs); None keeps the stock's
     pub scroll_bar: Option<&'static scrollbar::Hooks>,
+    /// version 21: the outline of a slot in the watch face editor (frame.rs); None keeps the face's own picture
+    pub slot_frame: Option<extern "C" fn(*mut u8, *const u8)>,
 }
 
 /// Where link.ld puts `.header`.
@@ -132,7 +135,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 20,
+    version: 21,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -179,6 +182,7 @@ pub const HEADER: StubHeader = StubHeader {
     font_open: None,
     accent: None,
     scroll_bar: None,
+    slot_frame: None,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.

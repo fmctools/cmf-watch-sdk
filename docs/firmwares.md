@@ -140,7 +140,7 @@ offers only the newest `patched` record, so FMC users are never offered Cinder),
 ## Ember
 
 A copy of Cinder (the same deleted stock apps, app rows, back swipe, open animation, page dots) with figOS's look on
-the stock LVGL, without figOS's own renderer. Three hooks of header version 19 and one of 20:
+the stock LVGL, without figOS's own renderer. Three hooks of header version 19, one of 20 and one of 21:
 
 - `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
   pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
@@ -160,6 +160,9 @@ the stock LVGL, without figOS's own renderer. Three hooks of header version 19 a
   the look of the stock's `jx_scroll_bar`, so every list has it: the stock's, the App Loader's and the apps'. It fades in
   and out, and the thumb gets shorter when a list is pulled past its end. The widget itself stays the stock's
   (docs/recon-lvgl.md `jx_scroll_bar`).
+- `slot_frame: Some(frame::wp2_slot_frame)`: in the watch face editor ("Function") a slot has figOS's dashes in the
+  accent in place of the face's own red frame, a circle or a rectangle as that frame is (`fw/wp2-core/src/dashes.rs`,
+  docs/recon.md "Face slots").
 
 Release: as Cinder's, with the model `ember`, the variable `FMC_LIVE_PATCHED_EMBER` and tags `ember-stub-vN`, but by hand
 only: neither a push nor the model `all` drafts it. Findings: docs/recon.md "Quick

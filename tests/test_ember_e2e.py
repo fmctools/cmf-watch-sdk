@@ -122,6 +122,37 @@ class EmberTest(unittest.TestCase):
             self.assertNotIn("FATAL", uart.upper())
             self.assertEqual(uart.count("*** Booting Zephyr"), 1, "guest rebooted")
 
+    def test_slot_frame(self):
+        """The editor's Function page: dashes around the slot in place of the face's red frame, and a tap still works."""
+        OUT.mkdir(parents=True, exist_ok=True)
+        nor = firmware.stage_nor(harness.stock_nor(), (paths.ROOT / "target/ember/app-wp2.bin").read_bytes())
+        with harness.Emu("ember-slot", nor=nor) as emu:
+            emu.wait_uart("launcher enter", 400)
+            harness.ready(emu)
+            emu.keep_awake()
+
+            def shot(name):
+                w, h, px = harness.round_panel(*emu.frame())
+                save_png(OUT / f"slot-{name}.png", w, h, px)
+                return w, px
+
+            emu.send("t 1 233 233", pause=1.5)
+            emu.send("t 0 233 233", pause=1)
+            emu.send("t 1 233 420", "t 0 233 420", pause=1.5)
+            harness.swipe(emu, 380, 233, 80, 233, steps=4, pause=1.5)
+            w, px = shot("0-function")
+            dashes = []
+            for y in range(380, 392):  # the frame's bottom side
+                lit = [max(px[3 * (y * w + x):][:3]) > 40 for x in range(75, 392)]
+                dashes.append(sum(b and not a for a, b in zip([False, *lit], lit)))
+            self.assertTrue(15 <= max(dashes) <= 30, dashes)
+            emu.send("t 1 233 330", "t 0 233 330", pause=2)
+            w, px = shot("1-list")
+            self.assertGreater(sum(px[3 * (212 * w + 60):3 * (212 * w + 400)]), 340 * 3 * 20, "the list's first row")
+            uart = emu.uart()
+            self.assertNotIn("FATAL", uart.upper())
+            self.assertEqual(uart.count("*** Booting Zephyr"), 1, "guest rebooted")
+
     def test_accent(self):
         """The Accent app's setting, or the face's color, in figOS's soft tones all over the stock UI."""
         OUT.mkdir(parents=True, exist_ok=True)

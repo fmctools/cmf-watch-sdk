@@ -48,7 +48,7 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     post: a header version 16 with the composer's post hook (0 = none); msg_hooks: a header version 17 with the 5
     notification/ANCS hooks (0 = none); notes: a header version 18 with the message popup's open and buzz hooks (0 =
     none); ember: a header version 19 with the quick settings, the font open and the accent table's address, or a
-    version 20 with the scroll bar table's after them."""
+    version 20 with the scroll bar table's after them, or a version 21 with the slot frame hook after that."""
     if ember is not None:
         notes = notes or (0,) * 2
     if notes is not None:
@@ -400,6 +400,15 @@ class FirmwareTest(unittest.TestCase):
         struct.pack_into("<I", stub, table - 0x1025A080 + 4, 0x10000001)
         with self.assertRaises(ValueError):
             firmware.patch(STOCK, bytes(stub))  # a hook outside the stub
+
+    def test_v21_slot_frame(self):
+        hook = 0x1025A0C1
+        out, base = (firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0, p))) for p in (hook, 0))
+        at, stock = firmware.SLOT_FRAME
+        i = at - 0x10000000
+        self.assertEqual((base[i:i + 4], out[i:i + 4]), (firmware.thumb_bl(at, stock), firmware.thumb_bl(at, hook & ~1)))
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0, 0x10000001)))  # a hook outside the stub
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]

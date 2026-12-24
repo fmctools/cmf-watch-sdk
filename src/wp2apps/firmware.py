@@ -90,6 +90,10 @@ ACCENT_FACES = (0x100DAC9C, 0x101FF59C)
 # of jx_scroll_bar, its two scroll callbacks (down, sideways) and the callback of the timer that hides it
 STUB_HEADER_V20 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I4I")
 SCROLL_BAR = ((0x101F36CC, 0x100D9235), (0x100D94E4, 0x101B62B3), (0x100D94E8, 0x101B63A3), (0x100D92F8, 0x101B6291))
+# header version 21 adds the outline of a slot in the watch face editor (frame.rs): the call that gives a face's frame
+# (item type 8) its picture
+STUB_HEADER_V21 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I5I")
+SLOT_FRAME = (0x100DD9DC, 0x1005A02C)
 NOTE_SITES = (
     (0x100D7496, 0x100E58D0),  # the popup's open
     (0x100E595A, 0x100E08B8),  # its vibration
@@ -554,22 +558,23 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               10: STUB_HEADER_V10, 11: STUB_HEADER_V11, 12: STUB_HEADER_V12,
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
-              19: STUB_HEADER_V19, 20: STUB_HEADER_V20}.get(version, STUB_HEADER)
+              19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
-        popup, buzz, shade, font_open, accent, scroll_bar = (*rest[5:], *(0,) * 35)[:35]
+        popup, buzz, shade, font_open, accent, scroll_bar, slot_frame = (*rest[5:], *(0,) * 36)[:36]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
-             msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open)
+             msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
+             slot_frame)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 21) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 22) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -689,6 +694,9 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     if scroll_bar:
         for (at, stock), hook in zip(SCROLL_BAR, scroll_bar):
             put(out, at, struct.pack("<I", stock), struct.pack("<I", hook))
+    if slot_frame:
+        at, stock = SLOT_FRAME
+        put(out, at, thumb_bl(at, stock), thumb_bl(at, slot_frame & ~1))
     if msg_copy_title:
         put(out, *MSG_BODY_OFF_FIX)
         put(out, MSG_TITLE_COPY_CALL, thumb_bl(MSG_TITLE_COPY_CALL, STOCK_MEMCPY),
