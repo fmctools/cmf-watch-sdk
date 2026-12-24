@@ -650,8 +650,9 @@ Wire format: AUDIO `cmd` 6 MIC OPEN, 7 MIC READ `[ptr u32, len u32]`, 8 MIC CLOS
 
 ## Status bar (loader 7, no ABI bump)
 
-The loader draws a top line over every app, as the stock workouts do: the time (12-hour, once the phone set the
-clock) and, while the app holds the GPS, its strength in three bars. LVGL objects over the app's image or LVGL root
+On WP2 the loader draws a top line over apps once the phone sets the clock. It follows the watch's hour
+format, omits AM/PM and falls back to the original 12-hour display if the preference is unavailable.
+While the app holds the GPS the bar also shows signal strength. LVGL objects over the app's image or LVGL root
 (`fw/wp2-loader/src/status.rs`): the app's pixels are never touched and touches go through. It sits centred at
 y = 4, about 72 px wide; apps keep their titles clear of it. Refreshed every 500 ms.
 
@@ -934,3 +935,10 @@ the call.
 
 Proof: `tests/test_models_e2e.py` (a Watch 3 Pro-only `hello` does not start on the Watch Pro 2 emulator),
 `tests/test_install.py`, `tests/test_package.py`, `wp2-core` `pkg::tests::model_record`.
+
+## Hour format
+
+A standalone `lv_submit` record `[0x27, 0, 0, 0]` reads the current preference. It returns 12 or 24, or
+-95 for an unavailable or unknown preference. It cannot be combined with drawing records. The SDK maps
+all other responses to `None`. The time structure and the API table are unchanged.
+See [Native hour format](hour-format.md) for examples and compatibility.

@@ -133,6 +133,14 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         return E_ARG;
     }
     let sl = unsafe { core::slice::from_raw_parts(buf, len) };
+    // Standalone read, before any LVGL work. Only this property is exposed.
+    if sl == [0x27, 0, 0, 0] {
+        return match crate::clock::twelve_hour() {
+            Some(true) => 12,
+            Some(false) => 24,
+            None => -95,
+        };
+    }
     if let Some(cmd) = crate::display::command(sl) {
         if cmd != crate::display::Command::Open {
             return crate::display::app_call(cmd, p as u32);
