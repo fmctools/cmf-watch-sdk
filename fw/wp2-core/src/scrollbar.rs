@@ -1,19 +1,28 @@
 //! Ember's scroll bar, after figOS's `fig_scroll_indicator` (Wear's ScrollIndicator): a 100 px track at 3 o'clock, 12 px
 //! wide and 4 px from the edge, with a thumb of 30 to 70 % of it that shrinks when the list is pulled past its end.
-//! Places are in 1/16 px along the arc of the track's centre line, from 3 o'clock, down is positive.
+//! Places are in 1/64 px along the arc of the track's centre line, from 3 o'clock, down is positive. The bar is one
+//! picture with smooth edges: LVGL's arcs have whole degrees, 4 px here, and their ends wobble as the thumb moves.
 
+const ONE: i32 = 64;
 /// the track's centre line
-pub const RADIUS: i32 = 223;
-pub const WIDTH: i32 = 12;
-const HALF: i32 = 50 * 16;
+const RADIUS: i32 = 223 * ONE;
+const HALF: i32 = 50 * ONE;
 /// between the round ends of the thumb and the track, 6 px of it free
-const GAP: i32 = 18 * 16;
-/// where the bar can be, from the middle of the screen: x1, y1, x2, y2
-pub const AREA: [i32; 4] = [210, -57, 230, 57];
+const GAP: i32 = 18 * ONE;
+/// the picture's corner from the middle of the screen, and its size
+pub const LEFT: i32 = 210;
+pub const TOP: i32 = -57;
+pub const W: i32 = 20;
+pub const H: i32 = 114;
+/// RGB565 (little endian) and the opacity
+pub const BYTES: usize = (W * H * 3) as usize;
+
+/// The track above the thumb, the thumb, the track below it.
+pub type Pieces = [Option<(i32, i32)>; 3];
 
 /// The track above the thumb, the thumb, the track below it, each from its first round end's centre to the last's. None:
 /// nothing to scroll, or that piece of the track is under the thumb.
-pub fn pieces(scroll: i32, page: i32, total: i32) -> [Option<(i32, i32)>; 3] {
+pub fn pieces(scroll: i32, page: i32, total: i32) -> Pieces {
     let range = total - page;
     if page <= 0 || range <= 0 {
         return [None; 3];
@@ -32,25 +41,48 @@ pub fn pieces(scroll: i32, page: i32, total: i32) -> [Option<(i32, i32)>; 3] {
     ]
 }
 
-/// The place `at`, from the middle of the screen, in whole px.
-pub fn point(at: i32) -> (i32, i32) {
-    let r = RADIUS * 16;
-    // cos and sin of the small angle at / r, to 1/16 px
-    let (x, y) = (r - at * at / (2 * r), at - at * at / r * at / (6 * r));
-    ((x + 8) >> 4, (y + 8) >> 4)
+/// The place `at`, from the middle of the screen, in 1/64 px.
+fn point(at: i32) -> (i32, i32) {
+    // cos and sin of the small angle at / RADIUS
+    (RADIUS - at * at / (2 * RADIUS), at - at * at / RADIUS * at / (6 * RADIUS))
 }
 
-/// The whole degrees (LVGL's: clockwise from 3 o'clock) inside a piece, None when it has none.
-pub fn degrees((from, to): (i32, i32)) -> Option<(u16, u16)> {
-    const DEG: i32 = 1052; // 1/16 px in 1/65536 degree
-    let (a, b) = ((from * DEG + 0xFFFF) >> 16, (to * DEG) >> 16);
-    (a < b).then_some((a.rem_euclid(360) as u16, b.rem_euclid(360) as u16))
+/// Draws the pieces into `px` (BYTES of it), the track and the thumb in their RGB565 colours, at `opa` of 255.
+pub fn draw(pieces: &Pieces, track: u16, thumb: u16, opa: i32, px: &mut [u8]) {
+    let ends = pieces.map(|p| p.map(|(a, b)| (point(a), point(b))));
+    for (i, px) in px.chunks_exact_mut(3).enumerate() {
+        let x = (LEFT + i as i32 % W) * ONE + ONE / 2;
+        let y = (TOP + i as i32 / W) * ONE + ONE / 2;
+        // from the centre line, in 1/256 px: sqrt(r^2 + t) - r = q - q^2 / 2r, q = t / 2r
+        let q = (x * x + y * y - RADIUS * RADIUS) * 4 / (2 * RADIUS);
+        let line = (q - q * q / (8 * RADIUS)).abs();
+        let (mut best, mut color) = (0, 0);
+        for (i, piece) in ends.iter().enumerate() {
+            let &Some((a, b)) = piece else { continue };
+            // past an end (the sign of the cross product) it is the distance to the end
+            let far = if a.0 * y < a.1 * x {
+                distance(x - a.0, y - a.1)
+            } else if b.0 * y > b.1 * x {
+                distance(x - b.0, y - b.1)
+            } else {
+                line
+            };
+            let cover = (6 * 256 + 128 - far).clamp(0, 256);
+            if cover > best {
+                (best, color) = (cover, if i == 1 { thumb } else { track });
+            }
+        }
+        let [lo, hi] = color.to_le_bytes();
+        px.copy_from_slice(&[lo, hi, (best * opa.clamp(0, 255) / 256) as u8]);
+    }
 }
 
-/// `rgb` (0xRRGGBB) at `opa` of 255 over black, as RGB565.
-pub fn on_black(rgb: u32, opa: i32) -> u16 {
-    let c = |shift: u32| (rgb >> shift & 0xFF) * opa.clamp(0, 255) as u32 / 255;
-    ((c(16) >> 3) << 11 | (c(8) >> 2) << 5 | c(0) >> 3) as u16
+/// In 1/256 px, from 1/64 px; past 8 px it does not matter.
+fn distance(x: i32, y: i32) -> i32 {
+    if x.abs().max(y.abs()) > 8 * ONE {
+        return i32::MAX / 2;
+    }
+    (((x * x + y * y) * 16) as u32).isqrt() as i32
 }
 
 #[cfg(test)]
@@ -60,31 +92,49 @@ mod tests {
     #[test]
     fn the_thumb_goes_from_end_to_end() {
         assert_eq!(pieces(0, 466, 466), [None; 3], "nothing to scroll");
-        let [above, thumb, below] = pieces(0, 466, 932);
-        assert_eq!((above, thumb, below), (None, Some((-800, 0)), Some((288, 800))));
-        assert_eq!(pieces(466, 466, 932), [Some((-800, -288)), Some((0, 800)), None]);
+        let px = |v: i32| v * ONE;
+        assert_eq!(pieces(0, 466, 932), [None, Some((px(-50), 0)), Some((px(18), px(50)))]);
+        assert_eq!(pieces(466, 466, 932), [Some((px(-50), px(-18))), Some((0, px(50))), None]);
         // 30 % at least, 70 % at most
-        let len = |p: [Option<(i32, i32)>; 3]| p[1].map(|(a, b)| b - a);
-        assert_eq!(len(pieces(0, 466, 46600)), Some(480));
-        assert_eq!(len(pieces(0, 466, 470)), Some(1120));
+        let len = |p: Pieces| p[1].map(|(a, b)| b - a);
+        assert_eq!(len(pieces(0, 466, 46600)), Some(px(30)));
+        assert_eq!(len(pieces(0, 466, 470)), Some(px(70)));
         // pulled past an end: shorter, at that end
-        assert_eq!(pieces(-500, 466, 932)[1], Some((-800, -80)));
-        assert_eq!(pieces(966, 466, 932)[1], Some((80, 800)));
+        assert_eq!(pieces(-500, 466, 932)[1], Some((px(-50), px(-5))));
+        assert_eq!(pieces(966, 466, 932)[1], Some((px(5), px(50))));
+    }
+
+    /// The shape itself, in floats: the distance to the thumb, wherever the scroll puts it.
+    #[test]
+    fn the_thumb_is_one_smooth_shape() {
+        let mut px = [0; BYTES];
+        for scroll in 0..400 {
+            let p = pieces(scroll, 466, 1400);
+            draw(&[None, p[1], None], 1, 2, 255, &mut px);
+            let angle = |at: i32| f64::from(at) / f64::from(RADIUS);
+            let (a, b) = p[1].map(|(a, b)| (angle(a), angle(b))).unwrap();
+            let mut area = 0.0;
+            for (i, px) in px.chunks_exact(3).enumerate() {
+                let (x, y) = (f64::from(LEFT + i as i32 % W) + 0.5, f64::from(TOP + i as i32 / W) + 0.5);
+                let at = y.atan2(x).clamp(a, b);
+                let far = (x - 223.0 * at.cos()).hypot(y - 223.0 * at.sin());
+                let want = (6.5 - far).clamp(0.0, 1.0) * 255.0;
+                assert!((f64::from(px[2]) - want).abs() < 8.0, "{scroll} {i}: {} for {want}", px[2]);
+                area += f64::from(px[2]) / 255.0;
+            }
+            // the same size at every place: 12 wide, round ends
+            let want = 12.0 * 223.0 * (b - a) + core::f64::consts::PI * 36.0;
+            assert!((area - want).abs() < 2.0, "{scroll}: {area} for {want}");
+            let edge = |i: usize| px[i * 3 + 2] == 0;
+            assert!((0..(W * H) as usize).all(|i| (i as i32 / W % (H - 1) != 0 && i as i32 % W != 0) || edge(i)), "cut off");
+        }
     }
 
     #[test]
-    fn it_stays_on_the_arc() {
-        for at in -HALF..=HALF {
-            let (x, y) = point(at);
-            let a = f64::from(at) / 16.0 / f64::from(RADIUS);
-            let r = f64::from(RADIUS);
-            assert!((f64::from(x) - r * a.cos()).abs() < 0.6 && (f64::from(y) - r * a.sin()).abs() < 0.6, "{at}");
-            assert!(x - WIDTH / 2 >= AREA[0] && x + WIDTH / 2 <= AREA[2] && y - WIDTH / 2 >= AREA[1]);
-            assert!(y + WIDTH / 2 <= AREA[3]);
-        }
-        // 50 px of the arc are 12.8 degrees
-        assert_eq!(degrees((-HALF, HALF)), Some((348, 12)));
-        assert_eq!(degrees((10, 20)), None);
-        assert_eq!((on_black(0xC6C6C6, 255), on_black(0xFFFFFF, 0)), (0xC638, 0));
+    fn colours_and_opacity() {
+        let mut px = [0; BYTES];
+        draw(&pieces(0, 466, 932), 0x1234, 0x5678, 128, &mut px);
+        let at = |y: i32| &px[(((y - TOP) * W + 223 - LEFT) * 3) as usize..][..3];
+        assert_eq!((at(-20), at(9), at(30)), (&[0x78, 0x56, 128][..], &[0, 0, 0][..], &[0x34, 0x12, 128][..]));
     }
 }
