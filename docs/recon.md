@@ -932,7 +932,7 @@ The stub keeps one loader (one RES block, `StubRam.loader_view`) and hands it to
 view's `PRELOAD` loads the loader again, and its `LAYOUT` starts the app, the path the install-under-a-page reload
 already used. A page that does not hold the loader shows the last frame its app drew, written into its view's buffer
 (rows below), or black when there is none. At the face's layout the page nearest the face keeps the
-loader (`takes`, by `cards::page_rank`).
+loader (`takes`, by `pagelist::order` from stub 66).
 
 Emulator runs (2026-12-23, stock 1.0.1.77 + stub 65 + loader 13; apps calendar 0, hello 1, herdr-agents 2, weather 3;
 the card list written by 0x906D as `M25 M26 M27 M28 W(12 11 13 21) V340 V339 V338`, one stock screen dropped to fit
@@ -950,8 +950,21 @@ the card list written by 0x906D as `M25 M26 M27 M28 W(12 11 13 21) V340 V339 V33
 | Phone order | `pages 3,1` over 0x906D with no reboot: the next swipes give 340 then 338, then the widget card 0xD0 | high (emulator) |
 | Install under a page | an install while a page shows (`install markets`, slot 4) leaves the pages and their order as they were | high (emulator) |
 | Reboot | after `AT REBOOT` the list read back is the one written, and the swipes give the same pages | high (emulator) |
-| Card ceiling | 8 entries: property `0x32` is 8 x 36 B plus wrap (290 B, saved as is), the 0x906D set refuses a count over 8, and the layout walks at most 8. Pages, widget cards and the stock screens share them; the emulator's stock list is 6, so 2 pages fit beside it. Raising it would change the saved record and the pager's loop, not done | high (disassembly above, 0x906D) |
+| Card ceiling | 8 entries: property `0x32` is 8 x 36 B plus wrap (290 B, saved as is), the 0x906D set refuses a count over 8, and the layout walks at most 8. On stub 65 pages, widget cards and the stock screens share them. Stub 66 keeps the pages out of it ("Page list" below) | high (disassembly above, 0x906D) |
 | Stock bind in the emulator | after `AT SETSECRET` on a running watch the stock's 0x8047 check fails ("check random fail") until a reboot: it keeps the secret it read at boot. The e2e driver reboots once before its first stock command | high (UART) |
+
+### Page list (stub 66, loader 14, Watch 3 Pro)
+
+The pages leave the card list: the stub keeps its own list (`wp2_core::pagelist`, `/NAND:/wp2apps/pages`) and adds the
+pages to the pager's ids when the face lays out its neighbours (`firmwares/fmc/wp3-stub/src/pager.rs`). The stored
+record stays stock, so stock firmware reads it.
+
+| What | Finding | Confidence |
+|---|---|---|
+| CardList | `0x100949DC (u16 *ids, u32 max) -> count`: reads property `0x32`, at most `max` and 8 view ids. Called from the two pager builders `0x10044CE0` (bl at `0x10044D20`) and `0x10044F4C` (bl at `0x10044F76`, which flips `0x38003259` between the records) | high (disassembly) |
+| Pager records | `0x3800187C` and `0x380018A8`: `{u8 0, u8 3, u8 count, u8, u16 *ids (+4), u8 *flags (+8), u32 *args (+0xC)}`. The builders write the face (0x10) at `ids[0]`, call CardList for `ids + 1`, store count + 1. Stock arrays: ids `0x38002E6C` / `0x38002E7E` (9 u16), flags `0x1023AA0E`, args 0 | high (disassembly, RAM reads) |
+| Index to view | `0x1019E04C`: index < count gives `ids[index]`, count and count + 1 two extra ids at record `+0x12`. The view cache's state is at `0x3805CE4C` (`+0` record, `+4` a bit per created index, `+0xA` current index, s8) | high (disassembly) |
+| View flags | the view cache's create (`0x1019E2B8`) ORs `flags[index]` and 0x40 into the new view's flags. The stock array is `20 00 00 00 00 00 00 00 00` and then `*** JX APP Firmware Version`: from index 9 the flags read `0x2A`, whose bit 3 makes the view floating, and the second floating view is refused ("view N only 1 floating view allowed", `0x101A2FC2`). Seen with 6 stock entries and 6 pages: index 10 opened as floating (flags `0xEB`), 11 and 12 refused, the swipe stuck. The stub gives each record a flags array of 33 (the stock 9, then 0) | high (disassembly, UART) |
 
 ## Stock watch faces over BLE: set active, delete (0xFFFF9055)
 

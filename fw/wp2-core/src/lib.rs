@@ -30,6 +30,7 @@ pub mod lvcmd;
 pub mod model;
 pub mod ongoing;
 pub mod order;
+pub mod pagelist;
 #[cfg(target_os = "none")]
 pub mod load;
 pub mod pkg;

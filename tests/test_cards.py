@@ -94,6 +94,23 @@ class CardsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cards.with_pages(Cards(False, (View(1),) * 7), [0, 1], cards.WP3)
 
+    def test_stub_pages(self):
+        # stub 66: the pages through PAGES, apart from the 8 cards; six of them and every slot fit
+        s = FakeSession(bytes([0, 6, 1, 2, 3, 4, 5, 6]))
+        self.assertEqual(asyncio.run(cards.stub_pages(s, [1, 2, 3, 4, 5, 6])), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(s.calls, [(cards.PAGES, bytes([1, 6, 1, 2, 3, 4, 5, 6]), cards.PAGES | 0xA000)])
+        s = FakeSession(bytes([0, 2, 7, 3]))
+        self.assertEqual(asyncio.run(cards.stub_pages(s)), [7, 3])
+        self.assertEqual(s.calls, [(cards.PAGES, bytes([0]), cards.PAGES | 0xA000)])
+        self.assertEqual(cards.encode_pages(list(range(24)))[:2], bytes([1, 24]))
+        for bad in ([1, 1], [24], [-1]):
+            with self.assertRaises(ValueError):
+                cards.encode_pages(bad)
+        with self.assertRaises(ValueError):
+            cards.decode_pages(bytes([3, 1]))
+        with self.assertRaises(ValueError):
+            asyncio.run(cards.stub_pages(FakeSession(b"\x01")))  # an older stub: BAD_REQUEST
+
     def test_declared(self):
         from wp2apps import install, package
         header = b"WP2A" + bytes(package.HEADER_SIZE - 4)

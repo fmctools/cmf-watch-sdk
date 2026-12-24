@@ -240,6 +240,8 @@ WP3_STUB_HEADER_V6 = struct.Struct("<4sI16I")
 WP3_STUB_HEADER_V7 = struct.Struct("<4sI25I")
 # version 8 adds the face editor's color hook (stub 64, firmwares/fmc/wp3-stub accent.rs)
 WP3_STUB_HEADER_V8 = struct.Struct("<4sI26I")
+# version 9 (stub 66) adds the card-list hook: the app pages after the stock cards (firmwares/fmc/wp3-stub pager.rs)
+WP3_STUB_HEADER_V9 = struct.Struct("<4sI27I")
 # version 0x10 is Ember's (firmwares/ember/wp3-stub main.rs): version 4, then its own nine: view 1's proc, the
 # composer's post, the gesture table's scroll callback, CardList's read of the cards, the proc of a deleted view, the
 # text fonts' open, the picture of a slot's frame, the scroll bar's table (4) and the accent's (4 and the face colors)
@@ -250,6 +252,7 @@ WP3_STUB_HEADER_EMBER_11 = struct.Struct("<4sI22I")
 WP3_STUB_HEADER_EMBER_12 = struct.Struct("<4sI23I")
 WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
                5: WP3_STUB_HEADER_V5, 6: WP3_STUB_HEADER_V6, 7: WP3_STUB_HEADER_V7, 8: WP3_STUB_HEADER_V8,
+               9: WP3_STUB_HEADER_V9,
                0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12}
 WP3_FACE_COLOR = (0x101CF1E0, 0x101CF0EC)  # as FACE_COLOR_CALL
 # crown reversal (docs/recon.md, "Crown reversal after a finger scroll"): the indev proc 0x101375B8's vertical crown
@@ -267,6 +270,9 @@ WP3_NOTICE_LIST_CLOSE_WORD, WP3_NOTICE_LIST_CLOSE = 0x10218374, 0x1005EF8D
 # the face editor's color scroller 0x101CF0EC calls set_color (0x100D5A94) here; the stub's hook makes the accent
 # setting follow the face when the user picks a color
 WP3_EDITOR_CALL, WP3_STOCK_SET_COLOR = 0x101CF128, 0x100D5A94
+# several pages (docs/recon.md, "Several pages"): both builders of the pager's view group call the stock CardList for
+# the stored cards' view ids; the stub's hook adds the app pages after them
+WP3_CARD_LIST, WP3_CARD_LIST_CALLS = 0x100949DC, (0x10044D20, 0x10044F76)
 # goal buzz (docs/recon.md, "Goal buzz"): entry 5 (type 5, Briqbot's clips) of the widget type table 0x1022082C,
 # its create and destroy words, and the create's literal of the tap handler (each the only reference to its value)
 WP3_GOAL_SITES = ((0x102208A8, 0x100D7F25), (0x102208AC, 0x101D5C4D), (0x100D7FAC, 0x101D5C1F))
@@ -984,14 +990,15 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
     words and its tap handler literal (WP3_GOAL_SITES). Version 6: also the crown hook, a `bl` in place of the vertical
     crown branch's store (WP3_CROWN_CALL). Version 7: also the notification hooks: three `bl`s of the ANCS client and the
     message popup's proc word. Version 8: also the face editor's set_color call repointed at the stub's hook
-    (WP3_EDITOR_CALL)."""
+    (WP3_EDITOR_CALL). Version 9: also the card-list hook, a `bl` in place of each pager builder's `bl CardList`
+    (WP3_CARD_LIST_CALLS)."""
     if len(stub) < WP3_STUB_HEADER.size:
         raise ValueError("bad stub header")
     magic, version = struct.unpack_from("<4sI", stub)
     if magic != b"WP3S" or version not in WP3_HEADERS or len(stub) < WP3_HEADERS[version].size:
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
-    widget, ember, goal, crown, notice, editor = None, (), (), None, (), None
+    widget, ember, goal, crown, notice, editor, card_ids = None, (), (), None, (), None, None
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -1011,6 +1018,9 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         if 8 <= version < 0x10:
             editor = fields[25]
             code += (editor,)
+        if 9 <= version < 0x10:
+            card_ids = fields[26]
+            code += (card_ids,)
     base = APP_VBASE + WP3_STUB_OFFSET
     if version >= 0x10:
         ember = fields[12:]
@@ -1112,6 +1122,9 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         put(out, WP3_CROWN_CALL, WP3_STOCK_CROWN, thumb_bl(WP3_CROWN_CALL, crown & ~1))
     if editor is not None:
         put(out, WP3_EDITOR_CALL, thumb_bl(WP3_EDITOR_CALL, WP3_STOCK_SET_COLOR), thumb_bl(WP3_EDITOR_CALL, editor & ~1))
+    if card_ids is not None:
+        for site in WP3_CARD_LIST_CALLS:
+            put(out, site, thumb_bl(site, WP3_CARD_LIST), thumb_bl(site, card_ids & ~1))
 
     if notice:
         ns, request, ds, proc, cards, page, delete, clear, list_close = notice

@@ -437,13 +437,16 @@ def cmd_cards(args):
         if args.action == "get":
             return await cards.get(s, wire)
         if args.action == "pages":
+            if wire is cards.WP3 and (await asyncio.wait_for(install.stub(s), 10)).version >= cards.PAGE_LIST_STUB:
+                return await cards.stub_pages(s, args.slots)
             new = cards.with_pages(await cards.get(s, wire), args.slots, wire)
         elif args.action != "set":
             new = cards.with_apps(await cards.get(s, wire), wire)
         await cards.put(s, new, wire)
         return await cards.get(s, wire)
 
-    print(json.dumps(cards.to_json(asyncio.run(with_watch(args, run)))))
+    out = asyncio.run(with_watch(args, run))
+    print(json.dumps({"pages": out} if isinstance(out, list) else cards.to_json(out)))
 
 
 def cmd_scan(args):
@@ -587,7 +590,8 @@ def parser():
                         ("set", "Replace the list: view:ID (a stock view) or widgets:ID[/PARAM],... (up to 4)"),
                         ("add-apps", "Append a card with the stub's Apps widget (0x40, 0x18 on a Watch 3 Pro) unless one has it"),
                         ("pages", "The apps' pages next to the face, nearest first, by slot (several from stub 65 on a "
-                                  "Watch 3 Pro); none removes them all; the other cards stay")):
+                                  "Watch 3 Pro, kept apart from the 8 cards from stub 66); none removes them all; the "
+                                  "other cards stay")):
         sub = actions.add_parser(name, help=help_)
         if name == "pages":
             sub.add_argument("slots", nargs="*", type=int, help="app slots, the page next to the face first")

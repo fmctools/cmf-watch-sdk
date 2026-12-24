@@ -1062,3 +1062,28 @@ Watch 3 Pro only; the Watch Pro 2 stub is unchanged.
   bit 0 set; their difference is the app's start time), `page_fb` (+0x28, the loader's framebuffer, 0 when none),
   `page_drawn` (+0x2C, set once a page app drew), `page_snap` (+0x30, 3 blocks, newest first) and `page_snap_slot`
   (+0x3C, their slots). StubRam itself is unchanged. A kept block is one 466 x 466 RGB565 frame.
+
+## The page list (stub 66, loader 14, stub header v9, no ABI bump)
+
+Watch 3 Pro only; the Watch Pro 2 stub answers `PAGES` with `BadRequest` (1).
+
+- **Where the pages live.** The stub keeps them in a list of its own, a page per app slot at most (24), nearest the
+  face first: `Wp3Ram.pages` (+0x40, `n u8` then 24 slots), read at first use from `/NAND:/wp2apps/pages` (1 + 24
+  bytes) and written there on each change (`wp2_core::pagelist`). The stock card list (property `0x32`, 8 entries)
+  holds no pages any more, so the stock firmware, `back` and `0x906D` see the watch's own screens and the widget cards
+  only, and the pages take none of its 8.
+- **How they show.** Header field 26 (`card_ids`, FMC's stub header version 9) replaces both pager builders' call to the stock `CardList`
+  (`0x100949DC`, called at `0x10044D20` and `0x10044F76`). Each of the two view-group records gets a RES block of the
+  stub's (`Wp3Ram.pager_ids`, +0x5C) with 33 ids (the face, the stock's 8, 24 pages) and 33 view flags; the stock
+  fills its part, then the pages follow, farthest first, so the first one sits next to the face. The flags matter: the
+  stock's per-index flags array (`0x1023AA0E`) has 9 bytes, and the bytes after it are a version string whose `*`
+  sets the floating bit, so a 10th entry and on would not open.
+- **Older stubs' pages.** Pages that stub 65 left in the stock list still show (once). The first change to the list
+  moves them into the stub's list and takes them out of the stock list.
+- **`PAGES` (`0x90AB`).** `[0]` reads; `[1, n, slots…]` sets the whole list (n ≤ 24, no repeats, each slot < 24),
+  refused with `BadRequest` otherwise. Both reply `status ‖ n ‖ slots…`, the pages the watch shows now, nearest the
+  face first, including any an older stub left in the stock list. `wp2apps.cards.stub_pages(session, slots=None)`;
+  `wp2apps cards pages` uses it from stub 66.
+- **Loader 14** uses the stub's list for the long-press sheet's Page row, its "Add page" and app deletion when the stub
+  is 66 or later (`layout::STUB_WP3_PAGE_LIST`), and the card list before that.
+- **Wp3Ram** also gets `pages_loaded` (+0x59).

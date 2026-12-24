@@ -594,13 +594,14 @@ An app can also be a whole page of its own next to the watch face, a swipe away 
   press on its row in Apps → "Add page" puts it next to the face ("Remove page" takes it away). Before stub 65, and on
   the Watch Pro 2, one app at a time: adding another app's page replaces it (the loader runs one app).
 - Several pages (Watch 3 Pro, stub 65 with loader 13): "Add page" on another app keeps the pages already there and
-  puts the new one farthest from the face, after the others. The order is the card list's, so the phone sets it
-  (`wp2apps cards pages 3 1 7`, nearest the face first, or FMC Companion's Pages screen). Only the page in view runs
+  puts the new one farthest from the face, after the others. The phone sets the order (`wp2apps cards pages 3 1 7`,
+  nearest the face first, or FMC Companion's Pages screen). Only the page in view runs
   its app: a swipe to another page stops the one before and starts the new one, so memory stays at one app. The app
   takes about half a second to start, so the stub keeps the last frame of up to three pages (while 1.5 MiB of the heap
   stays free) and a page slides in showing it; the app then draws over it. A page that has not run yet is black until
-  its app draws. The card list holds 8 entries in
-  all: pages, widget cards and the stock screens share them (`docs/recon.md`, "Several pages").
+  its app draws. On stub 65 the pages are entries of the card list, which holds 8 in all with the widget cards and
+  the stock screens. From stub 66 (loader 14) the stub keeps them apart: a page per app, up to 24, next to all 8
+  (`docs/recon.md`, "Page list").
 - The page is the stub view `0xF8 + slot`; from the host `wp2apps cards set view:0xF9 …` for slot 1. On a Watch 3 Pro
   it is `0x151 + slot`, and the pager shows the card list from its last entry: the page is the last entry there, and
   a new app widget card goes before it, so from the face it is the page, the app widgets, then the stock cards.

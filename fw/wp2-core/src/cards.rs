@@ -173,15 +173,6 @@ fn page_edge(f: &Fmt, c: &[u8]) -> usize {
     }
 }
 
-/// How far the page of `view_id` is from the face among the app pages: 0 is the page a swipe from the face shows
-/// first. None: the view is no page on the list.
-pub fn page_rank(f: &Fmt, c: &[u8], view_id: u32) -> Option<usize> {
-    let n = len(f, c);
-    let at = (0..n).find(|&i| is_page(f, c, i) && view(f, c, i).map(u32::from) == Some(view_id))?;
-    let order = (0..n).filter(|&i| is_page(f, c, i));
-    Some(if f.near_face_last { order.filter(|&i| i > at).count() } else { order.filter(|&i| i < at).count() })
-}
-
 /// The app pages in the order a swipe from the face shows them, as slots: (count, slots).
 pub fn pages(f: &Fmt, c: &[u8]) -> (usize, [u8; ENTRIES]) {
     let mut out = [0u8; ENTRIES];
@@ -305,6 +296,13 @@ pub fn toggle_page(f: &Fmt, c: &mut [u8], slot: u8, several: bool) -> Result<boo
     let v = (f.page_view + u16::from(slot)).to_le_bytes();
     e[..4].copy_from_slice(&[VIEW, 0, v[0], v[1]]);
     Ok(true)
+}
+
+/// Takes the app's page out of the list (stub 66 keeps pages apart, `pagelist`). True if it was there.
+pub fn forget_page(f: &Fmt, c: &mut [u8], slot: u8) -> bool {
+    let Some(i) = page_of(f, c, slot) else { return false };
+    remove(f, c, i);
+    true
 }
 
 /// Drops the app's widget and page (the app is deleted). True if anything changed.
@@ -620,10 +618,6 @@ mod tests {
         let (n, s) = pages(f, &c);
         assert_eq!(&s[..n], &[4, 1, 7], "from the face out: the first page added is next to it");
         assert_eq!(c[4 * 36 + 2], 0x51 + 4, "next to the face: the list's last entry");
-        assert_eq!(page_rank(f, &c, 0x151 + 4), Some(0));
-        assert_eq!(page_rank(f, &c, 0x151 + 1), Some(1));
-        assert_eq!(page_rank(f, &c, 0x151 + 7), Some(2));
-        assert_eq!(page_rank(f, &c, 0x151 + 2), None);
         // a new widget card goes before the pages, which stay together next to the face
         assert_eq!(toggle_widget(f, &mut c, 9), Ok(true));
         assert_eq!((c[2 * 36], c[2 * 36 + 7]), (WIDGETS, 0x18));

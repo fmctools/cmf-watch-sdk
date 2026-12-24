@@ -322,9 +322,9 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             out[5] = LOADER_ABI_MINOR as u8;
             6
         }
-        // the notification icon pack, the seen list (stub 63, notice.rs) and INFO with the declarations (stub 65) are Watch 3
-        // Pro only
-        Ok(Request::Begin { slot: wp2_core::layout::ICON_SLOT, .. } | Request::Delete(wp2_core::layout::ICON_SLOT) | Request::Seen(_) | Request::Features(_)) => {
+        // the notification icon pack, the seen list (stub 63, notice.rs), INFO with the declarations (stub 65) and the
+        // page list (PAGES, stub 66) are Watch 3 Pro only
+        Ok(Request::Begin { slot: wp2_core::layout::ICON_SLOT, .. } | Request::Delete(wp2_core::layout::ICON_SLOT) | Request::Seen(_) | Request::Features(_) | Request::Pages(_)) => {
             status(out, Status::BadRequest)
         }
         Ok(Request::Begin { slot, size, crc }) => {

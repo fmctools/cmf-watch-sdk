@@ -11,8 +11,10 @@
 //! ends, its delete calls and Clear All.
 //! Version 8 (stub 64) adds the face editor's color hook: a color picked there makes the accent setting follow the
 //! face (accent.rs).
+//! Version 9 (stub 66) keeps the app pages apart from the stock card list, so every page fits next to the six stock
+//! cards: both pager builders' `bl CardList` come to the stub, which adds the pages after the stock cards (pager.rs).
 
-use fmc_wp3_stub::{accent, crown, goal, notice, Header};
+use fmc_wp3_stub::{accent, crown, goal, notice, pager, Header};
 
 /// In the order src/wp2apps/firmware.py reads them (WP3_HEADERS 5 on).
 #[repr(C)]
@@ -38,13 +40,15 @@ struct Fmc {
     notice_list_close: extern "C" fn(*mut u8),
     /// version 8 (stub 64): replaces `bl set_color` in the face editor's color scroller (accent.rs)
     editor_color: extern "C" fn(u32, u32) -> i32,
+    /// version 9 (stub 66): replaces `bl CardList` in both pager builders (pager.rs)
+    card_ids: extern "C" fn(*mut u16, u32) -> u32,
 }
 unsafe impl Sync for Fmc {}
 
 #[used]
 #[unsafe(link_section = ".header")]
 static HEADER: Fmc = Fmc {
-    header: Header { version: 8, ..fmc_wp3_stub::HEADER },
+    header: Header { version: 9, ..fmc_wp3_stub::HEADER },
     goal_create: goal::wp3_goal_create,
     goal_destroy: goal::wp3_goal_destroy,
     goal_click: goal::wp3_goal_click,
@@ -59,4 +63,5 @@ static HEADER: Fmc = Fmc {
     notice_clear: notice::wp3_notice_clear_all,
     notice_list_close: notice::wp3_notice_list_close,
     editor_color: accent::wp3_editor_color,
+    card_ids: pager::wp3_card_ids,
 };

@@ -198,12 +198,16 @@ fn page_msg(ram: &mut StubRam, view_id: u32, slot: u8, msg: u32) -> Option<i32> 
 // A page's PRELOAD while another page holds the loader: only the face's layout moves it (no page in view), to the page
 // nearer the face, so the first swipe finds its app running
 fn takes(ram: &StubRam, view_id: u32) -> bool {
-    use wp2_core::cards::{page_rank, stored, WP3};
+    use wp2_core::cards::{page_slot, stored, WP3};
     if ram.loader_focus != 0 {
         return false;
     }
+    // stub 66: the stub's pages, then any an older stub left in the stock list (pagelist::order); the pager's layout
+    // read the stub's from NAND before any page view was made (pager.rs)
     let c = stored(&wp2_core::model::WP3);
-    match (page_rank(&WP3, &c, view_id), page_rank(&WP3, &c, u32::from(ram.loader_view))) {
+    let (n, order) = wp2_core::pagelist::order(&WP3, &crate::ble::wp3_ram().pages, &c[..WP3.bytes]);
+    let rank = |v: u32| page_slot(&WP3, v).and_then(|s| order[..n].iter().position(|&o| o == s));
+    match (rank(view_id), rank(u32::from(ram.loader_view))) {
         (Some(new), Some(held)) => new < held,
         (Some(_), None) => true, // the holder is off the list
         _ => false,

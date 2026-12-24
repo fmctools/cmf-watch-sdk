@@ -217,6 +217,12 @@ def wp3_stub_v8(editor=0x102BD2ED):
     return b"WP3S" + struct.pack("<I", 8) + wp3_stub_v7()[8:0x6C] + struct.pack("<I", editor) + wp3_stub_v7()[0x70:]
 
 
+def wp3_stub_v9(card_ids=0x102BD2F1):
+    """wp3_stub_v8 with the card-list hook (stub 66, pager.rs) after the editor hook, in the header's padding."""
+    v8 = wp3_stub_v8()
+    return b"WP3S" + struct.pack("<I", 9) + v8[8:0x70] + struct.pack("<I", card_ids) + v8[0x74:]
+
+
 def wp3_synthetic_app():
     """Zeros with the stock values at every site add_stub_wp3 checks, and a recognisable view table."""
     app = bytearray(firmware.WP3_STUB_OFFSET)
@@ -1150,6 +1156,41 @@ class FirmwareTest(unittest.TestCase):
         firmware.add_stub_wp3(v7, wp3_stub_v7())
         at = firmware.WP3_EDITOR_CALL - 0x10000000
         self.assertEqual(v7[at:at + 4], app[at:at + 4])
+
+    def test_wp3_v9_patches_both_card_list_calls(self):
+        app = self.wp3_v8_app()
+        for site in firmware.WP3_CARD_LIST_CALLS:
+            app[site - 0x10000000:site - 0x10000000 + 4] = firmware.thumb_bl(site, firmware.WP3_CARD_LIST)
+        out = bytearray(app)
+        firmware.add_stub_wp3(out, wp3_stub_v9())
+        for site in firmware.WP3_CARD_LIST_CALLS:
+            at = site - 0x10000000
+            self.assertEqual(out[at:at + 4], firmware.thumb_bl(site, 0x102BD2F0), hex(site))
+        # the accent editor hook of version 8 still goes in
+        at = firmware.WP3_EDITOR_CALL - 0x10000000
+        self.assertEqual(out[at:at + 4], firmware.thumb_bl(firmware.WP3_EDITOR_CALL, 0x102BD2EC))
+        # a v8 stub leaves both calls stock
+        v8 = bytearray(app)
+        firmware.add_stub_wp3(v8, wp3_stub_v8())
+        for site in firmware.WP3_CARD_LIST_CALLS:
+            self.assertEqual(v8[site - 0x10000000:site - 0x10000000 + 4], app[site - 0x10000000:site - 0x10000000 + 4])
+        with self.assertRaisesRegex(ValueError, "stub header"):
+            firmware.add_stub_wp3(bytearray(app), wp3_stub_v9(card_ids=0x102BD2F0))  # no Thumb bit
+        stale = bytearray(app)
+        at = firmware.WP3_CARD_LIST_CALLS[1] - 0x10000000
+        stale[at:at + 4] = bytes(4)
+        with self.assertRaisesRegex(ValueError, "unexpected bytes"):
+            firmware.add_stub_wp3(stale, wp3_stub_v9())
+
+    def test_wp3_card_list_calls_are_stock(self):
+        """the two pager builders' `bl CardList` in the real stock image (skipped without it)"""
+        try:
+            from wp2apps import paths
+            img = paths.stock_app_wp3()
+        except Exception as e:  # noqa: BLE001 - no stock image here
+            self.skipTest(f"no stock Watch 3 Pro app.bin: {e}")
+        for site in firmware.WP3_CARD_LIST_CALLS:
+            self.assertEqual(img[site - 0x10000000:site - 0x10000000 + 4], firmware.thumb_bl(site, firmware.WP3_CARD_LIST))
 
     def test_wp3_v8_checks_the_header(self):
         app = self.wp3_v8_app()

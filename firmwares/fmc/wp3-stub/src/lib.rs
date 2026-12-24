@@ -17,6 +17,7 @@ mod fs;
 pub mod goal;
 mod menu;
 pub mod notice;
+pub mod pager;
 
 use core::ffi::c_void;
 use wp2_core::model;

@@ -635,7 +635,13 @@ mod view {
                 n += 1;
             }
             if entry.features & F_PAGE != 0 {
-                let on = has_page(f, &c, entry.slot);
+                let on = if page_list() {
+                    let list = *wp2_core::pagelist::get(crate::plat::HEAP_MODEL, crate::plat::stub_ram());
+                    let (k, order) = wp2_core::pagelist::order(f, &list, &c[..f.bytes]);
+                    order[..k].contains(&entry.slot)
+                } else {
+                    has_page(f, &c, entry.slot)
+                };
                 b[n] = r(Glyph::Page, b"Page", if on { b"Next to the face" } else { b"Add next to the face" }, on, ASK_PAGE);
                 n += 1;
             }
@@ -702,6 +708,11 @@ mod view {
 
     // The stub draws app widgets and has page views: every Watch Pro 2 stub the loader runs on; on the Watch 3 Pro
     // from stub 32 (an older one has no widget 0x18 and no views 0x151.., so a card for them would show nothing)
+    /// stub 66 keeps the app pages apart from the stock card list (wp2_core::pagelist)
+    fn page_list() -> bool {
+        cfg!(feature = "wp3") && crate::plat::stub_ram().version() >= wp2_core::layout::STUB_WP3_PAGE_LIST
+    }
+
     fn cards_here() -> bool {
         #[cfg(not(feature = "wp3"))]
         return true;
@@ -729,6 +740,13 @@ mod view {
             ASK_PAGE if cards_here() => {
                 #[cfg(not(feature = "wp3"))]
                 fs::unlink(crate::crash::guard::path(false)); // picked again: a new chance after a crash
+                if page_list() {
+                    wp2_core::pagelist::edit(model, crate::plat::stub_ram(), |l| {
+                        l.toggle(entry.slot);
+                        true
+                    });
+                    return crate::cards_to_nor();
+                }
                 let several = cfg!(feature = "wp3") && crate::plat::stub_ram().version() >= layout::STUB_WP3_PAGES;
                 cards::edit(model, |f, c| cards::toggle_page(f, c, entry.slot, several).is_ok());
                 return crate::cards_to_nor();
@@ -753,6 +771,9 @@ mod view {
         }
         if cards_here() {
             cards::edit(model, |f, c| cards::forget(f, c, entry.slot));
+            if page_list() {
+                wp2_core::pagelist::edit(model, crate::plat::stub_ram(), |l| l.remove(entry.slot));
+            }
             crate::cards_to_nor();
         }
         fs::unlink(&layout::slot_path(entry.slot, false));

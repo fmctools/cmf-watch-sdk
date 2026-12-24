@@ -267,6 +267,7 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             status(out, Status::Ok)
         }
         Ok(Request::Seen(index)) => crate::notice::seen(index, out),
+        Ok(Request::Pages(set)) => pages(ram, set, out),
         Ok(Request::Data { offset, bytes }) => {
             let s = data(ram, offset, bytes);
             out[1..5].copy_from_slice(&ram.xfer_written.to_le_bytes());
@@ -282,6 +283,7 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
                 Status::Io
             } else {
                 cards::edit(&M, |f, c| cards::forget(f, c, slot));
+                wp2_core::pagelist::edit(&M, ram, |l| l.remove(slot));
                 drop_data(slot);
                 Status::Ok
             };
@@ -399,6 +401,27 @@ fn features(slot: u8, out: &mut [u8; MAX_REPLY]) -> usize {
         rec.fill(0);
     }
     MAX_REPLY
+}
+
+// stub 66: the app pages (wp2-core pagelist.rs); a set replaces them, and both answer the list as it is now
+fn pages(ram: &mut StubRam, set: Option<&[u8]>, out: &mut [u8; MAX_REPLY]) -> usize {
+    use wp2_core::pagelist::{self, List};
+    if let Some(slots) = set {
+        let want = List::from_slots(slots, crate::SLOTS);
+        pagelist::edit(&M, ram, |l| {
+            let changed = *l != want;
+            *l = want;
+            changed
+        });
+    }
+    // every page the pager shows, the ones an older stub left in the stock list too (the next set moves them over)
+    let list = *pagelist::get(&M, ram);
+    let c = cards::stored(&M);
+    let (n, order) = pagelist::order(&cards::WP3, &list, &c[..cards::WP3.bytes]);
+    out[0] = Status::Ok as u8;
+    out[1] = n as u8;
+    out[2..2 + n].copy_from_slice(&order[..n]);
+    2 + n
 }
 
 fn abort(ram: &mut StubRam) {

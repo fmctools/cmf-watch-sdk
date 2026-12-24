@@ -146,7 +146,11 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      takes the loader at its FOCUS (firmwares/fmc/wp3-stub menu.rs), the others show the app's name until then;
 //      the loader's "Add page" keeps the pages already there (cards::toggle_page `several`). No stub header change;
 //      the Watch Pro 2 stub is unchanged
-pub const STUB_VERSION: u32 = 65;
+// 66 = Watch 3 Pro: the app pages apart from the stock card list (wp2-core pagelist.rs, /NAND:/wp2apps/pages), one per
+//      app slot at most, so six stock cards, a widget card and every page fit. The stub's card-list hook adds them
+//      after the stock entries at the pager's layout (firmwares/fmc/wp3-stub pager.rs); proto PAGES gets and sets them.
+//      Stub header version 9; the Watch Pro 2 stub is unchanged
+pub const STUB_VERSION: u32 = 66;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -159,6 +163,8 @@ const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSI
 pub const STUB_WP3_CARDS: u32 = 32;
 /// the Watch 3 Pro's first stub with several app pages (the loader's "Add page" keeps the others from this one on)
 pub const STUB_WP3_PAGES: u32 = 65;
+/// the Watch 3 Pro's first stub that keeps the pages apart from the stock card list (`pagelist`, proto PAGES)
+pub const STUB_WP3_PAGE_LIST: u32 = 66;
 // INFO for this slot answers the stub's version instead of a package header; an older stub answers BadRequest
 pub const STUB_SLOT: u8 = 0xFE;
 // the emoji pack of stubs 15..32, /NAND:/wp2apps/M.pkg: refused now, and the file deleted at boot. Not to be reused: an
@@ -541,6 +547,12 @@ pub struct Wp3Ram {
     pub page_drawn: u32,
     pub page_snap: [u32; PAGE_SNAPS],
     pub page_snap_slot: [u8; 4],
+    // the page list (stub 66, pagelist.rs): the app pages, read from /NAND:/wp2apps/pages once `pages_loaded` is 1, and
+    // `pager_ids` the RES block the card-list hook fills for the pager (two id arrays, one per stock pager record;
+    // pager.rs), 0 until the first layout
+    pub pages: crate::pagelist::List,
+    pub pages_loaded: u8,
+    pub pager_ids: u32,
 }
 
 /// How many page frames the stub keeps (each `SNAP_BYTES` of ResFbHeap).
@@ -660,7 +672,10 @@ mod tests {
         assert_eq!(offset_of!(Wp3Ram, page_fb), 0x28);
         assert_eq!(offset_of!(Wp3Ram, page_snap), 0x30);
         assert_eq!(offset_of!(Wp3Ram, page_snap_slot), 0x3C);
-        assert_eq!(size_of::<Wp3Ram>(), 0x40);
+        assert_eq!(offset_of!(Wp3Ram, pages), 0x40);
+        assert_eq!(offset_of!(Wp3Ram, pages_loaded), 0x59);
+        assert_eq!(offset_of!(Wp3Ram, pager_ids), 0x5C);
+        assert_eq!(size_of::<Wp3Ram>(), 0x60);
     }
 
     #[test]

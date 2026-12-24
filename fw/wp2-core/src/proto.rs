@@ -22,6 +22,11 @@ pub const SEEN: u16 = 0x90AA;
 // record (`pkg::FEATURES`, zeros without one), so a host sees which apps have a widget or a page. An older stub, and the
 // Watch Pro 2's, answer BadRequest
 pub const INFO_FEATURES: u8 = 1;
+// stub 66 (Watch 3 Pro), host -> stub: the app pages next to the face (pagelist.rs). [PAGES_GET] reads them, [PAGES_SET,
+// n, n slots] sets them, nearest the face first; both answer [status, n, n slots]. An older stub answers BadRequest
+pub const PAGES: u16 = 0x90AB;
+pub const PAGES_GET: u8 = 0;
+pub const PAGES_SET: u8 = 1;
 pub const PUSH_WIDGET: u8 = 0;
 pub const PUSH_BLOB: u8 = 1;
 // one write per slot and kind per minute: each one is a NAND write
@@ -58,6 +63,8 @@ pub enum Request<'a> {
     Volume,
     Seen(u8),
     Features(u8),
+    /// None = get, else the slots to set (each < slots, no repeats)
+    Pages(Option<&'a [u8]>),
 }
 
 fn slot(raw: u8, slots: u8) -> Result<u8, Status> {
@@ -97,6 +104,15 @@ pub fn parse(c2: u16, payload: &[u8], slots: u8) -> Result<Request<'_>, Status> 
         (DELETE, 1) => Ok(Request::Delete(install_slot(payload[0], slots)?)),
         (PING, 1) => Ok(Request::Ping),
         (SEEN, 1) => Ok(Request::Seen(payload[0])),
+        (PAGES, 1) if payload[0] == PAGES_GET => Ok(Request::Pages(None)),
+        (PAGES, n) if n >= 2 && payload[0] == PAGES_SET && usize::from(payload[1]) == n - 2 => {
+            let set = &payload[2..];
+            let repeat = set.iter().enumerate().any(|(i, s)| set[..i].contains(s));
+            if set.len() > crate::pagelist::MAX || repeat || set.iter().any(|&s| s >= slots) {
+                return Err(Status::BadRequest);
+            }
+            Ok(Request::Pages(Some(set)))
+        }
         // empty data removes the record; a widget record is the whole file: v1 (64 B) or, stub 10, a well-formed v2
         // (up to 128 B; an icon the package lacks is left out when the card is drawn); a blob up to MSG_MAX
         (PUSH, n) if n >= 2 && payload[0] < slots => match (payload[1], n - 2) {
@@ -150,6 +166,16 @@ mod tests {
         assert_eq!(super::parse(INFO, &[24, INFO_FEATURES], 24), Err(Status::BadRequest));
         assert_eq!(super::parse(INFO, &[LOADER_SLOT, INFO_FEATURES], 24), Err(Status::BadRequest), "the loader declares nothing");
         assert_eq!(super::parse(INFO, &[3, 2], 24), Err(Status::BadRequest));
+        assert_eq!(super::parse(PAGES, &[PAGES_GET], 24), Ok(Request::Pages(None)));
+        assert_eq!(super::parse(PAGES, &[PAGES_SET, 0], 24), Ok(Request::Pages(Some(&[]))));
+        assert_eq!(super::parse(PAGES, &[PAGES_SET, 3, 4, 0, 23], 24), Ok(Request::Pages(Some(&[4, 0, 23]))));
+        assert_eq!(super::parse(PAGES, &[PAGES_SET, 2, 4, 24], 24), Err(Status::BadRequest), "no slot 24");
+        assert_eq!(super::parse(PAGES, &[PAGES_SET, 2, 4, 4], 24), Err(Status::BadRequest), "a repeat");
+        assert_eq!(super::parse(PAGES, &[PAGES_SET, 3, 4, 0], 24), Err(Status::BadRequest), "short");
+        assert_eq!(super::parse(PAGES, &[], 24), Err(Status::BadRequest));
+        assert_eq!(super::parse(PAGES, &[2], 24), Err(Status::BadRequest));
+        let all: [u8; 26] = core::array::from_fn(|i| if i == 0 { PAGES_SET } else if i == 1 { 24 } else { i as u8 - 2 });
+        assert!(matches!(super::parse(PAGES, &all, 24), Ok(Request::Pages(Some(s))) if s.len() == 24));
     }
 
     #[test]
