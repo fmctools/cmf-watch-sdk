@@ -48,6 +48,8 @@ keep_widgets = [
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13,
     0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x44, 0x45, 0x46, 0x47, 0x5C, 0x5D,
 ]
-# res_e (19 Exercise videos, 59 MB, read only by the deleted Exercise views) goes out as an empty SDFS, so the watch
-# overwrites it. The release workflow passes the same as `ota-image --empty-res-e`.
-empty_res_e = true
+# res_e (19 Exercise videos, 59 MB, read only by the deleted Exercise views) goes out with only the App Loader, which the
+# stub puts in place of an older one (nand2.rs): the apps' volume needs it
+res_e = { "L.pkg" = "target/loader.wp2app" }
+# the rest of res_e, past 16 MB, is /NAND2:, a 48 MB FAT volume for the apps. The stub makes it at the first boot
+nand2 = true

@@ -125,7 +125,7 @@ pub fn boot() {
     stub_ram().volume = s as u8;
 }
 
-// Ember's res_e carries the App Loader (firmware.toml `res_e`); one from the store with the same version or newer stays
+// Ember's and Cinder's res_e carry the App Loader (firmware.toml `res_e`); one from the store with the same version or newer stays
 // (WP2_LOADER_VERSION, scripts/build-fw)
 const BUNDLED: &[u8] = b"/NAND:E/L.pkg\0";
 

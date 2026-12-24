@@ -1365,7 +1365,7 @@ a brick risk if it goes wrong. A safer use of the freed area: res_e stays read-o
 ## res_e as a second FAT volume
 
 Static (Ghidra, capstone) on WP2 `1.0.0.73` and WP3 `1.0.1.77`, then the WP2 emulator (2026-12-21). Built as
-`/NAND2:` in Ember: `firmware.patch(nand2=True)`, stub `nand2.rs`, `wp2apps volume`; e2e `tests/test_nand2_e2e.py`.
+`/NAND2:` in Ember and Cinder: `firmware.patch(nand2=True)`, stub `nand2.rs`, `wp2apps volume`; e2e `tests/test_nand2_e2e.py`.
 No partition-table change: the FAT lives in res_e's own 64 MB, past the SDFS res_e still carries.
 
 | Item | Finding | Confidence |
@@ -1383,7 +1383,7 @@ No partition-table change: the FAT lives in res_e's own 64 MB, past the SDFS res
 | Watchdog | the stock's, about 11 s, trips when ui_service is stuck: `watchdog_clear` `0x10105210` (device `*0x38024A04`, api `+0xC`; called from 10 stock places). The move calls it before every 4 KiB | high (static) |
 | Apps on `/NAND2:` | stub 37: `boot` moves every app slot's file (`name_slot(name[0])`, then `.` or `_`) from `/NAND:/wp2apps` to `/NAND2:/wp2apps` (copy, then unlink, a batch per directory pass; `fs_opendir/readdir/closedir` `0x10107D08/0x10107E08/0x10107AE8`), then the App Loader from `/NAND:E/L.pkg` over an older one. `StubRam::volume` is `mounted` only when no file is left; `layout::apps_dir` (stub, loader through `wp2_apps_nand2`) builds every app slot's path from it | high (emulator e2e, also with resets in the move) |
 | Disk cache | under FatFs's diskio (`0x101251CC` read, `0x101252A0` write, worker thread `0x10124F1C`) sits one write-back cache of 4 sectors for all disks: `0x3802A694` `+0x24` flags (1 valid, 4 dirty), `+0x28` sector, `+0x2C` disk_info, `+0x30` disk name, `+0x34` data. A hit compares the disk, but the worker writes a dirty page it replaces to the disk **of the new request** (`0x1012504A` `vmov r0, s16`), at the old page's sector. Harmless with the stock's one disk; with two, `/NAND2:` data lands in `/NAND:` (faces, settings) and is missing in `/NAND2:` as soon as the two take turns. `firmware.NAND2_CACHE` loads the page's own name instead (`ldr.w r0, [r7, #0x30]`). Traced with gdb on `disk_access_write`; e2e `test_reads_between_writes`. Until 2026-12-24 this was taken for a loss in the spinand layer. The Watch 3 Pro's stock has two disks too, not looked at | high (static + emulator) |
-| Risks (watch) | an OTA with another res_e version rewrites res_e from its start: one bigger than 16 MiB (stock, FMC: 57 MB) destroys the FAT; back on Ember the boot makes an empty one. Real NAND wear, bad blocks and power loss during FAT writes are not tested; whether a factory reset clears the volume is unknown | medium |
+| Risks (watch) | an OTA with another res_e version rewrites res_e from its start: one bigger than 16 MiB (stock, FMC: 57 MB) destroys the FAT; back on Ember or Cinder the boot makes an empty one. Real NAND wear, bad blocks and power loss during FAT writes are not tested; whether a factory reset clears the volume is unknown | medium |
 
 ## Cinder: interactive back swipe
 

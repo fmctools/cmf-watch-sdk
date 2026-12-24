@@ -587,7 +587,7 @@ def parser():
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
     where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
     sub.set_defaults(handler=cmd_widget)
-    vol = commands.add_parser("volume", help="State of /NAND2:, the apps' volume in res_e (Ember)")
+    vol = commands.add_parser("volume", help="State of /NAND2:, the apps' volume in res_e (Ember, Cinder)")
     where = vol.add_mutually_exclusive_group(required=True)
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
     where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
