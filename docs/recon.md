@@ -1586,6 +1586,17 @@ Stub 36 (fw/wp2-stub/src/notes.rs). JX402 1.0.0.73.
 | Patterns | RAM table `0x380235B0`, count u16 at `+0x78` = 10, entries of 12 B: `on, off, count, gap` u16, `total` u32 ms. Entry 9 is empty and unused: ours. The player checks `total` when a pulse ends and before the next one starts | high (static), entry 9 in the emulator |
 | Player | `0x100FB330(dev, strength, pattern)`; the same pattern again without a stop in between goes on with the old counters | high (static) |
 
+## Upgrade screen
+
+Stub 38 (fw/wp2-stub/src/update.rs). JX402 1.0.0.73.
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Screen | msgbox `0x114`, proc `0x1006B2EC` (msgbox table entry at `0x10001508`), opened by `ota_view_init` `0x1006B3A8`: an arc, the percent and "Upgrading..." in the watch's language (texts `0x101EC300`, 16 B per language), the label at `+0x1C` of the data its paint timer (cb `0x101AE016`) has as user_data; the stub sets its own text there. LVGL timer list `0x3802B0D8`. `0x115` is loading, `0x116` the end of an OTA | high (emulator) |
+| Percent | u8 `0x3804852C`, set by `0x1006B39C(percent)`; the screen's own timer (888 ms) paints it. With the safe-mode byte `0x3804852B` set and 0 % it shows "Please connect to the app to upgrade again" instead | high (static), percent emulator |
+| Keys | it handles the button (`0x04000001`) and the swipe back (`0x71`) and does nothing: only a close takes it away | high (emulator, button) |
+| Open, close | thunks `0x101B9EEE(mid, arg)`, `0x101B9EF6(mid, 0)`, from any thread. As every msgbox it takes the focus from the view below (DEFOCUS) and gives it back (FOCUS) | high (emulator) |
+
 ## Accent setting (loader of 2026-12-18): no new stock addresses
 
 The user's accent (docs/accent-color.md, "Setting") reads only the face list already recorded above, re-checked for
