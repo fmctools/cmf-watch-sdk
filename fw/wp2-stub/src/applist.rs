@@ -72,6 +72,7 @@ pub struct TextRec {
 unsafe impl Sync for TextRec {}
 
 static LABEL: TextRec = TextRec { text: b"Custom Apps\0".as_ptr(), zero: 0 };
+static VIS_LABEL: TextRec = TextRec { text: b"Menu visibility\0".as_ptr(), zero: 0 };
 
 macro_rules! stock {
     ($addr:expr, fn($($t:ty),*) -> $r:ty) => {
@@ -102,6 +103,7 @@ fn container(data: *mut u8) -> Obj {
 }
 
 unsafe fn add_row(data: *mut u8) {
+    crate::vis::ensure_stock_mask();
     let cont = container(data);
     if cont.is_null() {
         return;
@@ -109,7 +111,25 @@ unsafe fn add_row(data: *mut u8) {
     let Some((block, dsc)) = icon_block() else { return };
     // The row stays the last child: the stock fisheye walks children 0..24 and must keep seeing the stock rows.
     let Some(row) = new_row(cont, data, block, dsc, &LABEL, clicked, core::ptr::null_mut()) else { return };
-    chain(cont, row, &[]);
+    if crate::vis::ui_present() {
+        let _ = image_block(ICON, |px| {
+            crate::vis::draw_icon(px);
+            true
+        })
+        .and_then(|(b, d)| new_row(cont, data, b, d, &VIS_LABEL, vis_clicked, core::ptr::null_mut()));
+    }
+    let mut hidden = [0u8; ROWS as usize];
+    let mut hn = 0;
+    let get_child = stock!(OBJ_GET_CHILD, fn(Obj, i32) -> Obj);
+    let add_flag = stock!(OBJ_ADD_FLAG, fn(Obj, u32) -> ());
+    for i in 0..ROWS {
+        if crate::vis::stock_hidden(u32::from(i)) {
+            add_flag(get_child(cont, i.into()), HIDDEN);
+            hidden[hn] = i;
+            hn += 1;
+        }
+    }
+    chain(cont, row, &hidden[..hn]);
 }
 
 /// A row like the stock ones, last child of `cont`, its image showing `dsc` from `block` (freed with the image),
@@ -265,10 +285,28 @@ pub fn grid_stock_layout(view: *mut u8) -> i32 {
 pub extern "C" fn wp2_applist_grid(view: *mut u8) -> i32 {
     let rc = grid_stock_layout(view);
     if rc == 0 {
+        crate::vis::ensure_stock_mask();
         let data = unsafe { *(view.add(0x14) as *const *mut u8) };
         let cont = grid_container(data);
-        if let Some(icon) = icon_block().and_then(|(block, dsc)| grid_icon(cont, block, dsc, clicked, core::ptr::null_mut())) {
-            grid(data, cont, &[icon], |_| true);
+        if !cont.is_null() {
+            let mut ours: [Obj; 2] = [core::ptr::null_mut(); 2];
+            let mut n = 0;
+            if let Some(icon) = icon_block().and_then(|(block, dsc)| grid_icon(cont, block, dsc, clicked, core::ptr::null_mut())) {
+                ours[n] = icon;
+                n += 1;
+            }
+            if crate::vis::ui_present() {
+                if let Some(vis_icon) = image_block(ICON, |px| {
+                    crate::vis::draw_icon(px);
+                    true
+                })
+                .and_then(|(block, dsc)| grid_icon(cont, block, dsc, vis_clicked, core::ptr::null_mut()))
+                {
+                    ours[n] = vis_icon;
+                    n += 1;
+                }
+            }
+            grid(data, cont, &ours[..n], |i| !crate::vis::stock_hidden(u32::from(i)));
         }
     }
     rc
@@ -453,25 +491,37 @@ extern "C" fn clicked(_e: *mut u8) {
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(LOADER_VIEW, 0);
 }
 
-// Own artwork: a filled circle with a 2x2 grid of rounded squares, antialiased; distances in 1/16 px.
-fn draw_icon(out: &mut [u8]) {
-    const C: i32 = ICON as i32 * 8;
+extern "C" fn vis_clicked(_e: *mut u8) {
+    stock!(OPEN_VIEW, fn(u32, u32) -> i32)(u32::from(wp2_core::layout::VIS_VIEW_ID), 0);
+}
+
+fn apps_glyph(px: i32, py: i32) -> i32 {
     const SQ: i32 = 17 * 16;
     const GAP: i32 = 6 * 16;
     const R: i32 = 5 * 16;
+    // each square's centre is (SQ + GAP) / 2 from the icon centre on both axes
+    let (qx, qy) = (px.abs() - (SQ + GAP) / 2, py.abs() - (SQ + GAP) / 2);
+    let (qx, qy) = (qx.abs() - (SQ / 2 - R), qy.abs() - (SQ / 2 - R));
+    isqrt(qx.max(0).pow(2) + qy.max(0).pow(2)) + qx.max(qy).min(0) - R
+}
+
+// Own artwork: a filled circle with a glyph, antialiased; distances in 1/16 px.
+pub(crate) fn circle_icon(out: &mut [u8], glyph_fn: fn(i32, i32) -> i32) {
+    const C: i32 = ICON as i32 * 8;
     for y in 0..ICON {
         for x in 0..ICON {
             let (px, py) = (x as i32 * 16 + 8 - C, y as i32 * 16 + 8 - C);
             let circle = cover(isqrt(px * px + py * py) - C);
-            // each square's centre is (SQ + GAP) / 2 from the icon centre on both axes
-            let (qx, qy) = (px.abs() - (SQ + GAP) / 2, py.abs() - (SQ + GAP) / 2);
-            let (qx, qy) = (qx.abs() - (SQ / 2 - R), qy.abs() - (SQ / 2 - R));
-            let glyph = cover(isqrt(qx.max(0).pow(2) + qy.max(0).pow(2)) + qx.max(qy).min(0) - R);
+            let glyph = cover(glyph_fn(px, py));
             let c = mix(CIRCLE, GLYPH, glyph);
             let i = (y * ICON + x) * 3;
             out[i..i + 3].copy_from_slice(&[c as u8, (c >> 8) as u8, (circle * 255 / 16) as u8]);
         }
     }
+}
+
+fn draw_icon(out: &mut [u8]) {
+    circle_icon(out, apps_glyph);
 }
 
 // 0..=16 of a pixel covered by a shape whose edge is `d` (1/16 px, negative inside) from the pixel centre
@@ -487,7 +537,7 @@ fn mix(a: u16, b: u16, t: i32) -> u16 {
     ch(11, 31) | ch(5, 63) | ch(0, 31)
 }
 
-fn isqrt(n: i32) -> i32 {
+pub(crate) fn isqrt(n: i32) -> i32 {
     let mut x = n as u32;
     let mut r = 0u32;
     let mut bit = 1u32 << 30;

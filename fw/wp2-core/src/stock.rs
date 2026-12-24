@@ -242,6 +242,9 @@ pub const GPS_STATE: u32 = 0x3804_43F4;
 // the NMEA parser's info block (f64 lat +0x38, f64 lon +0x40, f32 altitude m +0x48, u32 fix quality +0x4C,
 // u32 satellites +0x50, u32 time to first fix s +0x54); cleared and refilled at every GGA, zeroed at mode 0.
 pub const GPS_INFO: u32 = 0x3801_6C40;
+// u32 count of GSV SNR updates and ux2sys 0x62 GPS SNR diagnostic property (1.0.0.73).
+pub const GPS_SNR_CNT: u32 = 0x3805_42C8;
+pub const PROP_GPS_SNR: u32 = 0x62;
 // Motion (docs/recon.md, "Motion"): the accelerometer driver's batch descriptor (motion.rs DESC_LEN), filled by 0x10101EBC
 // about five times a second from boot on. 0: not on this model (no gyroscope, no stored zero offsets), callers check.
 pub const MOTION_DESC: u32 = 0x3801_10E8;

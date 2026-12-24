@@ -84,7 +84,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 38 = BEGIN into the loader or the app of a face or page in view is no longer BUSY: the stock's upgrade screen covers
 //      it until the install ends (fw/wp2-stub/src/update.rs); the Watch 3 Pro stub is unchanged
 // 39 = both: 37 was Ember's alone, 38 every other firmware's without `volume`
-pub const STUB_VERSION: u32 = 39;
+// 40 = Menu visibility UI (VIS_SLOT 0xF9 -> /NAND:/wp2vis/V.pkg, view 0xF1, /NAND:/wp2vis/.stock-hidden filtering
+//      in list & grid styles); stub header version 22
+pub const STUB_VERSION: u32 = 40;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {
@@ -106,6 +108,12 @@ pub const SHELL_SIZE: u32 = 0x40_0000;
 pub const WASM_SLOT: u8 = 0xFB;
 // /NAND2:, a FAT volume in res_e (stub nand2.rs): INFO of this slot answers its state (StubRam::volume)
 pub const VOLUME_SLOT: u8 = 0xFA;
+// Menu Visibility UI package (/NAND:/wp2vis/V.pkg) and view 0xF1
+pub const VIS_SLOT: u8 = 0xF9;
+pub const VIS_VIEW_ID: u16 = 0xF1;
+pub const VIS_DIR: &[u8] = b"/NAND:/wp2vis\0";
+pub const VIS_UI_PATH: &[u8] = b"/NAND:/wp2vis/V.pkg\0";
+pub const VIS_HIDDEN_PATH: &[u8] = b"/NAND:/wp2vis/.stock-hidden\0";
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
 // stub 11: 128 KiB. A budget, not a reserve: the stub allocates exactly the image from ResFbHeap, and only while the
@@ -145,6 +153,20 @@ pub fn dir_for(slot: u8, nand2: bool) -> &'static [u8] {
 
 pub fn slot_path(slot: u8, tmp: bool) -> [u8; 24] {
     file_path(slot, if tmp { b"tmp" } else { b"pkg" })
+}
+
+pub fn slot_path_or_vis(slot: u8, tmp: bool) -> [u8; 24] {
+    if slot != VIS_SLOT {
+        return slot_path(slot, tmp);
+    }
+    let mut path = [0u8; 24];
+    path[..VIS_UI_PATH.len()].copy_from_slice(VIS_UI_PATH);
+    if tmp {
+        path[16] = b't';
+        path[17] = b'm';
+        path[18] = b'p';
+    }
+    path
 }
 
 // which app the slot's named files (FILE: N_<name>) belong to: its package name (the loader's owner.rs)
@@ -371,7 +393,26 @@ pub struct StubRam {
     pub volume: u8,
     // stub 38 (fw/wp2-stub/src/update.rs): the upgrade screen is up; millis() | 1 of the host's last frame, 0 = closed
     pub update_at: u32,
+    // stub 40: Menu Visibility state (fw/wp2-stub/src/vis.rs), kept inside StubRam (< 0xE00) so e2e GDB scratch stays separate
+    pub vis: VisRam,
 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VisRam {
+    pub magic: u32,
+    pub ui_state: u8,
+    pub ui_active: u8,
+    pub stock_mask_ready: u8,
+    pub _pad0: u8,
+    pub ui_block: u32,
+    pub ui_size: u32,
+    pub ui_entry: u32,
+    pub stock_hidden_mask: u32,
+    pub alloc_limit: u32,
+}
+
+pub const VIS_MAGIC: u32 = 0x5750_3256; // "WP2V"
 
 pub const NO_FACE: u8 = 0xFF;
 
@@ -451,7 +492,8 @@ mod tests {
         assert_eq!(offset_of!(StubRam, update_at), 0xD54);
         // the loaders since stub 37 read it here
         assert_eq!(offset_of!(StubRam, volume), 0xD50);
-        assert_eq!([36, 37, 38, 39].map(has_volume), [false, true, false, true]);
+        assert_eq!([36, 37, 38, 39, 40].map(has_volume), [false, true, false, true, true]);
+        assert!(offset_of!(StubRam, vis) >= 0xD58 && offset_of!(StubRam, vis) + size_of::<VisRam>() <= 0xE00);
         assert!(size_of::<StubRam>() <= 0xE00);
     }
 
@@ -502,6 +544,8 @@ mod tests {
         assert_eq!(&slot_path(SHELL_SLOT, false)[..21], b"/NAND:/wp2apps/S.pkg\0");
         assert_eq!(&slot_path(3, true)[..21], b"/NAND:/wp2apps/3.tmp\0");
         assert!(slot_path(3, true)[21..].iter().all(|&b| b == 0));
+        assert_eq!(&slot_path_or_vis(VIS_SLOT, false)[..20], b"/NAND:/wp2vis/V.pkg\0");
+        assert_eq!(&slot_path_or_vis(VIS_SLOT, true)[..20], b"/NAND:/wp2vis/V.tmp\0");
         assert_eq!(&DIR[..], b"/NAND:/wp2apps\0");
         assert_eq!(&file_path_in(dir_for(3, true), 3, b"pkg")[..22], b"/NAND2:/wp2apps/3.pkg\0");
         assert_eq!(&file_path_in(dir_for(23, true), 23, b"dat")[..22], b"/NAND2:/wp2apps/P.dat\0");

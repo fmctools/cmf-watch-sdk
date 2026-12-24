@@ -280,6 +280,8 @@ pub fn tick() {
         crate::svc::file(cmd, (buf.as_ptr() as *mut u8, buf.len()))
     } else if wp2_core::accent::request(buf).is_some() {
         crate::accent::execute(unsafe { core::slice::from_raw_parts_mut(buf.as_ptr() as *mut u8, buf.len()) })
+    } else if wp2_core::diag::is_request(buf) {
+        diag(unsafe { core::slice::from_raw_parts_mut((p as *mut u8).add(4), wp2_core::diag::PAYLOAD_LEN) })
     } else if lvcmd::steps(buf) {
         // the record lies in the app block (checked in submit): its payload is the app's to overwrite
         steps(unsafe { (p as *mut u8).add(4) })
@@ -292,6 +294,72 @@ pub fn tick() {
     };
     RESULT.store(result, Ordering::Relaxed);
     STATE.store(DONE, Ordering::Release);
+}
+
+/// UI thread: non-personal hardware GPS/SNR and BLE/phone-link status flags (wp2_core::diag).
+fn diag(out: &mut [u8]) -> i32 {
+    #[cfg(feature = "wp3")]
+    {
+        let _ = out;
+        -95
+    }
+    #[cfg(not(feature = "wp3"))]
+    {
+        use crate::plat::stock::{
+            GPS_INFO, GPS_SNR_CNT, GPS_STATE, PROP_GPS_SNR, PROP_PHONE_LINK, UX2SYS_GET, WEWEAR_CTX,
+        };
+        use wp2_core::diag::{
+            Diag, FLAG_BLE_CONNECTED, FLAG_GPS_HELD, FLAG_HOST_LISTENING, FLAG_PHONE_LINKED,
+        };
+
+        let mut gps_state = [0u8; 6];
+        for (i, b) in gps_state.iter_mut().enumerate() {
+            *b = unsafe { ((GPS_STATE + i as u32) as *const u8).read_volatile() };
+        }
+        let mut snr_nz = 0u8;
+        let mut snr_max = 0u8;
+        for i in 0..0x31u32 {
+            let v = unsafe { ((GPS_INFO + i) as *const u8).read_volatile() };
+            if v != 0 {
+                snr_nz = snr_nz.saturating_add(1);
+                if v > snr_max {
+                    snr_max = v;
+                }
+            }
+        }
+        let cell = |o: u32| unsafe { ((GPS_INFO + o) as *const u32).read_volatile() };
+        let ctx = unsafe { (WEWEAR_CTX as *const u32).read_volatile() };
+        let ble_conn = ctx != 0 && unsafe { ((ctx + 4) as *const u8).read_volatile() } & 1 != 0;
+
+        static mut UX_BUF: [u32; 8] = [0; 8];
+        let ux = &raw mut UX_BUF as *mut u32;
+        unsafe { *ux = 0 };
+        let ph_rc = stock!(UX2SYS_GET, fn(u32, *mut u32) -> i32)(PROP_PHONE_LINK, ux);
+        let phone_linked = ph_rc == 0 && unsafe { *ux } != 0;
+        unsafe { *ux = 0 };
+        let p62_rc = stock!(UX2SYS_GET, fn(u32, *mut u32) -> i32)(PROP_GPS_SNR, ux);
+        let p62_nonzero = u8::from(p62_rc == 0 && unsafe { *ux } != 0);
+
+        let host_listening = crate::plat::listening(crate::plat::stub_ram().host_key);
+        let flags = (u8::from(ble_conn) * FLAG_BLE_CONNECTED)
+            | (u8::from(phone_linked) * FLAG_PHONE_LINKED)
+            | (u8::from(host_listening) * FLAG_HOST_LISTENING)
+            | (u8::from(crate::gps::held()) * FLAG_GPS_HELD);
+
+        Diag {
+            gps_state,
+            gps_snr_cnt: unsafe { (GPS_SNR_CNT as *const u32).read_volatile() },
+            gps_snr_nz: snr_nz,
+            gps_snr_max: snr_max,
+            gps_fix: cell(0x4C).min(255) as u8,
+            gps_sats: cell(0x50).min(255) as u8,
+            gps_ttff_s: cell(0x54).min(0xFFFF) as u16,
+            flags,
+            p62_nonzero,
+        }
+        .encode(out);
+        0
+    }
 }
 
 /// UI thread, as the stock steps tile: the getter does float arithmetic and logs nothing.

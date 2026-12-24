@@ -94,6 +94,9 @@ SCROLL_BAR = ((0x101F36CC, 0x100D9235), (0x100D94E4, 0x101B62B3), (0x100D94E8, 0
 # (item type 8) its picture
 STUB_HEADER_V21 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I5I")
 SLOT_FRAME = (0x100DD9DC, 0x1005A02C)
+# header version 22 adds Menu visibility view 0xF1 (fw/wp2-stub/src/vis.rs)
+STUB_HEADER_V22 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I6I")
+VIS_VIEW_ID = 0xF1
 NOTE_SITES = (
     (0x100D7496, 0x100E58D0),  # the popup's open
     (0x100E595A, 0x100E08B8),  # its vibration
@@ -558,23 +561,24 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               10: STUB_HEADER_V10, 11: STUB_HEADER_V11, 12: STUB_HEADER_V12,
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
-              19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21}.get(version, STUB_HEADER)
+              19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21,
+              22: STUB_HEADER_V22}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
-        popup, buzz, shade, font_open, accent, scroll_bar, slot_frame = (*rest[5:], *(0,) * 36)[:36]
+        popup, buzz, shade, font_open, accent, scroll_bar, slot_frame, vis_proc = (*rest[5:], *(0,) * 37)[:37]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
-             slot_frame)
+             slot_frame, vis_proc)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 22) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 23) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -641,6 +645,8 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             VIEW_RECORD.pack_into(out, at, rec[0], refuse, 0, 0, *rec[4:])
     for view_id in (VIEW_ID, *PAGE_VIEWS):
         out += VIEW_RECORD.pack(view_name, view_proc, 0, 0, view_id, 0x102, 466, 466)
+    if vis_proc:
+        out += VIEW_RECORD.pack(view_name, vis_proc, 0, 0, VIS_VIEW_ID, 0x102, 466, 466)
     if len(out) - STUB_OFFSET > STUB_MAX:
         raise ValueError(f"stub and view table take {len(out) - STUB_OFFSET:#x} bytes; the limit is {STUB_MAX:#x}")
     for lit in VIEW_START_LITERALS:
