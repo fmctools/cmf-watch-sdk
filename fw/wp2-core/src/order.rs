@@ -4,8 +4,8 @@
 // The phone's order is a table of package name fields, NUL-padded as in the header; the first all-zero field ends the
 // list. It lives in the loader image behind ORDER_MAGIC: the phone patches it into the loader package and installs
 // that. The loader reads its own copy; the stub finds it in the loader package on NAND (`Scan`). The table has a
-// field per app slot of the loader's model (`Model::app_slots`): 16 on the Watch Pro 2 and in every loader before
-// stub 26, 24 on a Watch 3 Pro loader from stub 26 on. A table longer than ORDER_SHORT is followed by ORDER_END, so
+// field per app slot of the loader's model (`Model::app_slots`): 16 in every loader before stub 26 (29 on the Watch
+// Pro 2), 24 after. A table longer than ORDER_SHORT is followed by ORDER_END, so
 // a host (and the stub) can tell it from 16 fields followed by code.
 
 pub const ORDER_MAGIC: &[u8; 8] = b"WP2ORDER";

@@ -9,6 +9,10 @@ macro_rules! stock {
 
 #[cfg(target_os = "none")]
 mod app;
+#[cfg(all(target_os = "none", not(feature = "wp3")))]
+mod alarm;
+#[cfg(target_os = "none")]
+mod crash;
 #[cfg(target_os = "none")]
 mod display;
 #[cfg(target_os = "none")]
@@ -29,6 +33,7 @@ mod media;
 mod memory;
 #[cfg(target_os = "none")]
 mod music;
+mod clock;
 mod menu;
 #[cfg(target_os = "none")]
 mod motion;
@@ -53,7 +58,7 @@ mod view {
     use core::ffi::c_void;
     use core::ptr::addr_of_mut;
     use core::sync::atomic::Ordering;
-    use crate::plat::map_key; use wp2_core::events::{escape_due, Event, AOD, BUTTON, CROWN, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
+    use crate::plat::map_key; use wp2_core::events::{escape_due, Event, AOD, BUTTON, CROWN, SHORTCUT, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use wp2_core::pkg::{F_FACE, F_PAGE, F_WIDGET};
     use crate::plat::stock::KEY_BACK;
 
@@ -136,7 +141,20 @@ mod view {
     #[unsafe(link_section = ".entry")]
     pub extern "C" fn loader_main(view_id: u32, msg: u32, data: *mut c_void) -> i32 {
         match msg {
-            PRELOAD => ui::preload(view_id),
+            PRELOAD => {
+                #[cfg(not(feature = "wp3"))]
+                if let Some(slot) = crate::plat::view::page_slot(view_id) {
+                    let face = is_face(view_id);
+                    if !crate::crash::guard::allows(slot, face) {
+                        // the stock face from now on; a page stays refused until its app is updated or added again
+                        if face {
+                            set_face(None);
+                        }
+                        return -1;
+                    }
+                }
+                ui::preload(view_id)
+            }
             LAYOUT => {
                 let scr = ui::layout(data, input_cb, tick);
                 #[cfg(not(feature = "wp3"))]
@@ -184,6 +202,7 @@ mod view {
                 // the face app (view 16) sleeps into its own always-on face: the display keeps going (stub 27 aod)
                 let ambient = m.asleep && ambient(view_id, m);
                 crate::display::set_suspended(m.asleep && !ambient);
+                crate::display::set_ambient(ambient);
                 if ambient || core::mem::take(&mut m.ambient) {
                     to_app(Event { kind: AOD, delta: ambient as i16, ..Event::default() });
                 }
@@ -203,7 +222,10 @@ mod view {
             DELETE => {
                 swipe::clear();
                 app::stop_app();
+                #[cfg(not(feature = "wp3"))]
+                crate::crash::guard::disarm();
                 crate::display::set_suspended(false);
+                crate::display::set_ambient(false);
                 hold_face(false);
                 menu::lv::delete();
                 ui::delete();
@@ -359,9 +381,13 @@ mod view {
     // handler"), from a one-shot LVGL timer: it deletes this view at once, so this block's code and timer must not be
     // on the stack then. It reads no argument (the timer passes itself)
     fn back_later() {
+        later(crate::plat::HEAP_MODEL.view_pop)
+    }
+
+    // a stock function that takes no argument, once, from an LVGL timer
+    fn later(f: u32) {
         const REPEAT_COUNT: usize = 0x10; // lv_timer_t (docs/recon-lvgl.md)
-        let pop = crate::plat::HEAP_MODEL.view_pop;
-        let t = stock!(crate::plat::stock::LV_TIMER_CREATE, fn(u32, u32, *mut c_void) -> *mut u8)(pop, 0, core::ptr::null_mut());
+        let t = stock!(crate::plat::stock::LV_TIMER_CREATE, fn(u32, u32, *mut c_void) -> *mut u8)(f, 0, core::ptr::null_mut());
         if !t.is_null() {
             unsafe { (t.add(REPEAT_COUNT) as *mut i32).write(1) };
         }
@@ -376,7 +402,15 @@ mod view {
         }
         if m.pick {
             // ponytail: pops on every tap, a second tap before the pop writes again
-            set_double(m.entries.get(row).copied().flatten().as_ref());
+            use wp2_core::layout::{DOUBLE_ACTION, DOUBLE_ACTIONS};
+            let action = row.wrapping_sub(menu::PICK_OFF + 1);
+            match m.entries.get(row).copied().flatten() {
+                Some(e) => {
+                    let name = menu::name_text(&e);
+                    set_double(Some((e.slot, &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())])));
+                }
+                None => set_double(DOUBLE_ACTIONS.get(action).map(|&n| (DOUBLE_ACTION + action as u8, n))),
+            }
             return back_later();
         }
         let Some(entry) = m.entries.get(row).copied().flatten() else { return };
@@ -396,11 +430,18 @@ mod view {
         !app::running() || app::READY.load(Ordering::Acquire) || crate::display::active()
     }
 
+    #[cfg(not(feature = "wp3"))]
+    fn entry_name(m: &Menu, slot: u8) -> Option<([u8; 24], u8)> {
+        m.entries.iter().flatten().find(|e| e.slot == slot).map(|e| (e.name, e.len))
+    }
+
     // a tap on an app widget (stub card.rs) opened the view: start that slot as if its row was tapped; an
     // uninstalled slot leaves the menu
     fn launch_widget(m: &mut Menu) {
         use wp2_core::layout::{LAUNCH_BACK, LAUNCH_SHEET};
         let raw = core::mem::take(&mut crate::plat::stub_ram().launch);
+        // the bytes are the stub's from 36 on
+        let shortcut = crate::plat::stub_ram().version() >= 36 && core::mem::take(&mut crate::plat::stub_ram().shortcut) == 1;
         let want = raw & !(LAUNCH_BACK | LAUNCH_SHEET);
         m.back = raw & LAUNCH_BACK != 0;
         if want == wp2_core::layout::LAUNCH_SHELL {
@@ -418,7 +459,12 @@ mod view {
         }
         m.launched = row;
         match app::launch(want - 1) {
-            Ok(()) => show_app(true),
+            Ok(()) => {
+                show_app(true);
+                if shortcut {
+                    app::QUEUE.push(Event { kind: SHORTCUT, ..Event::default() });
+                }
+            }
             Err(code) => fail(row, code),
         }
     }
@@ -431,10 +477,33 @@ mod view {
             return;
         };
         m.launched = row;
+        #[cfg(not(feature = "wp3"))]
+        crate::crash::guard::arm();
         match app::launch(slot) {
             Ok(()) => show_app(true),
             Err(code) => fail(row, code),
         }
+    }
+
+    // The face or page app ended with an error: started again at once, and after the third time in a row the stock face
+    // comes back; a page shows the error and starts again when it is swiped in. True = done here.
+    #[cfg(not(feature = "wp3"))]
+    fn page_failed(m: &mut Menu) -> bool {
+        let Some(slot) = m.page else { return false };
+        if crate::crash::guard::retry() {
+            launch_page(m, slot);
+            return true;
+        }
+        if is_face(crate::display::view()) {
+            set_face(None);
+            later(crate::plat::stock::ENTER_CLOCK);
+        }
+        false
+    }
+
+    #[cfg(not(feature = "wp3"))]
+    fn is_face(view_id: u32) -> bool {
+        view_id == u32::from(wp2_core::cards::FACE_VIEW)
     }
 
     // LONG_PRESSED on a menu row: what the app declared (widget, page) on or off, delete, cancel
@@ -449,20 +518,23 @@ mod view {
     fn sheet(m: &mut Menu, row: usize) {
         use menu::{Glyph, SheetRow};
         let Some(entry) = m.entries.get(row).copied().flatten() else { return };
-        #[cfg(not(feature = "wp3"))] let cards = cards_now(); // no card list mapping on the Watch 3 Pro yet (M3)
         let at = |ask: u8| usize::from(ask) << 4 | row;
         let r = |glyph, title, state, on, ask| SheetRow { glyph, title, state, on, data: at(ask) };
         let mut b = [r(Glyph::None, b"", b"", false, 0); 5];
-        #[cfg_attr(feature = "wp3", allow(unused_mut))] let mut n = 0;
-        #[cfg(not(feature = "wp3"))] if entry.features & F_WIDGET != 0 {
-            let on = wp2_core::cards::has_widget(&cards, entry.slot);
-            b[n] = r(Glyph::Widget, b"Widget", if on { b"On the cards" } else { b"Add to the cards" }, on, ASK_WIDGET);
-            n += 1;
-        }
-        #[cfg(not(feature = "wp3"))] if entry.features & F_PAGE != 0 {
-            let on = wp2_core::cards::has_page(&cards, entry.slot);
-            b[n] = r(Glyph::Page, b"Page", if on { b"Next to the face" } else { b"Add next to the face" }, on, ASK_PAGE);
-            n += 1;
+        let mut n = 0;
+        if cards_here() {
+            use wp2_core::cards::{fmt, has_page, has_widget, stored};
+            let (f, c) = (fmt(crate::plat::HEAP_MODEL), stored(crate::plat::HEAP_MODEL));
+            if entry.features & F_WIDGET != 0 {
+                let on = has_widget(f, &c, entry.slot);
+                b[n] = r(Glyph::Widget, b"Widget", if on { b"On the cards" } else { b"Add to the cards" }, on, ASK_WIDGET);
+                n += 1;
+            }
+            if entry.features & F_PAGE != 0 {
+                let on = has_page(f, &c, entry.slot);
+                b[n] = r(Glyph::Page, b"Page", if on { b"Next to the face" } else { b"Add next to the face" }, on, ASK_PAGE);
+                n += 1;
+            }
         }
         #[cfg(not(feature = "wp3"))] if entry.features & F_FACE != 0 {
             let on = face_slot() == Some(entry.slot);
@@ -478,10 +550,6 @@ mod view {
         let m = st();
         let data = menu::lv::row_of(e);
         (m.answer, m.asked) = ((data >> 4) as u8, data & 0xF);
-    }
-
-    #[cfg(not(feature = "wp3"))] fn cards_now() -> wp2_core::cards::Cards {
-        unsafe { (crate::plat::stock::CARDS_STORE as *const wp2_core::cards::Cards).read_volatile() }
     }
 
     // the face app's view at SUSPEND with the AOD setting on (the stub's face presenter set StubRam aod, stub 27)
@@ -522,12 +590,13 @@ mod view {
         }
     }
 
-    // as the phone's 0x906D set: the settings copy, then store + lay out the cards again
-    #[cfg(not(feature = "wp3"))] fn edit_cards(f: impl FnOnce(&mut wp2_core::cards::Cards)) {
-        let mut c = cards_now();
-        f(&mut c);
-        unsafe { (crate::plat::stock::CARDS_STORE as *mut wp2_core::cards::Cards).write_volatile(c) };
-        stock!(crate::plat::stock::CARDS_SAVE, fn(u32, u32) -> u32)(0xE4, 0);
+    // The stub draws app widgets and has page views: every Watch Pro 2 stub the loader runs on; on the Watch 3 Pro
+    // from stub 32 (an older one has no widget 0x18 and no views 0x151.., so a card for them would show nothing)
+    fn cards_here() -> bool {
+        #[cfg(not(feature = "wp3"))]
+        return true;
+        #[cfg(feature = "wp3")]
+        return crate::plat::stub_ram().version() >= wp2_core::layout::STUB_WP3_CARDS;
     }
 
     // timer: the sheet's answer. Widget / page = the card list; delete = the stub's DELETE (package and data files)
@@ -539,12 +608,24 @@ mod view {
         }
         menu::lv::close_confirm();
         let Some(entry) = m.entries.get(m.asked).copied().flatten() else { return };
-        use crate::plat::fs; use wp2_core::layout; #[cfg(not(feature = "wp3"))] use wp2_core::cards;
+        use crate::plat::fs; use wp2_core::{cards, layout};
+        let model = crate::plat::HEAP_MODEL;
         match answer {
             // ponytail: a full list (8 cards) just leaves it as it is
-            #[cfg(not(feature = "wp3"))] ASK_WIDGET => return edit_cards(|c| drop(cards::toggle_widget(c, entry.slot))),
-            #[cfg(not(feature = "wp3"))] ASK_PAGE => return edit_cards(|c| drop(cards::toggle_page(c, entry.slot))),
-            ASK_FACE => return set_face((face_slot() != Some(entry.slot)).then_some(entry.slot)),
+            ASK_WIDGET if cards_here() => {
+                cards::edit(model, |f, c| cards::toggle_widget(f, c, entry.slot).is_ok());
+                return crate::cards_to_nor();
+            }
+            ASK_PAGE if cards_here() => {
+                #[cfg(not(feature = "wp3"))]
+                fs::unlink(crate::crash::guard::path(false)); // picked again: a new chance after a crash
+                cards::edit(model, |f, c| cards::toggle_page(f, c, entry.slot).is_ok());
+                return crate::cards_to_nor();
+            }
+            #[cfg(not(feature = "wp3"))] ASK_FACE => {
+                fs::unlink(crate::crash::guard::path(true));
+                return set_face((face_slot() != Some(entry.slot)).then_some(entry.slot));
+            }
             ASK_DELETE => {}
             _ => return,
         }
@@ -552,15 +633,17 @@ mod view {
         if double_slot() == Some(entry.slot) {
             set_double(None);
         }
-        #[cfg(not(feature = "wp3"))] let c = cards_now();
-        #[cfg(not(feature = "wp3"))] if cards::has_widget(&c, entry.slot) || cards::has_page(&c, entry.slot) {
-            edit_cards(|c| cards::forget(c, entry.slot));
+        if cards_here() {
+            cards::edit(model, |f, c| cards::forget(f, c, entry.slot));
+            crate::cards_to_nor();
         }
         fs::unlink(&layout::slot_path(entry.slot, false));
         fs::unlink(&layout::data_path(entry.slot, false));
         fs::unlink(&layout::data_path(entry.slot, true));
         fs::unlink(&layout::widget_path(entry.slot));
         fs::unlink(&layout::blob_path(entry.slot));
+        #[cfg(not(feature = "wp3"))]
+        crate::alarm::set(entry.slot, 0);
         if face_slot() == Some(entry.slot) {
             set_face(None);
         }
@@ -583,15 +666,15 @@ mod view {
         ok.then_some(b[0])
     }
 
-    fn set_double(e: Option<&menu::Entry>) {
+    // the byte (a slot or DOUBLE_ACTION + i) and the name for the Settings row; None = "Off"
+    fn set_double(pick: Option<(u8, &[u8])>) {
         use crate::plat::fs;
         fs::unlink(wp2_core::layout::DOUBLE_PATH);
         let mut f: fs::File = [0; 0x2C];
-        if let Some(e) = e.filter(|_| fs::open(&mut f, wp2_core::layout::DOUBLE_PATH, fs::WRITE | fs::CREATE) >= 0) {
-            let name = menu::name_text(e);
-            let len = name.iter().position(|&b| b == 0).unwrap_or(name.len()).min(24);
+        if let Some((byte, name)) = pick.filter(|_| fs::open(&mut f, wp2_core::layout::DOUBLE_PATH, fs::WRITE | fs::CREATE) >= 0) {
+            let len = name.len().min(24);
             let mut rec = [0u8; 26];
-            rec[0] = e.slot;
+            rec[0] = byte;
             rec[1..1 + len].copy_from_slice(&name[..len]);
             fs::write(&mut f, &rec[..len + 2]);
             fs::close(&mut f);
@@ -600,6 +683,8 @@ mod view {
 
     extern "C" fn tick(_timer: *mut c_void) {
         crate::lv::tick();
+        #[cfg(not(feature = "wp3"))]
+        crate::crash::guard::tick();
         let m = st();
         let root = crate::lv::root();
         let frame = if root.is_null() { ui::image() } else { root };
@@ -627,6 +712,11 @@ mod view {
         crate::audio::tick(app::running(), app::paused());
         crate::mic::tick(app::running(), app::paused());
         crate::music::tick();
+        #[cfg(not(feature = "wp3"))]
+        if let Some(slot) = crate::alarm::tick(|slot| entry_name(m, slot)).filter(|_| m.page.is_none()) {
+            crate::plat::stub_ram().launch = slot + 1;
+            launch_widget(m);
+        }
         hold_face(app::running() && m.page.is_none());
         if app::running() {
             let exited = app::exited();
@@ -640,6 +730,10 @@ mod view {
                 // a frame swiped out stays out until the pop draws the list; else it is back in place for the menu
                 if back && failed.is_none() { swipe::forget() } else { swipe::reset() }
                 app::stop_app();
+                #[cfg(not(feature = "wp3"))]
+                if failed.is_some() && page_failed(m) {
+                    return;
+                }
                 if let Some(code) = failed {
                     show_app(false);
                     fail(m.launched, code); // stays on the menu, which shows the error
@@ -665,7 +759,7 @@ mod view {
         }
         // read before the flush: a frame the app publishes after it waits for the next tick's
         let up = ready();
-        ui::flush(ui::PUBLISHED.swap(wp2_core::gfx::EMPTY, Ordering::Acquire));
+        ui::flush_published();
         // the stub slides this view in from the stock list once its first screen is in it (fw/wp2-stub/src/open.rs)
         if !m.ready_told && up {
             m.ready_told = true;
@@ -690,11 +784,11 @@ mod view {
         unsafe { (RETURN_CB as *mut u32).write_volatile(if on { 0 } else { RETURN_CLOCK }) };
     }
 
-    /// wp2_core::layout::apps_dir: the stub (28) keeps the app slots on Cinder's /NAND2: while it is mounted
+    /// wp2_core::layout::apps_dir: the stub (37) keeps the app slots on Ember's /NAND2: while it is mounted
     #[unsafe(no_mangle)]
     pub fn wp2_apps_nand2() -> bool {
         let ram = crate::plat::stub_ram();
-        !cfg!(feature = "wp3") && ram.version() >= wp2_core::layout::STUB_NAND2 && ram.apps_root == 1
+        !cfg!(feature = "wp3") && wp2_core::layout::has_volume(ram.version()) && ram.volume == wp2_core::layout::VOLUME_MOUNTED
     }
 
     #[panic_handler]
@@ -703,3 +797,15 @@ mod view {
         unsafe { core::arch::asm!("udf #0", options(noreturn)) }
     }
 }
+
+/// The card list to NOR now (Watch 3 Pro), as wfguard's boot writes type 1: `cards_save` only posts the save, and a
+/// hard reset before the next flush lost an Add widget or Add page (emulator). The card store sits in data_storage
+/// type 0 (docs/recon.md "Persistence"); runs on the loader's UI thread, as wfguard's write runs in ui_service.
+#[cfg(feature = "wp3")]
+fn cards_to_nor() {
+    let write: extern "C" fn(u32, i32) -> i32 = unsafe { core::mem::transmute(wp2_core::wfguard::WP3.storage_write as usize) };
+    write(0, -1);
+}
+
+#[cfg(not(feature = "wp3"))]
+fn cards_to_nor() {}

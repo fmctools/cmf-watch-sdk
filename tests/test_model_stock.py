@@ -244,7 +244,7 @@ class Verifier:
         self.check("view_rec_proc", m.view_rec_proc == 4 and word1 > 0,
                    f"{word1} stock records use word 1 with word 2 = 0, the stub's form")
         self.check("stock_view_id_max", max(ids) == m.stock_view_id_max, f"max stock id {max(ids):#x}")
-        stub = [m.menu_view, *range(m.page_view_base, m.page_view_base + 16)]
+        stub = [m.menu_view, *range(m.page_view_base, m.page_view_base + m.app_slots)]
         clash = sorted(set(stub) & set(ids))
         for f in ("menu_view", "page_view_base"):
             self.check(f, not clash, "clear of every stock view id" if not clash else f"collides {clash}")
@@ -340,7 +340,13 @@ class Verifier:
         while img.has(a + 4) and VBASE <= img.u32(a) < img.end:
             entries.append(img.u32(a))
             a += 4
-        if m.wgt_free_id is not None:
+        if m.wgt_reg_bound is not None:
+            # the patcher copies the table and appends the app widget as the next id, then raises the reader's
+            # bound by one (firmware.py add_stub_wp3): the stock table is full, the id is its length
+            self.check("wgt_free_id", m.wgt_free_id == len(entries), f"{len(entries)} stock entries")
+            bound = img.u16(m.wgt_reg_bound)
+            self.check("wgt_reg_bound", bound == 0x2800 | len(entries) - 1, f"reader starts `cmp r0, #{bound & 0xFF:#x}`")
+        elif m.wgt_free_id is not None:
             free = img.u32(m.wgt_reg + 4 * m.wgt_free_id)
             self.check("wgt_free_id", free == 0, f"entry {m.wgt_free_id:#x} is {free:#x}")
             self.check("wgt_reg", len(entries) > 8, f"{len(entries)} leading entries are pointers")
@@ -460,12 +466,17 @@ class Verifier:
 
         props = [f for f, c in m.fields.items() if c["kind"] == "prop"]
         for f in props:
+            if getattr(m, f) is None:
+                continue  # an Option prop this model doesn't have
             r = row(m, img, getattr(m, f))
             if r is None or not (r[0] or r[1]):
                 self.fail(f, f"no setter or getter: {r}")
             elif self.other is not None:
                 om, oimg = self.other
-                o = row(om, oimg, getattr(om, f))
+                o = None if getattr(om, f) is None else row(om, oimg, getattr(om, f))
+                if o is None and getattr(om, f) is None:
+                    self.unverified(f, f"row {r} exists; the other model has no {f}")
+                    continue
                 # the card blob's length changes by design (cards_bytes checks it)
                 same = o is not None and (o[:2] == r[:2] if f == "cards_prop" else o == r)
                 self.check(f, same, f"row {r} matches the other model's {o}")
@@ -622,7 +633,7 @@ class ModelJsonTest(unittest.TestCase):
         self.assertEqual(m.view_start_literals, list(fw.VIEW_START_LITERALS))
         self.assertEqual(m.view_end_literals, list(fw.VIEW_END_LITERALS))
         self.assertEqual(m.menu_view, fw.VIEW_ID)
-        self.assertEqual(range(m.page_view_base, m.page_view_base + 16), fw.PAGE_VIEWS)
+        self.assertEqual(range(m.page_view_base, m.page_view_base + m.app_slots), fw.PAGE_VIEWS)
         self.assertEqual((m.ble_call, m.read_payload), (fw.BLE_CALL, fw.STOCK_BLE_READ | 1))
         self.assertEqual((m.applist_hook_slot, m.applist_layout), (fw.APPLIST_LAYOUT, fw.STOCK_APPLIST_LAYOUT))
         self.assertEqual((m.wgt_reg, m.wgt_free_id), (fw.WGT_REG, fw.WGT_ID))

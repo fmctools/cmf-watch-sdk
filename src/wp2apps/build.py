@@ -7,11 +7,11 @@ import sys
 import tempfile
 import tomllib
 
-from . import firmware, paths
+from . import bitfont, emoji, firmware, paths
 
 ELF_DIR = paths.ROOT / "fw/target/thumbv7em-none-eabi/release"
 MODELS = {"wp2": (paths.FIRMWARE, paths.stock_app), "wp3": (paths.FIRMWARE_WP3, paths.stock_app_wp3)}
-KEYS = {"wp2": {"stub", "weak", "motor", "drop_views", "keep_widgets", "empty_res_e", "quiet_hog", "no_message_popup", "blob", "blob_at", "res_e", "nand2"},
+KEYS = {"wp2": {"stub", "weak", "motor", "emoji", "drop_views", "keep_widgets", "empty_res_e", "quiet_hog", "no_message_popup", "blob", "blob_at", "res_e", "fonts", "nand2"},
         "wp3": {"stub"}}
 
 
@@ -47,14 +47,19 @@ def build(folder: Path, ota: bool = False, version_code: int | None = None) -> l
         stub = out / f"{model}-stub.bin"
         subprocess.run(["llvm-objcopy", "-O", "binary", ELF_DIR / spec["stub"], stub], check=True)
         # res_e's own SDFS: its files by their names on the watch (/NAND:E/<name>)
-        res_e = firmware.sdfs({n: (paths.ROOT / f).read_bytes() for n, f in spec["res_e"].items()}) if "res_e" in spec else None
+        files = {n: (paths.ROOT / f).read_bytes() for n, f in spec.get("res_e", {}).items()}
+        if "fonts" in spec:  # the stock's text fonts with our letters
+            res, fonts = paths.stock_resources("res", "fonts")
+            files |= bitfont.merged(firmware.sdfs_files(res) | firmware.sdfs_files(fonts), paths.ROOT / spec["fonts"])
+        res_e = firmware.sdfs(files) if files else None
         if spec.get("nand2") and len(res_e or b"") > firmware.NAND2_RESERVE:
             raise ValueError(f"{name}: res_e is {len(res_e)} bytes, /NAND2: starts at {firmware.NAND2_RESERVE:#x}")
         if model == "wp3":
             app = firmware.patch_wp3(stock_app(), stub.read_bytes(), label=name)
         else:
+            font = emoji.build(emoji.from_sheet(paths.ROOT / spec["emoji"])) if "emoji" in spec else None
             app = firmware.patch(stock_app(), stub.read_bytes(), motor=spec.get("motor"), weak=spec.get("weak"),
-                                 label=name, drop_views=tuple(spec.get("drop_views", ())),
+                                 label=name, emoji=font, drop_views=tuple(spec.get("drop_views", ())),
                                  keep_widgets=tuple(spec["keep_widgets"]) if "keep_widgets" in spec else None,
                                  empty_res_e=spec.get("empty_res_e", False), quiet_hog=spec.get("quiet_hog", False),
                                  no_message_popup=spec.get("no_message_popup", False),

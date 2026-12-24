@@ -302,7 +302,7 @@ def abi_minor(image: bytes, elf: bytes) -> int:
 
 ORDER_MAGIC = b"WP2ORDER"
 # the table has a field per app slot of the loader's model (wp2-core order.rs): 16 in every loader before stub 26 and
-# on the Watch Pro 2; 24 in a Watch 3 Pro loader from stub 26, whose table ORDER_END follows
+# in a Watch Pro 2 loader before stub 29; 24 in later loaders, whose table ORDER_END follows
 ORDER_SHORT = 16
 ORDER_LONG = 24
 ORDER_END = b"ORDEREND"

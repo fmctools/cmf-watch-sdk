@@ -198,8 +198,10 @@ uv run --locked wp2apps install target/<name>.wp2app --address <UUID>
 - An app page behind the face (section "Page") holds the loader too, but from stub 6 on that is no `BUSY`: the loader
   and the page's app take the install while the page is not in view, keep running the old code, and the page loads
   the new loader and starts the new app the next time it comes into view (`behind_face`, `fw/wp2-stub/src/view.rs`,
-  `tests/test_page_install_e2e.py`). Nothing to remove first, no host change. A page in view is a foreground app:
-  `BUSY` as before. Stub 5 answers `BUSY` to both.
+  `tests/test_page_install_e2e.py`). Nothing to remove first, no host change. A page in view, or an app that is
+  the watch face on screen, takes the install from stub 38 on: the stock's upgrade screen (the percent, "Updating loader..." or "Updating app...")
+  covers it and the view starts again from the new files at the end (`fw/wp2-stub/src/update.rs`,
+  `tests/test_face_update_e2e.py`). Stubs 6..37 answer `BUSY` to those, stub 5 also to a page behind the face.
 - From stub 7 on `remove` of a page's app behind the face is no `BUSY` either: the stub takes the app's page and its
   widgets (`0x40` / slot + 1) off the cards, as "Remove page" / "Remove widget" on the watch, then deletes the package
   and its data. Storing the cards lays the face out again at once (as the phone's `0x906D` set does), which deletes
@@ -215,7 +217,8 @@ uv run --locked wp2apps install target/<name>.wp2app --address <UUID>
   lowercase letters, digits, `-` and `_` shows as a title (`word-guess` as "Word Guess"), the package name stays. A version over 99
   (every store app: 0.1.0 is 1000) isn't shown, the name takes its place. Rows come in the order the phone set, then the other
   apps in slot order (`docs/app-order.md`). 16 slots from stub 8, 8 before it (`docs/abi-1.4.md`, "16 app
-  slots"); 24 on a Watch 3 Pro from stub 26 ("24 app slots on the Watch 3 Pro"). If `main` returns a non-zero code, the row shows `Error <code>` for 2 s (`fw/wp2-loader/src/main.rs`, `fail`).
+  slots"); 24 on a Watch 3 Pro from stub 26 and on a Watch Pro 2 from stub 29 ("24 app slots on the Watch 3 Pro",
+  "… on the Watch Pro 2"). If `main` returns a non-zero code, the row shows `Error <code>` for 2 s (`fw/wp2-loader/src/main.rs`, `fail`).
 - Remove on the watch: a long press on the app's row asks "Delete" / "Cancel" with its name; Delete removes the
   package and its data (as `wp2apps remove`) and the list is built again (loader of 2026-11-14,
   `tests/test_menu_delete_e2e.py`).
@@ -275,7 +278,8 @@ fn rgb(r: u32, g: u32, b: u32) -> u16 {
 | Floats | compile to soft-float library calls (target is `eabi`, not `eabihf`): an `f32` multiply linked `__aeabi_fmul` and grew `.text` by ~600 B. No shipped app uses floats on the device; use integers and fixed point (`sin`/`cos` in Q14 in `agent-glow/src/glow.rs`) | build check in this guide's scratch |
 | Formatting | `core::fmt::Write` into a fixed buffer works (`Line` in `vibration-lab/src/main.rs`, `Buf` in `api-demo/src/main.rs`); it costs code size. herdr-agents formats digits by hand | |
 | Thread | one Zephyr thread at priority 14, the lowest preemptible (idle is 15): stock BLE, UI and sensors preempt the app, so a busy app does not freeze the watch, but it burns battery and starves `standby` | `fw/wp2-loader/src/app.rs`, `APP_PRIO` |
-| Panic | the SDK handler turns the motor off and exits with `-1` (menu: `Error -1`). A CPU fault is not caught | `sdk/cmf-wp2-app/src/lib.rs` |
+| Panic | the SDK handler turns the motor off and exits with `-1` (menu: `Error -1`) | `sdk/cmf-wp2-app/src/lib.rs` |
+| CPU fault | the loader ends the app and shows `Crashed`; the watch goes on. An older loader reboots the watch, and so does any loader when the app has broken stock memory first or hangs the watch | `fw/wp2-loader/src/crash.rs` |
 | ABI | an app built with this SDK needs a 1.1 loader; on a 1.0 loader `main` never runs and the menu shows `Error -2` | `__start` in `lib.rs` |
 
 ### Memory
@@ -317,8 +321,11 @@ the music tile (`Class::Music` creation
 fails), audio, mic, FILE and memory arenas (the full table: `docs/abi-1.4.md`, "Watch models"). Check for `-95` and
 leave the feature off the screen; an app with nothing to show without a model's calls declares its models instead:
 `app_features!(flags, cmf_wp2_app::MODEL_WP2)`, and `wp2apps install` and the loader refuse it on the other watch.
-`motor` uses the WP3 haptic driver. GPS (`gps`, `gps_fix`) works, tested in the emulator and on a real watch; the status bar with the GPS bars is not drawn on this model yet. Read-only storage inspection v1 uses the model-specific directory record size and mount checks. The app has no widget card or page entry on this model yet (the
-long-press sheet offers only Delete), and `time()` comes from the UTC clock plus the watch's zone, so
+`motor` uses the WP3 haptic driver. GPS (`gps`, `gps_fix`) works, tested in the emulator and on a real watch; the status bar with the GPS bars is not drawn on this model yet. Read-only storage inspection v1 uses the model-specific directory record size and mount checks. From stub 32 the app has a widget card and a page here
+as on the Watch Pro 2: long-press its row in the stock app list or the Apps menu for "Add widget" / "Add page"
+(an older stub's sheet offers only Delete); the card is 374x180, drawn from the same `.wgt` record. Its fonts have no
+degree sign at all, neither `°` nor `º`, so the stub draws a ring for each one in both the text and the columns card:
+write either there. A record the app writes while its card is on screen shows within a second. `time()` comes from the UTC clock plus the watch's zone, so
 `utc_offset_min` is a real offset; `millis` is 0. The LVGL font API resolves the WP3 32M system font on `/NAND:B`; other enumerated UI fonts remain on `/NAND:A`. This is the app-facing command used by `stock::font` and `Batch::font`. The loader's Apps menu already selects its WP3 font through a separate path; stock firmware UI and canvas-only drawing also use separate rendering paths. Font IDs and the app ABI are unchanged. Storage inspection is requested separately and is not required to launch an app.
 
 ### What is slow
@@ -438,7 +445,8 @@ have ~5 ms granularity (`next_event` in `fw/wp2-loader/src/app.rs`). Never spin 
 | Call | Returns | Notes |
 |---|---|---|
 | `now() -> u32` | ms since boot | Wraps after ~49.7 days: compare with `(a.wrapping_sub(b) as i32) >= 0`, as every example does |
-| `time() -> Option<Time>` (1.1) | local wall-clock time as the watch shows it | `None` if the RTC is unavailable. `Time { year, month 1–12, day, hour, minute, second, weekday (0 = Sunday), millis, utc_offset_min }`; `utc_offset_min` is `i16::MIN` when the phone never synced a zone |
+| `time() -> Option<Time>` (1.1) | local wall-clock time, hour 0–23 regardless of display format | `None` if the RTC is unavailable. `Time { year, month 1–12, day, hour, minute, second, weekday (0 = Sunday), millis, utc_offset_min }`; `utc_offset_min` is `i16::MIN` when the phone never synced a zone |
+| `hour_format() -> Option<HourFormat>` | [Watch display preference](hour-format.md) | `Some(Twelve)` or `Some(TwentyFour)`. Keep the app’s existing display default on `None` (older loader or unavailable preference). |
 
 ### Motor
 
@@ -494,6 +502,11 @@ One blob of at most `STORE_MAX = 4096` bytes per slot, in `/NAND:/wp2apps/<slot>
 | `accelerometer(on: bool) -> i32` | `0`, `-22` on an older loader | Hands the app the accelerometer the watch runs anyway, as `MOTION` events; same lifecycle as `heart_rate`. `docs/abi-1.4.md`, "Motion" |
 | `gyroscope(on: bool) -> i32` | `0`, `-95` (`E_UNSUPPORTED`) on a Watch Pro 2 (it has none), `-22` on an older loader | The same plus turning speed in `motion()`. Costs battery |
 | `motion() -> Option<Motion>` | the latest batch, `None` without either sensor or on an older loader | up to 5 `samples()` at 25 a second, oldest first: `accel` in mg, `gyro` in 0.1 °/s (`sdk/examples/motion-probe`) |
+| `steps() -> Option<Steps>` | `today` and `goal`, `None` on an older loader and on a Watch 3 Pro | Today's step count, read when called (once a minute is plenty). Personal data. `docs/abi-1.4.md`, "Steps" |
+| `alarm(delay_ms: u32) -> i32` | `0`; `-1` over 24 days; `-95` stub before 28, Watch 3 Pro; `-22` older loader | The app's one alarm, 0 = none. Wakes the watch, starts the app if it does not run, and gives it `ALARM`. Lost on a reboot. Example: `timer`. `docs/abi-1.4.md`, "Alarms" |
+| `app_widget(slot: u8) -> Option<AppWidget>` | `None`: no app there, older loader | Another app's widget card (name, caption, value), for a face or a page. `docs/abi-1.4.md`, "Other apps on a face" |
+| `open_app(slot: u8) -> i32` | `0`; `-1` not a face or page; `-95` Watch 3 Pro; `-22` older loader | Opens that app from a face or a page |
+| `notify(title: &str, text: &str) -> i32` | `0`; `-11` within 5 s of the last; `-22` empty title or older loader; `-95` Watch 3 Pro | A notification as the phone's: popup, vibration, an entry in the list. Covers the app (`PAUSE`) |
 | `keep_screen_on(on: bool)` | – | Records the wish; the next UI tick takes or drops the stock wake lock. Held only while the app runs and is not paused; dropped on pause, exit, crash, force stop and view delete; taken again on resume. Costs display power: hold it with a deadline (herdr-agents: 20 s after a buzz) |
 
 ### Widget (card left of the watch face)
@@ -521,7 +534,9 @@ and a white value, on the stock card grey in the system font. The app only store
   widget takes a row, two small ones (class 1 + class 0) share one; a third row is not shown.
 - From the host it is widget `0x40` with param `slot + 1` (`wp2apps list` shows the slot):
   `wp2apps cards set widgets:0x40/1,0x40/2 widgets:0x40/3 --hci-port P` (replaces the whole list). Param `0` is the
-  "Apps" tile that opens the menu.
+  "Apps" tile that opens the menu. On a Watch 3 Pro (stub 32) the widget is `0x18`, its params are 16-bit and the stock
+  list also holds `mapped:N` cards (type 3, a view through a stock table); `wp2apps cards` asks the stub which watch it
+  is, or takes `--model wp3`. Keep the `mapped:` cards when you set the list, or the stock cards are gone.
 - A tap on the tile starts the app through the loader, as a tap on its menu row does; leaving the app goes to the menu.
 - Examples: `hello` (colour), `vibration-lab` (the last preset), `hr-probe` (the last reading), `herdr-agents`
   (agent counts); `tests/test_app_widgets_e2e.py`.
@@ -541,13 +556,15 @@ weather-by-hour widget: one to four columns, each a caption, one of the app's ow
 | `widget_v2(rec: &[u8]) -> i32` | the raw v2 record (`docs/widget-push.md`), same codes |
 
 - `Column { caption, icon: Option<u8>, value }`: caption and value up to 9 bytes each, cut at a char boundary. Write
-  `°` as usual: the stock fonts have only `º` (U+00BA), and the stub draws `°` as that, as the stock widget does.
+  `°` as usual: the stock fonts have only `º` (U+00BA), and the stub draws `°` as that, as the stock widget does (on
+  the Watch 3 Pro, a ring).
 - Icons: 40×40 SVGs in `widget-icons/` next to `Cargo.toml` (`00-sun.svg`, `01-cloud.svg`, …); the index is the
   position in file name order. `scripts/build-app` renders them into the package's widget icon trailer
   (`docs/app-icons.md`). An index (0..15) the package does not have leaves that column without an icon; the card
   still shows caption and value, so keep them readable alone.
-- On `-22`, fall back to `widget(title, value)`. **Write `º` (U+00BA) there, not `°`:** the text card is drawn as
-  is, on every stub, and its font has no `°` (an emulator frame on stub 8 showed `21°` as `21`):
+- On `-22`, fall back to `widget(title, value)`. **Write `º` (U+00BA) there, not `°`:** on the Watch Pro 2 the text
+  card is drawn as is, on every stub, and its font has no `°` (an emulator frame on stub 8 showed `21°` as `21`); the
+  Watch 3 Pro draws a ring for either:
 
 ```rust
 let rc = api.widget_columns(&[
@@ -571,7 +588,9 @@ An app can also be a whole page of its own next to the watch face, a swipe away 
 - Declare it: `cmf_wp2_app::app_features!(cmf_wp2_app::WIDGET | cmf_wp2_app::PAGE);` (any mix of the two). Then a long
   press on its row in Apps → "Add page" puts it first left of the face ("Remove page" takes it away). One app at a
   time: adding another app's page replaces it (the loader runs one app).
-- The page is the stub view `0xF8 + slot`; from the host `wp2apps cards set view:0xF9 …` for slot 1.
+- The page is the stub view `0xF8 + slot`; from the host `wp2apps cards set view:0xF9 …` for slot 1. On a Watch 3 Pro
+  it is `0x151 + slot`, and the pager shows the card list from its last entry: the page is the last entry there, and
+  a new app widget card goes before it, so from the face it is the page, the app widgets, then the stock cards.
 - The app starts when the face (and with it the page) is laid out and stays running behind it. A swipe away gives
   `PAUSE`, back `RESUME` (as a stock popup does): draw nothing and run no motor in between.
 - `api.on_page() -> bool` tells the two apart, e.g. a compact screen on the page. On the page the crown press and the
@@ -590,7 +609,13 @@ An app can also be the watch face itself (stub 27, Cinder and FMC).
 - It runs as a page does, in the clock view (16): `api.on_page()` is `true`, the crown press and the button stay with
   the watch, swiping to the cards gives `PAUSE`, back `RESUME`. Every stock way home (the crown press, return to face,
   waking up) lands on it.
+- With an app page next to it (another app's, or its own) only the one on screen runs (stub 35): a swipe between them
+  stops one and starts the other from scratch, so keep state in the app's data. Until it has the focus, a page shows
+  black. Before stub 35 the page took the loader and the face stayed black.
 - Deleting the app gives the stock face back; so does a missing package or a loader that does not load.
+- A face that ends with an error starts again; the third time in a row within 65 s gives the stock face back. So does a
+  face that takes the watch down: once in its first 3 s, or three boots in a row before its 65th second. A page is not
+  started any more then, until its app is updated or "Page" is tapped again (`docs/recon.md`, "App crashes").
 - The selection is `/NAND:/wp2apps/face` (one byte, the slot), written by the loader's sheet.
 - A face shows the time itself: call `api.status_bar(false)`, or the loader's status-bar time sits over it.
 - Always-on display: with the watch's AOD setting on, screen-off keeps the panel lit and sends `AOD` (`delta` 1); the

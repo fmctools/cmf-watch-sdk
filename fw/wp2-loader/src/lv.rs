@@ -133,6 +133,14 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         return E_ARG;
     }
     let sl = unsafe { core::slice::from_raw_parts(buf, len) };
+    // Standalone read, before any LVGL work. Only this property is exposed.
+    if sl == [0x27, 0, 0, 0] {
+        return match crate::clock::twelve_hour() {
+            Some(true) => 12,
+            Some(false) => 24,
+            None => -95,
+        };
+    }
     if let Some(cmd) = crate::display::command(sl) {
         if cmd != crate::display::Command::Open {
             return crate::display::app_call(cmd, p as u32);
@@ -182,6 +190,14 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         crate::app::MOVES.store(on, Ordering::Release);
         return 0;
     }
+    #[cfg(not(feature = "wp3"))]
+    if let Some(r) = crate::alarm::request(sl) {
+        return r;
+    }
+    #[cfg(feature = "wp3")]
+    if matches!(sl.first(), Some(0x23 | 0x24)) {
+        return -95;
+    }
     // SENSOR (heart rate, GPS, motion) needs no LVGL: a canvas app sends it too, and it must not make the root
     if let Some((sensor, on)) = lvcmd::sensor(sl) {
         if sensor == wp2_core::gps::SENSOR_GPS {
@@ -230,6 +246,7 @@ fn submit_ui(p: usize, len: usize, display_open: bool) -> i32 {
     REQ_PTR.store(p as u32, Ordering::Relaxed);
     REQ_LEN.store(len as u32, Ordering::Relaxed);
     STATE.store(PENDING, Ordering::Release);
+    crate::display::wake_ui();
     while STATE.load(Ordering::Acquire) != DONE {
         // Suspend can stop the UI timer before it claims this request.
         if display_open
@@ -263,11 +280,38 @@ pub fn tick() {
         crate::svc::file(cmd, (buf.as_ptr() as *mut u8, buf.len()))
     } else if wp2_core::accent::request(buf).is_some() {
         crate::accent::execute(unsafe { core::slice::from_raw_parts_mut(buf.as_ptr() as *mut u8, buf.len()) })
+    } else if lvcmd::steps(buf) {
+        // the record lies in the app block (checked in submit): its payload is the app's to overwrite
+        steps(unsafe { (p as *mut u8).add(4) })
+    } else if let Some(slot) = lvcmd::app_widget(buf) {
+        crate::svc::app_widget(slot, unsafe { core::slice::from_raw_parts_mut((p as *mut u8).add(4), lvcmd::APP_WIDGET_LEN) })
+    } else if let Some(slot) = lvcmd::app_open(buf) {
+        crate::svc::app_open(slot)
     } else {
         run(buf)
     };
     RESULT.store(result, Ordering::Relaxed);
     STATE.store(DONE, Ordering::Release);
+}
+
+/// UI thread, as the stock steps tile: the getter does float arithmetic and logs nothing.
+fn steps(out: *mut u8) -> i32 {
+    #[cfg(feature = "wp3")]
+    {
+        let _ = out;
+        -95 // its totals block is not known yet
+    }
+    #[cfg(not(feature = "wp3"))]
+    {
+        use crate::plat::stock::{PROP_GOALS, PROP_TOTALS, TOTALS_LEN, UX2SYS_GET};
+        static mut TOTALS: [u32; TOTALS_LEN / 4] = [0; TOTALS_LEN / 4]; // not on the stock UI task's stack
+        let buf = &raw mut TOTALS as *mut u32;
+        for (i, prop) in [PROP_TOTALS, PROP_GOALS].into_iter().enumerate() {
+            stock!(UX2SYS_GET, fn(u32, *mut u32) -> i32)(prop, buf);
+            unsafe { core::ptr::copy_nonoverlapping(buf as *const u8, out.add(4 * i), 4) };
+        }
+        0
+    }
 }
 
 fn run(buf: &[u8]) -> i32 {
@@ -446,7 +490,7 @@ fn exec(r: &Rec) -> Result<(), i32> {
         }
         Rec::Style { h, prop, sel, value } => {
             let v = if u32::from(prop) == LV_STYLE_TEXT_FONT { s.fonts[value as usize].as_ptr() as u32 } else { value as u32 };
-            style(o(h), prop.into(), v, sel);
+            style(o(h), prop.into(), crate::accent::app_color(prop.into(), sel, v), sel);
         }
         Rec::Font { slot, font } => open_font(slot as usize, font as usize)?,
         Rec::Text { h, s: t } => stock!(LV_LABEL_SET_TEXT, fn(Obj, *const u8))(o(h), cstr(t, &mut tmp)),

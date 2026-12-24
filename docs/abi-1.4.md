@@ -434,7 +434,39 @@ can't be read back. So the stub answers its own release:
   that package there and the loader loading, the loader runs in view 16 as in a page (`StubRam::face_app`,
   `cards::page_or_face`), else every message goes to the stock presenter. A BLE `DELETE` of the face app removes the
   file. The stub's `aod` hook (`view.rs wp2_aod`) keeps the panel lit over the face app when the AOD setting is on;
-  the loader sends the app `AOD` (delta 1 at screen-off, 0 at wake). Emulator: `tests/test_face_app_e2e.py`.
+  the loader sends the app `AOD` (delta 1 at screen-off, 0 at wake). The stock stops the UI timer some ms after
+  screen-off, so in AOD every `present` and LVGL batch posts the loader's view a message that draws it (`display.rs`
+  `wake_ui`). Emulator: `tests/test_face_app_e2e.py`.
+- Stub 28 (no ABI bump): alarms for apps ("Alarms" below). No new patch site and no header change: `StubRam.alarm` is
+  the stub's function, 0 on the Watch 3 Pro. Order: the OTA, then the loader; each works with the other's old version
+  (`alarm` answers `-95`).
+- Stub 29 (no ABI bump): 24 slots on the Watch Pro 2 as well ("24 app slots on the Watch Pro 2" below).
+- Stub 30 (no ABI bump): built-in emoji (`docs/emoji.md`). Stub header version 14 adds `emoji_rom`. Order:
+  the OTA only.
+- The release after stub 32 (no ABI bump): emoji packs are gone. `0xFD` answers `BadRequest`, a pack left on the watch is
+  deleted at boot, and the loader's `emoji_read` reads the stock font only. Order: any.
+- Stub 31 (no ABI bump): an alert when the phone disconnects (a double buzz and a "Bluetooth" notification, not under
+  do-not-disturb), off until the `disconn-alert` example turns it on with its file `d_on`. Stub header version 15 adds
+  the three hooks of the stock's disconnect paths (`fw/wp2-stub/src/ble.rs`). Order: the OTA only.
+- Stub 32 (no ABI bump): widget cards and app pages on the Watch 3 Pro
+  (`docs/recon.md`, "Watch 3 Pro (1.0.1.77): widget cards and app pages"). The WP3 stub header is version 4 and
+  carries the app widget's `wgt_reg` entry (id `0x18`, the Watch Pro 2's is `0x40`); its page views are
+  `0x151 + slot`. PUSH answers on that model as on the Watch Pro 2 (it answered NoApp, 7, for every slot before), for
+  slots `0..23`; `StubRam` grows by `widget_generation`. The loader's long-press sheet offers "Add
+  widget" / "Add page" on a Watch 3 Pro only with stub 32 or later (`layout::STUB_WP3_CARDS`).
+- Stub 35 (no ABI bump, no header change): a face app and an app page side by side. The page's `PRELOAD` no longer
+  takes the loader from the face app (the face stayed black); of the two, the view that gets the focus loads it
+  (`wp2_core::cards::turn`). The Watch 3 Pro stub is unchanged. Order: the OTA only.
+- Stub 36 (no ABI bump): notifications (an archive and a vibration per app, "Notifications" below) and actions of the
+  double press ("Double press" below). Stub header version 18 adds `popup` and `buzz`, the `bl` sites `0x100D7496` and
+  `0x100E595A`. `StubRam` grows by `note_seen`, `note_slot` and `shortcut`. The Watch 3 Pro stub is unchanged. Order:
+  the OTA, then the loader; each works with the other's old version.
+- Stub 38 (no ABI bump, no header change; 37 is Ember's): `BEGIN` into the loader slot, or the slot of the running app,
+  is no longer `BUSY` while the loader runs a watch face app or an app page in view. The stock's upgrade screen covers
+  it with the percent until `END`, a failed write or 15 s without a frame from the host; its close restarts the view
+  from the new files (`fw/wp2-stub/src/update.rs`). The Apps menu and an app opened from it stay `BUSY`, and so does
+  `DELETE`. `StubRam` grows by `update_at`. Same frames, same statuses: hosts change nothing. The Watch 3 Pro stub is
+  unchanged. Order: the OTA only.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 
@@ -453,7 +485,8 @@ can't be read back. So the stub answers its own release:
   `0x6000` and `STUB_MAX` to `0x7000`. Stub 14 with Grid View is `0x5CE2` bytes (Cinder's `0x6212`, over the region):
   the region went to `0x8000` and `STUB_MAX` to `0x9000`. Stub 25 with the double press and the Settings row is
   `0x81BD` bytes for Cinder (over the region, the FMC one `0x6AA4`): the region went to `0xA000` and `STUB_MAX` to
-  `0xB000`.
+  `0xB000`. Stub 33 with Cinder's page dots is `0x9F1F` bytes (225 short of the region, and CI's compiler differs):
+  the region went to `0xC000` and `STUB_MAX` to `0xD000`.
   The phone's `0x906D` view card carries the id as `u16` LE: `02 00 07 01` is slot 15's page.
 - **Widgets.** `0x40` with `param_id = slot + 1`, so `1..16`.
 - **Loader.** Reads the stub's release from `StubRam.stub_version` behind `version_magic = "WPSV"` (stub 8 sets both
@@ -464,7 +497,7 @@ can't be read back. So the stub answers its own release:
   image: 16 × 128 KiB = 2 MiB, plus per slot `.dat` 4 KiB (+ `.new` 4 KiB during a save) and a 64 B `.wgt`, each
   at least one 2 KiB cluster, plus the loader (up to 128 KiB) and one `.tmp` during an install: ≈ 2.4 MiB with full-size
   apps, ≈ 4.4 MiB in the theoretical worst case. The emulator's `/NAND:` (Zephyr `statvfs` through the mount API
-  `+0x44`, `tests/test_slots16_e2e.py`) is a 9.75 MiB FAT, 2 KiB clusters: 9.69 MiB free with the loader, 9.19 MiB
+  `+0x44`, `tests/test_slots24_e2e.py`) is a 9.75 MiB FAT, 2 KiB clusters: 9.69 MiB free with the loader, 9.19 MiB
   after 15 × 33 KiB + 2 KiB apps. That is the emulator's NAND fixture; the real watch was not measured (read-only
   AT has no free-space query known to us), so check `statvfs` there before relying on it.
 - **RES heap.** The menu with 15 icons (27.7 KiB each) open: 4.6 MiB of `ResFbHeap` free, lowest ever 1.5 MiB
@@ -477,11 +510,11 @@ can't be read back. So the stub answers its own release:
 - **Which stub takes which slots.** From stub 26 the count is the model's (`Model::app_slots`, `wp2-core` model.rs):
   the Watch 3 Pro stub accepts app slots `0..23` in `INFO`, `BEGIN`, `DELETE` and `MSG`; the Watch Pro 2 stub stays at
   `0..15` and answers `BadRequest` (1) for `16..23`. The host reads the stub version and the model byte (`INFO` slot
-  `0xFE`; the Watch 3 Pro stub sends model 2): stub `>= 22` on model 2 → 24 slots, else the 16/8 rule above
-  (`install.slots`). Stub 21 on a Watch 3 Pro is 16. Slot numbers stay bytes; `0xFD`, `0xFE`, `0xFF` (emoji, stub,
+  `0xFE`; the Watch 3 Pro stub sends model 2): stub `>= 26` on model 2 → 24 slots, else the 16/8 rule above
+  (`install.slots`). Stub 21 on a Watch 3 Pro is 16. Slot numbers stay bytes; `0xFD`, `0xFE`, `0xFF` (the old emoji pack, stub,
   loader) keep their meaning and no code treats `16..23` as special.
 - **Files.** One character per slot, `layout::slot_name`: `0`..`9`, `A`..`F` for `0..15` as before, then `G H I J K
-  N O P` for `16..23` (`L` is the loader, `M` the emoji pack, `S` figOS's shell). Slots `0..15` keep their names, so nothing moves on the
+  N O P` for `16..23` (`L` is the loader, `M` the old emoji pack, `S` figOS's shell). Slots `0..15` keep their names, so nothing moves on the
   OTA.
 - **No pages, no widgets, no `PUSH` on the Watch 3 Pro** (milestone M3), so the 8 new slots add no view ids, no
   `wgt_reg` params and no `StubRam` bytes: `push_at` stays 16 entries (the Watch Pro 2's), and `StubRam` keeps its
@@ -492,6 +525,25 @@ can't be read back. So the stub answers its own release:
 - **App order.** The Watch 3 Pro loader's `WP2ORDER` table has 24 fields followed by `ORDER_END` (`docs/app-order.md`).
 - **Order of updates.** The loader first (it runs on stub 25 with 16 slots), then the OTA (stub 26). Until the OTA the
   phone sees 16 slots. Downgrading the stub leaves `G.pkg`..`P.pkg` on NAND unseen: remove them first.
+
+## 24 app slots on the Watch Pro 2 (stub 29, no ABI bump)
+
+- **Which stub takes which slots.** Each model has its first 24-slot stub (`Model::slots_stub`): 26 on the Watch 3
+  Pro, 29 on the Watch Pro 2. From stub 29 the Watch Pro 2 stub accepts `0..23` in `INFO`, `BEGIN`, `DELETE`, `MSG`
+  and `PUSH`; stub 8..28 on it stays at `0..15`. The host rule (`install.slots`): stub `>= 29` with no model byte (the
+  Watch Pro 2 stub sends none) → 24.
+- **Files.** As on the Watch 3 Pro: `G H I J K N O P` for `16..23` (`layout::slot_name`).
+- **Pages.** View `0xF8 + slot`, now `0xF8..0x10F`: `wp2apps firmware` adds 25 table entries (the menu and 24 pages).
+  The stock view ids end at `0xED`. Msgbox ids are a separate space (msgbox 252 and 262 have shared ids with pages 4
+  and 14 since stub 8), and the loader takes its wake lock with the menu's id only, so `0x108..0x10F` need no more.
+  The app widget's param is `slot + 1` (1..24), and a page card `0xF8 + slot`.
+- **`PUSH`.** `StubRam::push_at` keeps its 16 entries and place; slots `16..23` use `push_at_hi`, appended at the end of
+  `StubRam`, so no field moves for a loader built against an older stub.
+- **Loader.** The Watch Pro 2 loader has 24 menu rows and a 24-field `WP2ORDER` table followed by `ORDER_END`
+  (`docs/app-order.md`). On stub 8..26 it lists 16 (`StubRam::slots`).
+- **Order of updates.** The loader first, then the OTA (stub 29). An older loader on stub 29 lists 16: apps in
+  `16..23` stay out of its Apps menu (the stock list, the cards and the pages show them). Downgrading the stub leaves
+  `G.pkg`..`P.pkg` unseen: remove them first.
 
 ## Bitmap blit (loader of 2026-11-27, no ABI bump)
 
@@ -553,8 +605,8 @@ byte); 2 write (replaces), 3 append, `rest`
 
 ## Emoji (loader 6, no ABI bump)
 
-`Api::emoji_read(skip, buf)` reads the emoji font the stock notifications draw from byte `skip`: the installed emoji
-pack (`/NAND:/wp2apps/M.pkg`, [emoji.md](emoji.md)) or else the stock `/NAND:C/emoji28.font` (52 emoji). FILE `cmd` 5 with the name `emoji`; `-22` on an older loader.
+`Api::emoji_read(skip, buf)` reads the stock emoji font `/NAND:C/emoji28.font` (52 emoji, not the firmware's built-in ones,
+[emoji.md](emoji.md)) from byte `skip`. FILE `cmd` 5 with the name `emoji`; `-22` on an older loader.
 `cmf_wp2_ui` draws them in text and offers an emoji keyboard.
 
 ## Audio (loader of 2026-11-21, no ABI bump)
@@ -598,8 +650,9 @@ Wire format: AUDIO `cmd` 6 MIC OPEN, 7 MIC READ `[ptr u32, len u32]`, 8 MIC CLOS
 
 ## Status bar (loader 7, no ABI bump)
 
-The loader draws a top line over every app, as the stock workouts do: the time (12-hour, once the phone set the
-clock) and, while the app holds the GPS, its strength in three bars. LVGL objects over the app's image or LVGL root
+On WP2 the loader draws a top line over apps once the phone sets the clock. It follows the watch's hour
+format, omits AM/PM and falls back to the original 12-hour display if the preference is unavailable.
+While the app holds the GPS the bar also shows signal strength. LVGL objects over the app's image or LVGL root
 (`fw/wp2-loader/src/status.rs`): the app's pixels are never touched and touches go through. It sits centred at
 y = 4, about 72 px wide; apps keep their titles clear of it. Refreshed every 500 ms.
 
@@ -714,6 +767,79 @@ SDK: `Api::accelerometer(on) -> i32`, `Api::gyroscope(on) -> i32`, `Api::motion(
 
 `0`, `-1` while the app holds neither sensor, `-11` with no batch yet.
 
+## Steps (loader of 2026-12-22, no ABI bump)
+
+SDK: `Api::steps() -> Option<Steps>` (`today`, `goal`), read when called. Proof: `tests/test_hr_e2e.py` `test_steps`
+(emulator, a synthetic count); not yet on hardware. Stock side: `docs/recon.md`, "Steps".
+
+STEPS record `[0x22, 8, 0, 0, <8 bytes>]`, alone in a batch, in the app block; the loader overwrites the payload with
+today's steps and the goal (u32 LE each). It runs on the UI thread, as the stock steps tile does: the stock getter adds up
+the counter with floats. So a call waits for the UI tick, and for the wake while the panel is dark (not in the face app's
+always-on display). `0`; `-95` on the Watch 3 Pro (its block is not known yet); `-22` on an older loader. Steps are personal
+data: apps do not log them.
+
+## Alarms (stub 28, loader of 2026-12-22, no ABI bump)
+
+SDK: `Api::alarm(delay_ms) -> i32`, `Api::notify(title, text) -> i32`, event `ALARM` (15). Example: `sdk/examples/timer`.
+Proof: `tests/test_alarm_e2e.py` (emulator; its 8 Hz alarm never interrupts, so the test calls the driver's callback);
+not yet on hardware, deep sleep above all. Stock side: `docs/recon.md`, "Period tasks".
+
+- ALARM record `[0x23, 4, 0, 0, <delay ms, u32 LE>]`, alone in a batch, answered on the app thread. One alarm per slot,
+  at most 24 days ahead; a new one replaces it, 0 drops it. `0`; `-1` too long; `-95` a stub before 28 or the Watch 3
+  Pro; `-22` an older loader.
+- The stub keeps the time in RAM (`StubRam.alarms`), so it outlives the app and the loader but **not a reboot**: an app
+  that must not lose one saves the time with `save` and sets it again when it is opened (`timer` does).
+- Due: the screen goes on for 5 s (longer: `keep_screen_on`). The app runs (in front, as the face or as the page shown):
+  it gets `ALARM`. Nothing runs, or a page is behind the face: view `0xF0` opens with the app, `ALARM` is its first
+  event. Another app runs: it stays, a notification with the timer app's name covers it, and the app gets `ALARM` when it is
+  opened next. A paused app gets it after `RESUME`.
+- Deleting the app drops its alarm. Do-not-disturb does not hold an alarm back, as with the stock's.
+- NOTIFY record `[0x24, n, 0, 0, <title length>, <title>, <text>]`: title 1..=59 B, text up to 180 B, UTF-8. Goes into
+  the stock's message list with the popup of a phone message (vibration unless do-not-disturb); it covers the app
+  (`PAUSE`). `0`; `-11` within 5 s of the last one; `-22` malformed or an older loader; `-95` on the Watch 3 Pro.
+
+## Notifications (stub 36, Watch Pro 2, no ABI bump)
+
+The stock keeps the last ten messages in RAM. An app that writes the file `ncfg` (`Api::file_write`) has the stub do
+more; the example is `sdk/examples/inbox`. One app at a time: the first slot with the file. The formats are in
+`fw/wp2-core/src/notes.rs`.
+
+- `ncfg`: `'N', flags, 0, 0`, then up to 32 rules of 12 bytes: `type u8, 0, on u16, off u16, count u16, gap u16,
+  total u16` (ms, LE).
+  - flags bit 0: the archive is on.
+  - A rule replaces the stock's buzz for messages of that app type (`docs/recon-cinder-stage3.md`, "App types"; `0xFF`
+    is every app the stock has no type for): `count` pulses of `on` ms with `off` between them, again after `gap`,
+    until `total`. `total` 0 = no buzz. Out of range (`on` 20..2000, `off` and `gap` from 20, `count` 1..20, `total` up
+    to 10 s) = the stock's buzz. The strength is the user's Haptic level; do-not-disturb stays silent.
+- `nlog`: the archive, a ring of 512 records of 256 bytes (128 KiB when full). Record `(seq - 1) % 512` is `seq` u32
+  LE from 1, then the stock's list entry: at `+5` the app type, `+8` the time u32 (seconds, local), `+12` the title and
+  `+72` the text, both UTF-8 and NUL-terminated. The newest record is where `seq` stops rising (`notes::newest`, ten
+  reads). A message is written when its popup opens, or at the next screen wake if none did (eco mode).
+
+Both are the app's own files: they never leave the watch, and deleting the app deletes them. `Api::file_delete` clears
+the archive. The loader keeps the last file it read open, so read another one (`ncfg`) before looking for new records.
+
+## Double press (stub 36, next loader, Watch Pro 2, no ABI bump)
+
+- Settings, "Double press" offers actions after "Off": Flashlight, Play / Pause, Do not disturb, Find my phone
+  (`layout::DOUBLE_ACTIONS`). `dbl.cfg`'s first byte is then `0x80 + i` in place of a slot; the stub does the action
+  itself (`fw/wp2-stub/src/key.rs`). The two without a screen answer with a buzz: one pulse, two for do-not-disturb off.
+- An app started by a double press gets `SHORTCUT` (16) as its first event. An app with one main action can do it at
+  once.
+
+## Other apps on a face (next loader, no ABI bump)
+
+For a watch face or a page that shows other apps' values.
+
+- `Api::app_widget(slot) -> Option<AppWidget>`: what the app in `slot` (0..24) last put on its widget card: `name()`, the
+  package name, and `value()`, (caption, value). Read from NAND at the call: once a minute, not per frame. The value is
+  as old as the app's last run or the phone's last PUSH. Store the name, not the slot: a reinstall moves it.
+- `Api::open_app(slot)`: opens that app, as a tap on its widget card does. Only from a face or a page (`-1`); `-95` on the
+  Watch 3 Pro. The crown goes back to the face.
+- Wire: `[0x25, 153, 0, 0]` with 153 payload bytes, the first one the slot; the loader overwrites them with the name (24
+  bytes, NUL-padded), the record's length and the record (`docs/widget-push.md`); `-2` no app there. `[0x26, 1, 0, 0,
+  slot]` opens. `-22` on an older loader.
+
 ## The back swipe off (SDK only)
 
 `BUTTON`'s `x` tells the crown press (0) from the right swipe (`FROM_SWIPE`, 1). An app that owns back can call
@@ -769,6 +895,8 @@ for it and leaves the feature off its screen.
 | Call | Watch Pro 2 | Watch 3 Pro |
 |---|---|---|
 | `gyroscope` | `-95` (no gyroscope) | yes |
+| `steps` | yes | `-95` |
+| `alarm`, `notify` | yes | `-95` |
 | `Class::Music` (the music tile) | yes | `-95` |
 | AUDIO, MIC | yes | `-95` |
 | FILE (`file_read`, `file_write`, `file_delete`, `emoji_read`) | yes | `-95` |
@@ -807,3 +935,10 @@ the call.
 
 Proof: `tests/test_models_e2e.py` (a Watch 3 Pro-only `hello` does not start on the Watch Pro 2 emulator),
 `tests/test_install.py`, `tests/test_package.py`, `wp2-core` `pkg::tests::model_record`.
+
+## Hour format
+
+A standalone `lv_submit` record `[0x27, 0, 0, 0]` reads the current preference. It returns 12 or 24, or
+-95 for an unavailable or unknown preference. It cannot be combined with drawing records. The SDK maps
+all other responses to `None`. The time structure and the API table are unchanged.
+See [Native hour format](hour-format.md) for examples and compatibility.

@@ -7,6 +7,7 @@ out = "target"
 [wp2]
 stub = "fmc-wp2-stub"  # firmwares/fmc/wp2-stub
 weak = 350             # Settings > Vibration: "Weak" at 35 %
+emoji = "fw/emoji/twemoji.png"  # built-in emoji (docs/emoji.md)
 
 [wp3]
 stub = "fmc-wp3-stub"  # firmwares/fmc/wp3-stub: the face guard, app rows and an Apps entry, the stub view

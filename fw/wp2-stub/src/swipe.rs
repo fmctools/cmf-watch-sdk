@@ -114,7 +114,8 @@ fn move_to(ram: &mut wp2_core::layout::StubRam, x: i32) {
 extern "C" fn scroll(dev: *mut u8) {
     let ram = stub_ram();
     if State::from(ram.swipe_state) != State::Drag {
-        return stock!(STOCK_SCROLL, fn(*mut u8) -> ())(dev);
+        stock!(STOCK_SCROLL, fn(*mut u8) -> ())(dev);
+        return crate::dots::prepare();
     }
     let x = offset(ram.swipe_start as i32, rd16(dev, ACT_X) as i32);
     ram.swipe_x = x as i16;

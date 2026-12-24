@@ -13,6 +13,28 @@ pub mod memory;
 
 pub use display::{Display, DisplayError, Frame};
 
+/// The watch's time-of-day display preference. Time fields stay in 24-hour units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HourFormat {
+    Twelve,
+    TwentyFour,
+}
+
+impl Api {
+    /// Read on open or resume. Older loaders and unknown values return None.
+    pub fn hour_format(&self) -> Option<HourFormat> {
+        static QUERY: [u8; 4] = [0x27, 0, 0, 0];
+        if self.abi_minor < 2 {
+            return None;
+        }
+        match (self.lv_submit)(QUERY.as_ptr(), QUERY.len()) {
+            12 => Some(HourFormat::Twelve),
+            24 => Some(HourFormat::TwentyFour),
+            _ => None,
+        }
+    }
+}
+
 pub const ABI: u16 = 1;
 pub const ABI_MINOR: u16 = 3;
 /// The package header's `abi_minor`: `wp2apps pack` reads this symbol from the ELF.
@@ -51,6 +73,11 @@ pub const MOTION: u8 = 13;
 /// once a minute), 0 the watch woke up (the full screen again). No other app gets it; without AOD the face app only
 /// stops being shown while the screen is dark.
 pub const AOD: u8 = 14;
+/// The app's [`Api::alarm`] is due. An app that did not run is started for it and gets this first.
+pub const ALARM: u8 = 15;
+/// The crown's double press started the app (Settings, "Double press"; stub 36): its first event. An app with one
+/// main action does it at once, e.g. runs the favourite scene.
+pub const SHORTCUT: u8 = 16;
 /// `BUTTON`'s `x`: 0 the crown press, 1 the back swipe (loader 3 on; before, both 0).
 pub const FROM_SWIPE: i16 = 1;
 
@@ -96,6 +123,14 @@ pub static MOVES_ON: &[u8] = &[0x20, 1, 0, 0, 1];
 pub static MOVES_OFF: &[u8] = &[0x20, 1, 0, 0, 0];
 #[doc(hidden)]
 pub const GPS_FIX_LEN: usize = 20;
+
+/// Today's steps as the watch counts them. Personal data: do not log it or send it unasked.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Steps {
+    pub today: u32,
+    /// The daily goal, the stock steps ring's.
+    pub goal: u32,
+}
 
 /// The latest GPS fix as the watch parsed it (docs/abi-1.4.md, "GPS"). Personal data: show it, record it on the
 /// watch if the user asked for that, but never log it or send it unasked.
@@ -488,6 +523,79 @@ impl Api {
         self.motion_sensor(if on { GYRO_ON } else { GYRO_OFF })
     }
 
+    /// Today's steps and the goal, read when called: the watch counts them anyway, so it costs nothing to ask once a
+    /// minute. `None` on a loader older than 2026-12-22 and on the Watch 3 Pro.
+    pub fn steps(&self) -> Option<Steps> {
+        if self.abi_minor < 2 {
+            return None;
+        }
+        static mut BUF: [u8; 12] = [0; 12];
+        let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+        buf[..4].copy_from_slice(&[0x22, 8, 0, 0]);
+        if (self.lv_submit)(buf.as_ptr(), buf.len()) != 0 {
+            return None;
+        }
+        let b = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(BUF)) };
+        let u = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+        Some(Steps { today: u(4), goal: u(8) })
+    }
+
+    /// Sets the app's one alarm `delay_ms` from now (at most 24 days), 0 = none; a new one replaces it. The watch wakes
+    /// for it, also from deep sleep, lights the screen for 5 s and gives the app an [`ALARM`] event; an app that does
+    /// not run is started. While another app runs, that one stays and a notification names this app, which gets the
+    /// event when it is opened. Kept in RAM: a reboot loses it. `0`; `-1` too long; `-95` an older stub (before 28) or
+    /// the Watch 3 Pro; `-22` an older loader.
+    pub fn alarm(&self, delay_ms: u32) -> i32 {
+        let b = delay_ms.to_le_bytes();
+        self.record(&[0x23, 4, 0, 0, b[0], b[1], b[2], b[3]])
+    }
+
+    /// A notification like the phone's: popup, vibration (not under do-not-disturb) and an entry in the watch's list.
+    /// `title` 1..=59 bytes, `text` at most 180, both cut to whole characters. It covers the app, which gets PAUSE.
+    /// `0`; `-11` within 5 s of the last one; `-22` an empty title or an older loader; `-95` on the Watch 3 Pro.
+    pub fn notify(&self, title: &str, text: &str) -> i32 {
+        let (title, text) = (&title[..title.floor_char_boundary(59)], &text[..text.floor_char_boundary(180)]);
+        let n = 5 + title.len();
+        let mut rec = [0u8; 5 + 59 + 180];
+        rec[..5].copy_from_slice(&[0x24, (1 + title.len() + text.len()) as u8, 0, 0, title.len() as u8]);
+        rec[5..n].copy_from_slice(title.as_bytes());
+        rec[n..n + text.len()].copy_from_slice(text.as_bytes());
+        self.record(&rec[..n + text.len()])
+    }
+
+    /// What the app in `slot` (0..24) shows on its widget card, for a watch face or a page that shows other apps'
+    /// values: read from NAND when called, so once a minute at most. `None`: no app there, or an older loader.
+    pub fn app_widget(&self, slot: u8) -> Option<AppWidget> {
+        if self.abi_minor < 2 {
+            return None;
+        }
+        static mut BUF: [u8; 4 + APP_WIDGET_LEN] = [0; 4 + APP_WIDGET_LEN];
+        let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+        buf[..5].copy_from_slice(&[0x25, APP_WIDGET_LEN as u8, 0, 0, slot]);
+        if (self.lv_submit)(buf.as_ptr(), buf.len()) != 0 {
+            return None;
+        }
+        let b = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(BUF)) };
+        Some(AppWidget { slot, raw: b[4..].try_into().unwrap() })
+    }
+
+    /// From a watch face or a page: opens the app in `slot`, as a tap on its widget card does. This app is paused
+    /// or ended by it. `0`; `-1` when this app is neither; `-95` on the Watch 3 Pro; `-22` an older loader.
+    pub fn open_app(&self, slot: u8) -> i32 {
+        self.record(&[0x26, 1, 0, 0, slot])
+    }
+
+    // the loader takes records from the app block only, and the stack is not in it
+    fn record(&self, r: &[u8]) -> i32 {
+        if self.abi_minor < 2 {
+            return -22;
+        }
+        static mut BUF: [u8; 244] = [0; 244];
+        let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+        buf[..r.len()].copy_from_slice(r);
+        (self.lv_submit)(buf.as_ptr(), r.len())
+    }
+
     fn motion_sensor(&self, r: &'static [u8]) -> i32 {
         if self.abi_minor < 2 {
             return -22;
@@ -730,6 +838,40 @@ fn put(out: &mut [u8], s: &str) {
         n -= 1;
     }
     out[..n].copy_from_slice(&s.as_bytes()[..n]);
+}
+
+const APP_WIDGET_LEN: usize = 24 + 1 + 128;
+
+/// [`Api::app_widget`]'s answer.
+#[derive(Clone, Copy)]
+pub struct AppWidget {
+    pub slot: u8,
+    // the package name (24 bytes), the record's length, the record (docs/widget-push.md)
+    raw: [u8; APP_WIDGET_LEN],
+}
+
+impl AppWidget {
+    /// The package name, e.g. `ha-remote`: what to store for "this app" (the slot changes with a reinstall).
+    pub fn name(&self) -> &str {
+        text(&self.raw[..24])
+    }
+
+    /// (caption, value) of the card: title and value of a text card, the first column of a columns card, both empty
+    /// before the app's first record.
+    pub fn value(&self) -> (&str, &str) {
+        let rec = &self.raw[25..25 + usize::from(self.raw[24]).min(128)];
+        match rec {
+            [0xFF, 0, f @ ..] if f.len() == 64 => (text(&f[..24]), text(&f[24..])),
+            [0xFF, 1, _, f @ ..] if f.len() >= 21 => (text(&f[..10]), text(&f[11..21])),
+            [first, ..] if *first != 0xFF && rec.len() == 64 => (text(&rec[..24]), text(&rec[24..])),
+            _ => ("", ""),
+        }
+    }
+}
+
+// up to the first NUL; "" for what is not UTF-8
+fn text(b: &[u8]) -> &str {
+    core::str::from_utf8(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]).unwrap_or("")
 }
 
 /// FILE batches (lv_submit op 0x16): one static buffer in the app block; a read comes back in it.
@@ -1127,6 +1269,27 @@ mod tests {
     extern "C" fn sensor(buf: *const u8, len: usize) -> i32 {
         let r = unsafe { core::slice::from_raw_parts(buf, len) };
         r[5] as i32 + 10
+    }
+
+    #[test]
+    fn native_hour_format() {
+        let api = table(ABI, ABI_MINOR);
+        macro_rules! check {
+            ($rc:expr, $expected:expr) => {{
+                extern "C" fn reply(p: *const u8, n: usize) -> i32 {
+                    if unsafe { core::slice::from_raw_parts(p, n) } == [0x27, 0, 0, 0] { $rc } else { 99 }
+                }
+                api.lv_submit = reply;
+                assert_eq!(api.hour_format(), $expected);
+            }};
+        }
+        check!(-22, None);
+        check!(-95, None);
+        check!(0, None);
+        check!(12, Some(HourFormat::Twelve));
+        check!(24, Some(HourFormat::TwentyFour));
+        api.abi_minor = 1;
+        assert_eq!(api.hour_format(), None);
     }
 
     #[test]

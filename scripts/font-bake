@@ -1,0 +1,147 @@
+#!/usr/bin/env -S uv run --locked --with freetype-py python
+"""scripts/font-bake FIGOS GOOGLESANS: Ember's letters and icons, from a figOS checkout (components/figos: Google Sans
+Flex, SIL OFL 1.1, and the Material Symbols of fig_icons.h, Apache-2.0) and Google Sans for the scripts Flex has not
+(OFL 1.1, github.com/google/fonts ofl/googlesans/GoogleSans[GRAD,opsz,wght].ttf). Writes
+- fw/fonts/*.font: the letters `wp2apps build` puts into the stock's text fonts (src/wp2apps/bitfont.py);
+- fw/wp2-stub/src/font/*.a4 and tables.rs: the quick settings' own (font.rs), in LVGL 8.3's fmt_txt layout."""
+from pathlib import Path
+import re
+import struct
+import sys
+
+import freetype
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from wp2apps import bitfont  # noqa: E402
+
+OUT = ROOT / "fw/wp2-stub/src/font"
+FONTS = ROOT / "fw/fonts"
+FIGOS, SANS = Path(sys.argv[1]) / "components/figos", sys.argv[2]
+# size (px an em) -> instance (weight, width, optical size), extra px between letters: figOS's own type scale
+TEXT = {18: ("w500-wd104-op10", 0), 24: ("w500-wd110-op12", 0.8), 28: ("w550-wd110-op14", 0.8),
+        30: ("w500-wd110-op15", 0.6), 32: ("w550-wd110-op16", 0.6), 34: ("w500-wd110-op18", 0.4),
+        36: ("w500-wd110-op18", 0.4), 44: ("w500-wd110-op40", 0), 48: ("w500-wd110-op40", 0)}
+SHADE = (24, 28, 32)  # the quick settings' sizes
+CODES = range(0x20, 0x7F)
+# Latin, Greek, Cyrillic, Hebrew, Thai, Vietnamese, punctuation, currencies, No., TM; what neither font has is skipped.
+# Arabic and Devanagari need shaping (the stock's files have the joined forms at their own codes) and stay the stock's
+ALL = [*CODES, *range(0xA0, 0x250), *range(0x370, 0x530), *range(0x591, 0x5F5), *range(0xE01, 0xE5C),
+       *range(0x1E00, 0x1F00), *range(0x2010, 0x2016), *range(0x2018, 0x2023), 0x2026, 0x2030, 0x2039, 0x203A,
+       *range(0x20A0, 0x20C0), 0x2116, 0x2122]
+SANS_WEIGHT, SANS_STRETCH = 550, 1.06  # Google Sans beside Flex at width 110: its strokes, most of its width
+ICONS = ["LIGHT_MODE", "LIGHTBULB", "DO_NOT_DISTURB", "SMARTPHONE", "WATCH", "SETTINGS"]  # U+E000.., 44 px
+SMALL_ICONS = ["BATTERY", "BOLT"]  # U+E100.., 36 px
+SUB = 8  # samples a pixel, each way
+
+
+def pack(rows: list[list[int]]) -> bytes:
+    """8-bit coverage to 4 bits, no padding between rows (LVGL)."""
+    px = [(v * 15 + 127) // 255 for row in rows for v in row]
+    px += [0] * (len(px) % 2)
+    return bytes(a << 4 | b for a, b in zip(px[::2], px[1::2]))
+
+
+def text(size: int, name: str, tracking: float) -> tuple[bytes, list]:
+    face = freetype.Face(str(FIGOS / f"assets/fonts/GoogleSansFlex-{name}.ttf"))
+    face.set_pixel_sizes(0, size)
+    data, glyphs = b"", []
+    for cp in CODES:
+        assert face.get_char_index(cp) or cp == 0xAD, f"{name} has no U+{cp:04X}"
+        face.load_char(cp, freetype.FT_LOAD_NO_HINTING | freetype.FT_LOAD_RENDER)
+        g, bm = face.glyph, face.glyph.bitmap
+        rows = [list(bm.buffer[y * bm.pitch:y * bm.pitch + bm.width]) for y in range(bm.rows)]
+        adv = round((g.linearHoriAdvance / 65536 + tracking) * 16)
+        glyphs.append((len(data), adv, bm.width, bm.rows, g.bitmap_left, g.bitmap_top - bm.rows))
+        data += pack(rows)
+    return data, glyphs
+
+
+def letters(size: int, name: str, tracking: float, bpp: int) -> bytes:
+    """Our letters as a font file of the stock's kind; `bitfont.merge` takes its glyphs only."""
+    flex = freetype.Face(str(FIGOS / f"assets/fonts/GoogleSansFlex-{name}.ttf"))
+    sans = freetype.Face(SANS)
+    sans.set_var_design_coords([17, SANS_WEIGHT, 0])  # opsz, wght, GRAD
+    sans.set_transform(freetype.Matrix(round(SANS_STRETCH * 0x10000), 0, 0, 0x10000), freetype.Vector(0, 0))
+    glyphs, top = {}, (1 << bpp) - 1
+    for cp in ALL:
+        face, stretch = (flex, 1) if flex.get_char_index(cp) else (sans, SANS_STRETCH)
+        if not face.get_char_index(cp):
+            continue
+        face.set_pixel_sizes(0, size)
+        face.load_char(cp, freetype.FT_LOAD_NO_HINTING | freetype.FT_LOAD_RENDER)
+        g, bm = face.glyph, face.glyph.bitmap
+        rows = [[(v * top + 127) // 255 for v in bm.buffer[y * bm.pitch:y * bm.pitch + bm.width]] for y in range(bm.rows)]
+        adv = g.linearHoriAdvance / 65536 * stretch
+        glyphs[cp] = bitfont.glyph(round(adv + tracking) if adv else 0, g.bitmap_left, g.bitmap_top - bm.rows, rows, bpp)
+    assert {*CODES, *range(0x410, 0x450), 0x401, 0x451, 0x3B1, 0x5D0, 0xE01, 0x1EBF} <= glyphs.keys()
+    head = bytearray(struct.pack("<I4sIHH", 48, b"head", 1, 3, size).ljust(48, b"\0"))
+    head[0x25], head[0x29] = bpp, 1
+    return bitfont.write(bitfont.Font(bytes(head), glyphs))
+
+
+def icon(contours: list[list[tuple[int, int]]], size: int) -> list[list[int]]:
+    """Non-zero winding coverage of an icon (1/64 px of a 24 px box) at `size` px."""
+    n, k = size * SUB, size * SUB / (24 * 64)
+    edges = []
+    for c in contours:
+        for (x0, y0), (x1, y1) in zip(c, c[1:] + c[:1]):
+            if y0 != y1:
+                edges.append((x0 * k, y0 * k, x1 * k, y1 * k))
+    acc = [[0] * size for _ in range(size)]
+    for sy in range(n):
+        y, cross = sy + 0.5, []
+        for x0, y0, x1, y1 in edges:
+            if min(y0, y1) <= y < max(y0, y1):
+                cross.append((x0 + (y - y0) * (x1 - x0) / (y1 - y0), 1 if y1 > y0 else -1))
+        cross.sort()
+        wind = 0
+        for (x, d), (nx, _) in zip(cross, cross[1:]):
+            wind += d
+            if wind:
+                for sx in range(max(0, round(x)), min(n, round(nx))):
+                    acc[sy // SUB][sx // SUB] += 1
+    return [[v * 255 // (SUB * SUB) for v in row] for row in acc]
+
+
+def icons(names: list[str], size: int) -> tuple[bytes, list]:
+    src = (FIGOS / "include/fig_icons.h").read_text()
+
+    def array(name: str) -> list[int]:
+        return [int(v) for v in re.search(rf"\b{name}\[\] = \{{([^}}]*)\}}", src)[1].split(",") if v.strip()]
+
+    data, glyphs = b"", []
+    for name in names:
+        p, s = array(f"FIG_ICON_{name}_P"), array(f"FIG_ICON_{name}_S")
+        pts = list(zip(p[::2], p[1::2]))
+        rows = icon([pts[a:b] for a, b in zip(s, s[1:])], size)
+        glyphs.append((len(data), size * 16, size, size, 0, 0))
+        data += pack(rows)
+    return data, glyphs
+
+
+def table(name: str, data: bytes, glyphs: list) -> str:
+    (OUT / f"{name.lower()}.a4").write_bytes(data)
+    assert len(data) < 1 << 20
+    # glyph 0 is LVGL's "none"
+    rows = ["[0, 0]"] + [f"[{at | adv << 20:#x}, {w | h << 8 | (x & 0xFF) << 16 | (y & 0xFF) << 24:#x}]"
+                         for at, adv, w, h, x, y in glyphs]
+    lines = "\n".join("    " + ", ".join(rows[i:i + 6]) + "," for i in range(0, len(rows), 6))
+    return (f'pub static {name}_PX: [u8; {len(data)}] = *include_bytes!("{name.lower()}.a4");\n'
+            f"pub static {name}: [[u32; 2]; {len(rows)}] = [\n{lines}\n];\n")
+
+
+out = ["// Generated by scripts/font-bake, do not edit. Google Sans Flex: SIL Open Font License 1.1 (OFL.txt); the icons:\n"
+       "// Material Symbols, Apache-2.0. Per glyph {pixels' offset : 20 | advance in 1/16 px : 12}, {w, h, x, y : 8 each}.\n"]
+for size in SHADE:
+    out.append(table(f"G{size}", *text(size, *TEXT[size])))
+out.append(table("ICON44", *icons(ICONS, 44)))
+out.append(table("ICON36", *icons(SMALL_ICONS, 36)))
+(OUT / "tables.rs").write_text("\n".join(out))
+FONTS.mkdir(exist_ok=True)
+for size, (name, tracking) in TEXT.items():
+    (FONTS / f"font{size}.font").write_bytes(letters(size, name, tracking, 4))
+(FONTS / "sans32.font").write_bytes(letters(32, *TEXT[32], 2))
+for to, licence in ((OUT, FIGOS / "assets/fonts/OFL.txt"), (FONTS, Path(SANS).parent / "OFL.txt")):
+    (to / "OFL.txt").write_bytes(licence.read_bytes())
+print({p.name: p.stat().st_size for to in (OUT, FONTS) for p in sorted(to.iterdir())})

@@ -15,6 +15,14 @@ name = "cmf-wp2-app"
 version = "0.1.0"
 
 [[package]]
+name = "ember-wp2-stub"
+version = "0.1.0"
+dependencies = [
+ "wp2-core",
+ "wp2-stub",
+]
+
+[[package]]
 name = "fmc-wp2-stub"
 version = "0.1.0"
 dependencies = [

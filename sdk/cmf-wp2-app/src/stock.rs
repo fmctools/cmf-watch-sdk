@@ -74,7 +74,8 @@ pub fn page(b: &mut Batch) -> Result<(Obj, Obj), LvError> {
     b.style(page, Prop::PadTop, 0, TITLE_Y)?;
     b.style(page, Prop::PadBottom, 0, SCREEN - TITLE_Y - ROW_H)?;
     b.style(page, Prop::PadRow, 0, ROW_GAP)?;
-    b.flex(page, Flow::Column, FlexAlign::Start, FlexAlign::Center, FlexAlign::Start)?;
+    // the track centred too: the rows are narrower than the screen
+    b.flex(page, Flow::Column, FlexAlign::Start, FlexAlign::Center, FlexAlign::Center)?;
     let bar = b.scroll_bar(page)?;
     b.knob(page)?;
     Ok((page, bar))

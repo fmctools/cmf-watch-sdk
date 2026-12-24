@@ -116,10 +116,12 @@ pub fn launch(slot: u8) -> Result<(), i32> {
     let entry = (block as u32 + h.entry) | 1;
     // os_thread_create(buf, size, entry, p1, p2, p3, prio, options, delay_ms)
     // the app (prio 14) does not run before this UI-thread pass ends, so running_slot is set after the create
+    crate::crash::catch(buf.0.as_mut_ptr(), buf.0.len(), crashed);
     let tid = stock!(OS_THREAD_CREATE, fn(*mut u8, u32, ThreadFn, u32, *const Api, u32, i32, u32, i32) -> u32)(
         buf.0.as_mut_ptr(), buf.0.len() as u32, app_thread, entry, &API, 0, APP_PRIO, 0, 0,
     );
     if tid == 0 {
+        crate::crash::release();
         svc::stop();
         unsafe { heap::free(RES, block) };
         ram.app_block = 0;
@@ -137,6 +139,7 @@ pub fn stop_app() {
     }
     // abort first: the app thread cannot start the motor again
     stock!(K_THREAD_ABORT, fn(*mut u8))(addr_of_mut!(THREAD_BUF) as *mut u8);
+    crate::crash::release();
     crate::display::stop();
     motor::off();
     hr::stop();
@@ -219,6 +222,11 @@ extern "C" fn app_thread(entry: u32, api: *const Api, _: u32) {
     park(code)
 }
 
+// the app thread after a CPU fault of its own (crash.rs)
+extern "C" fn crashed() -> ! {
+    park(crate::menu::CRASHED)
+}
+
 fn park(code: i32) -> ! {
     EXIT_CODE.store(code, Ordering::Relaxed);
     EXITED.store(true, Ordering::Release);
@@ -272,6 +280,7 @@ extern "C" fn present() {
     }
     // after the box: the UI thread that sees READY flushes the frame first (main.rs tick)
     READY.store(true, Ordering::Release);
+    crate::display::wake_ui();
 }
 
 extern "C" fn next_event(ev: *mut Event, timeout_ms: u32) -> bool {

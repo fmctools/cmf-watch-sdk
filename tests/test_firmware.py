@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import skipUnless
 
-from wp2apps import build, cli, firmware, paths
+from wp2apps import build, cli, emoji, firmware, paths
 
 try:
     STOCK = paths.stock_app()
@@ -36,14 +36,27 @@ BUILT_STUB = paths.ROOT / "target/wp2-stub.bin"
 def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0x1025A100, applist=0, widget=0,
               entry=None, guard=None, types=None,
               proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None, grid=None, emoji=None,
-              cards_read=None, gone=None, gesture=None, push=None):
+              cards_read=None, gone=None, gesture=None, push=None, ble_disconn=None, post=None, msg_hooks=None,
+              notes=None, ember=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
     image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
     late-resume hook; grid: a header version 5 with the Grid View layout; emoji: a header version 6 with the emoji font
     open; cards_read, gone: a header version 7 with the card list read and the deleted views' proc (0 = none);
     gesture: a header version 8 with the gesture table's address (0 = none); push: a header version 9 with the open
-    animation's push hook (0 = none)."""
+    animation's push hook (0 = none); ble_disconn: a header version 15 with the 3 BLE disconnect alert hooks (0 = none);
+    post: a header version 16 with the composer's post hook (0 = none); msg_hooks: a header version 17 with the 5
+    notification/ANCS hooks (0 = none); notes: a header version 18 with the message popup's open and buzz hooks (0 =
+    none); ember: a header version 19 with the quick settings, the font open and the accent table's address, or a
+    version 20 with the scroll bar table's after them, or a version 21 with the slot frame hook after that."""
+    if ember is not None:
+        notes = notes or (0,) * 2
+    if notes is not None:
+        msg_hooks = msg_hooks or (0,) * 5
+    if msg_hooks is not None:
+        post = post or 0
+    if post is not None:
+        ble_disconn = ble_disconn or (0,) * 3
     fields = (boot, ble, view_proc, view_name, applist, widget)
     version = 1
     if guard is not None or types is not None:
@@ -52,18 +65,28 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
         fields, version = fields + (TYPES_AT, proc_list or 0, image_cf or 0, image_unpack or 0, source or 0), 3
     if wake is not None:
         fields, version = fields + (wake,), 4
-    later = (emoji, cards_read, gone, gesture, push)
+    later = (emoji, cards_read, gone, gesture, push, ble_disconn)
     if grid is not None or any(p is not None for p in later):
         fields += ((SKIP,) * 5 + (0,) * 5 + (0,))[len(fields) - 6:]
         fields, version = fields + (grid or 0,), 5
     if any(p is not None for p in later):
         fields, version = fields + (emoji or 0,), 6
-    if cards_read is not None or gone is not None or gesture is not None or push is not None:
+    if cards_read is not None or gone is not None or gesture is not None or push is not None or ble_disconn is not None:
         fields, version = fields + (cards_read or 0, gone or 0), 7
-    if gesture is not None or push is not None:
+    if gesture is not None or push is not None or ble_disconn is not None:
         fields, version = fields + (gesture or 0,), 8
-    if push is not None:
-        fields, version = fields + (push,), 9
+    if push is not None or ble_disconn is not None:
+        fields, version = fields + (push or 0,), 9
+    if ble_disconn is not None:
+        fields, version = fields + (0,) * 8 + tuple(ble_disconn), 15
+    if post is not None:
+        fields, version = fields + (post,), 16
+    if msg_hooks is not None:
+        fields, version = fields + tuple(msg_hooks), 17
+    if notes is not None:
+        fields, version = fields + tuple(notes), 18
+    if ember is not None:
+        fields, version = fields + tuple(ember), 16 + len(ember)
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -126,6 +149,13 @@ def wp3_stub_v3(boot=0x102BD2E5, ble=0x102BD2F1, size=0x100):
     return b"WP3S" + struct.pack("<12I", 3, *WP3_HOOKS, WP3_NAME, boot, ble) + bytes(size)
 
 
+def wp3_stub_v4(wid=0x18, size_class=3, tap=0x102BD2E5, boot=0x102BD2E5, ble=0x102BD2F1, size=0x100):
+    widget = 0x102BD280 + 0x40
+    head = b"WP3S" + struct.pack("<13I", 4, *WP3_HOOKS, WP3_NAME, boot, ble, widget)
+    entry = struct.pack("<BBHII5I", wid, size_class, 0, 0, tap, *[0x102BD2E5] * 5)
+    return head + bytes(0x40 - len(head)) + entry + bytes(size)
+
+
 def wp3_synthetic_app():
     """Zeros with the stock values at every site add_stub_wp3 checks, and a recognisable view table."""
     app = bytearray(firmware.WP3_STUB_OFFSET)
@@ -142,6 +172,21 @@ def wp3_synthetic_app():
     return app
 
 
+def wp3_v4_synthetic_app():
+    """wp3_synthetic_app with the stock bytes the v3 and v4 sites check, and a recognisable widget registry."""
+    app = wp3_synthetic_app()
+    for lit in firmware.WP3_HEAP_LITERALS:
+        struct.pack_into("<I", app, lit - 0x10000000, firmware.WP3_HEAP_OLD)
+    for at, target in ((firmware.WP3_BOOT_CALL, firmware.WP3_STOCK_HEAP_INIT),
+                       (firmware.WP3_BLE_CALL, firmware.WP3_STOCK_BLE_READ)):
+        app[at - 0x10000000:at - 0x10000000 + 4] = firmware.thumb_bl(at, target)
+    struct.pack_into("<I", app, firmware.WP3_WGT_LITERAL - 0x10000000, firmware.WP3_WGT_REG)
+    struct.pack_into("<H", app, firmware.WP3_WGT_BOUND - 0x10000000, 0x2817)
+    for i in range(firmware.WP3_WGT_COUNT):
+        struct.pack_into("<I", app, firmware.WP3_WGT_REG - 0x10000000 + 4 * i, 0x10200000 + 0x40 * i)
+    return app
+
+
 def synthetic_app():
     """Zeros of the stock app's length with the stock words add_stub checks before it rewrites them."""
     app = bytearray(firmware.STUB_OFFSET)
@@ -152,11 +197,19 @@ def synthetic_app():
     for lit in firmware.PROC_TYPES_LITERALS:
         struct.pack_into("<I", app, lit - 0x10000000, firmware.PROC_TYPES)
     app[SOURCE_UNKNOWN - 0x10000000:SOURCE_UNKNOWN - 0x10000000 + 4] = MVN_R0_15
+    for at, old, _ in (firmware.MSG_BODY_OFF_FIX, firmware.MSG_BLE_TITLE_LIMIT, firmware.MSG_DETAIL_TITLE_WRAP):
+        app[at - 0x10000000:at - 0x10000000 + len(old)] = old
     struct.pack_into("<I", app, firmware.APPLIST_LAYOUT - 0x10000000, firmware.STOCK_APPLIST_LAYOUT)
     for at, target in ((firmware.BOOT_CALL, firmware.STOCK_HEAP_INIT), (firmware.BLE_CALL, firmware.STOCK_BLE_READ),
                        *((at, target) for at, target, _ in firmware.GUARD_WP2),
                        (PROC_LIST_CALL, STOCK_IMAGE_LIST), *((c, STOCK_IMAGE_CF) for c in IMAGE_CF_CALLS),
-                       (IMAGE_UNPACK_CALL, STOCK_IMAGE_UNPACK), (WAKE_CALL, STOCK_RESUME)):
+                       (IMAGE_UNPACK_CALL, STOCK_IMAGE_UNPACK), (WAKE_CALL, STOCK_RESUME),
+                       *firmware.BLE_DISCONN_SITES, *firmware.NOTE_SITES,
+                       (firmware.MSG_TITLE_COPY_CALL, firmware.STOCK_MEMCPY),
+                       (firmware.MSG_BODY_COPY_CALL, firmware.STOCK_MEMCPY),
+                       (firmware.ANCS_TITLE_COPY_CALL, firmware.STOCK_MEMCPY),
+                       (firmware.ANCS_REQ_ATTRS_CALL, firmware.STOCK_ANCS_WRITE_CP),
+                       (firmware.ANCS_DS_NOTIFY_CALL, firmware.STOCK_ANCS_DS_NOTIFY)):
         app[at - 0x10000000:at - 0x10000000 + 4] = firmware.thumb_bl(at, target)
     return app
 
@@ -243,10 +296,10 @@ class FirmwareTest(unittest.TestCase):
         table = struct.unpack_from("<I", out, 0x1018BC24 - 0x10000000)[0]
         end = struct.unpack_from("<I", out, 0x1018BC28 - 0x10000000)[0]
         self.assertEqual(table % 8, 0)
-        self.assertEqual((end - table) // 0x18, 162 + 17)  # stock, 0xF0, the pages 0xF8..0x107
-        ours = end - 17 * 0x18
+        self.assertEqual((end - table) // 0x18, 162 + 25)  # stock, 0xF0, the pages 0xF8..0x10F
+        ours = end - 25 * 0x18
         self.assertEqual(out[table - 0x10000000:ours - 0x10000000], STOCK[0x4B8:0x13E8])
-        for i, view_id in enumerate((0xF0, *range(0xF8, 0x108))):
+        for i, view_id in enumerate((0xF0, *range(0xF8, 0x110))):
             entry = out[ours + i * 0x18 - 0x10000000:ours + (i + 1) * 0x18 - 0x10000000]
             self.assertEqual(struct.unpack_from("<IIIIHHHH", entry), (0x1025A100, 0x1025A0E1, 0, 0, view_id, 0x102, 0x1D2, 0x1D2))
         self.assertEqual(struct.unpack_from("<I", out, 0x1018DF3C - 0x10000000)[0], table)
@@ -293,6 +346,16 @@ class FirmwareTest(unittest.TestCase):
             firmware.patch(STOCK, bytes(stub))
 
     @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_post_hook(self):
+        call = firmware.POST_CALL - 0x10000000
+        out = firmware.patch(STOCK, fake_stub(post=0x1025A0C1))
+        self.assertEqual(out[call:call + 4], firmware.thumb_bl(firmware.POST_CALL, 0x1025A0C0))
+        base = firmware.patch(STOCK, fake_stub(post=0))
+        self.assertEqual(base[call:call + 4], STOCK[call:call + 4])
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, fake_stub(post=0x10000001))  # outside the stub
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
     def test_push_hook(self):
         call = firmware.PUSH_JUMP_CALL - 0x10000000
         out = firmware.patch(STOCK, fake_stub(push=0x1025A0C1))
@@ -301,6 +364,51 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual(base[call:call + 4], firmware.thumb_bl(firmware.PUSH_JUMP_CALL, firmware.STOCK_JUMP))
         with self.assertRaises(ValueError):
             firmware.patch(STOCK, fake_stub(push=0x10000001))  # outside the stub
+
+    def test_v19_ember(self):
+        hook, table = 0x1025A0C1, WIDGET_AT
+        stub = bytearray(fake_stub(ember=(hook, hook, table)))
+        struct.pack_into("<5I", stub, table - 0x1025A080, *(hook,) * 4, table)
+        out, base = firmware.patch(STOCK, bytes(stub)), firmware.patch(STOCK, fake_stub(ember=(0, 0, 0)))
+        sites = [(firmware.FONT_OPEN_CALL, firmware.STOCK_FS_OPEN, firmware.thumb_bl),
+                 *((*s, firmware.thumb_b_w) for s in firmware.ACCENT_OBJ + firmware.ACCENT_STYLE),
+                 *((*s, firmware.thumb_bl) for s in firmware.ACCENT_SERIES + firmware.ACCENT_PICTURE)]
+        for at, stock, jump in sites:
+            i = at - 0x10000000
+            self.assertEqual((base[i:i + 4], out[i:i + 4]), (jump(at, stock), jump(at, hook & ~1)), hex(at))
+        i = firmware.ACCENT_FACES[0] - 0x10000000
+        self.assertEqual((base[i:i + 4], out[i:i + 4]), tuple(struct.pack("<I", p) for p in (firmware.ACCENT_FACES[1], table)))
+        # the colors the core has for the stock's table are the stock's
+        colors = re.search(r"FACE_WP2: \[u16; 10\] = \[([^]]*)", (paths.ROOT / "fw/wp2-core/src/accent.rs").read_text())[1]
+        self.assertEqual(struct.unpack_from("<10H", STOCK, firmware.ACCENT_FACES[1] - 0x10000000),
+                         tuple(int(c, 16) for c in colors.split(",")))
+        for app, want in ((base, (0, firmware.CTRL_PRESENTER)), (out, (hook, 0))):
+            moved = struct.unpack_from("<I", app, firmware.VIEW_START_LITERALS[0] - 0x10000000)[0] - firmware.VIEW_TABLE
+            self.assertEqual(struct.unpack_from("<II", app, 0x10000680 + moved - 0x10000000 + 4), want)
+        struct.pack_into("<I", stub, table - 0x1025A080 + 4, 0x10000001)
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, bytes(stub))  # a hook outside the stub
+
+    def test_v20_scroll_bar(self):
+        hook, table = 0x1025A0C1, WIDGET_AT
+        stub = bytearray(fake_stub(ember=(0, 0, 0, table)))
+        struct.pack_into("<4I", stub, table - 0x1025A080, *(hook,) * 4)
+        out, base = firmware.patch(STOCK, bytes(stub)), firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0)))
+        for at, stock in firmware.SCROLL_BAR:
+            i = at - 0x10000000
+            self.assertEqual((base[i:i + 4], out[i:i + 4]), tuple(struct.pack("<I", p) for p in (stock, hook)), hex(at))
+        struct.pack_into("<I", stub, table - 0x1025A080 + 4, 0x10000001)
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, bytes(stub))  # a hook outside the stub
+
+    def test_v21_slot_frame(self):
+        hook = 0x1025A0C1
+        out, base = (firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0, p))) for p in (hook, 0))
+        at, stock = firmware.SLOT_FRAME
+        i = at - 0x10000000
+        self.assertEqual((base[i:i + 4], out[i:i + 4]), (firmware.thumb_bl(at, stock), firmware.thumb_bl(at, hook & ~1)))
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0, 0x10000001)))  # a hook outside the stub
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]
@@ -358,6 +466,8 @@ class FirmwareTest(unittest.TestCase):
     @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
     def test_nand2_names_volume_3(self):
         app = firmware.patch(STOCK, fake_stub(), nand2=True)
+        at, _, new = firmware.NAND2_CACHE
+        self.assertEqual(app[at - firmware.APP_VBASE:][:4], new)
         for table in firmware.NAND2_TABLES:
             names = struct.unpack_from("<I", app, table - firmware.APP_VBASE)[0] - firmware.APP_VBASE
             self.assertEqual(app[names:names + 16], firmware.NAND2_NAMES)
@@ -555,6 +665,18 @@ class FirmwareTest(unittest.TestCase):
             firmware.patch(STOCK, fake_stub(applist=0x1025A120))
 
     @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_emoji_rom_appended_and_pointed_at(self):
+        font = emoji.build({0x1F308: bytes(emoji.GLYPH)})
+        out = bytearray(firmware.STUB_OFFSET) + b"WP2S" + struct.pack("<I", 14) + bytes(firmware.STUB_HEADER_V14.size)
+        firmware.add_emoji(out, font)
+        at = struct.unpack_from("<I", out, firmware.STUB_OFFSET + firmware.STUB_HEADER_V13.size)[0] - 0x10000000
+        self.assertEqual(at % 4, 0)
+        self.assertEqual(bytes(out[at:at + 4]), b"WP2E")
+        self.assertEqual(bytes(out[at:]).rstrip(b"\0"), emoji.rom(font).rstrip(b"\0"))
+        old = bytearray(firmware.STUB_OFFSET) + b"WP2S" + struct.pack("<I", 13) + bytes(0x80)
+        with self.assertRaises(ValueError):
+            firmware.add_emoji(old, font)
+
     def test_stub_too_big_rejected(self):
         with self.assertRaises(ValueError):
             firmware.patch(STOCK, fake_stub() + bytes(firmware.STUB_MAX))
@@ -771,6 +893,56 @@ class FirmwareTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected bytes"):
             firmware.add_stub_wp3(wp3_synthetic_app(), stub)
 
+    def test_wp3_v4_adds_widget_registry_and_pages(self):
+        app = wp3_v4_synthetic_app()
+        out = bytearray(app)
+        stub = wp3_stub_v4()
+        firmware.add_stub_wp3(out, stub)
+        lit = struct.unpack_from("<I", out, firmware.WP3_WGT_LITERAL - 0x10000000)[0]
+        self.assertEqual(struct.unpack_from("<H", out, firmware.WP3_WGT_BOUND - 0x10000000)[0], 0x2818)
+        table = struct.unpack_from("<25I", out, lit - 0x10000000)
+        self.assertEqual(table[:24], tuple(0x10200000 + 0x40 * i for i in range(24)))
+        self.assertEqual(table[24], 0x102BD280 + 0x40)
+        self.assertEqual(len(out), lit - 0x10000000 + 25 * 4)
+        # the view table ends after the menu and the 24 page records, before the registry
+        end = struct.unpack_from("<I", out, firmware.WP3_VIEW_END_LITERALS[0] - 0x10000000)[0]
+        size = firmware.WP3_VIEW_RECORD.size
+        ids = [firmware.WP3_VIEW_RECORD.unpack_from(out, end - 0x10000000 - size * (25 - i))[3] for i in range(25)]
+        self.assertEqual(ids, [0x147, *range(0x151, 0x169)])
+        self.assertLessEqual(end, lit)
+        for bad in (wp3_stub_v4(wid=0x17), wp3_stub_v4(size_class=5), wp3_stub_v4(tap=0x1025A0C1)):
+            with self.assertRaisesRegex(ValueError, "stub"):
+                firmware.add_stub_wp3(bytearray(app), bad)
+        # a v4 stub needs the stock literal and bound
+        stale = bytearray(app)
+        struct.pack_into("<H", stale, firmware.WP3_WGT_BOUND - 0x10000000, 0x2818)
+        with self.assertRaisesRegex(ValueError, "unexpected bytes"):
+            firmware.add_stub_wp3(stale, stub)
+
+    def test_wp3_v4_constants_match_the_model(self):
+        m = MODEL_WP3
+        self.assertEqual((hexes(m["wgt_reg"]), hexes(m["wgt_free_id"])), (firmware.WP3_WGT_REG, firmware.WP3_WGT_ID))
+        self.assertEqual((hexes(m["wgt_reg_literal"]), hexes(m["wgt_reg_bound"])),
+                         (firmware.WP3_WGT_LITERAL, firmware.WP3_WGT_BOUND))
+        self.assertEqual(hexes(m["page_view_base"]), firmware.WP3_PAGE_VIEWS[0])
+        self.assertEqual(hexes(m["app_slots"]), len(firmware.WP3_PAGE_VIEWS))
+
+    @skipUnless(STOCK_WP3 is not None, "needs the stock jx402_08 1.0.1.77 app.bin (or WP3_STOCK_APP)")
+    def test_wp3_stock_bytes_at_every_v4_site(self):
+        img = STOCK_WP3
+        self.assertEqual(struct.unpack_from("<I", img, firmware.WP3_WGT_LITERAL - 0x10000000)[0], firmware.WP3_WGT_REG)
+        self.assertEqual(struct.unpack_from("<H", img, firmware.WP3_WGT_BOUND - 0x10000000)[0], 0x2817)
+        out = firmware.patch_wp3(img, wp3_stub_v4())
+        firmware.check_acth(out)
+        changed = firmware.changed_ranges(img, out[:len(img)])
+        sites = [0x18, *(a - 0x10000000 for a, _, _ in firmware.GUARD_WP3)]
+        sites += [a - 0x10000000 for a in (*firmware.WP3_HEAP_LITERALS, firmware.WP3_BOOT_CALL, firmware.WP3_BLE_CALL,
+                                           *firmware.WP3_VIEW_START_LITERALS, *firmware.WP3_VIEW_END_LITERALS,
+                                           *(slot for slot, _ in firmware.WP3_APPLIST),
+                                           firmware.WP3_WGT_LITERAL, firmware.WP3_WGT_BOUND)]
+        for a, b in changed:
+            self.assertTrue(any(s <= a < s + 16 or a <= s < b for s in sites), f"unexpected change at {a:#x}")
+
     def test_wp3_v3_constants_match_the_model(self):
         m = MODEL_WP3
         self.assertEqual(hexes(m["heap_literals"]), list(firmware.WP3_HEAP_LITERALS))
@@ -929,6 +1101,44 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual(nor[0x24000:0x24010], b"\1" * 16)
         self.assertEqual(nor[0x24010:0x24000 + 0x34B000], b"\xff" * (0x34B000 - 16))
         self.assertEqual(len(nor), 0x400000)
+
+    def test_ble_disconnect_hooks_patched(self):
+        hooks = (0x1025A101, 0x1025A111, 0x1025A121)
+        out = synthetic_app()
+        firmware.add_stub(out, fake_stub(ble_disconn=hooks))
+        for (at, _), hook in zip(firmware.BLE_DISCONN_SITES, hooks):
+            self.assertEqual(out[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_bl(at, hook & ~1))
+        skipped = synthetic_app()
+        firmware.add_stub(skipped, fake_stub(ble_disconn=(0, 0, 0)))
+        for at, stock in firmware.BLE_DISCONN_SITES:
+            self.assertEqual(skipped[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_bl(at, stock))
+
+    def test_msg_and_ancs_hooks_patched(self):
+        hooks = (0x1025A101, 0x1025A111, 0x1025A121, 0x1025A131, 0x1025A141)
+        out = synthetic_app()
+        firmware.add_stub(out, fake_stub(msg_hooks=hooks))
+        for at, _, new in (firmware.MSG_BODY_OFF_FIX, firmware.MSG_BLE_TITLE_LIMIT, firmware.MSG_DETAIL_TITLE_WRAP):
+            self.assertEqual(out[at - 0x10000000:at - 0x10000000 + len(new)], new)
+        for at, hook in zip((firmware.MSG_TITLE_COPY_CALL, firmware.MSG_BODY_COPY_CALL,
+                             firmware.ANCS_TITLE_COPY_CALL, firmware.ANCS_REQ_ATTRS_CALL,
+                             firmware.ANCS_DS_NOTIFY_CALL), hooks):
+            self.assertEqual(out[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_bl(at, hook & ~1))
+        skipped = synthetic_app()
+        firmware.add_stub(skipped, fake_stub(msg_hooks=(0, 0, 0, 0, 0)))
+        for at, old, _ in (firmware.MSG_BODY_OFF_FIX, firmware.MSG_BLE_TITLE_LIMIT, firmware.MSG_DETAIL_TITLE_WRAP):
+            self.assertEqual(skipped[at - 0x10000000:at - 0x10000000 + len(old)], old)
+
+    def test_note_hooks_patched(self):
+        out = synthetic_app()
+        firmware.add_stub(out, fake_stub(notes=(0x1025A101, 0)))
+        (popup, _), (buzz, stock) = firmware.NOTE_SITES
+        self.assertEqual(out[popup - 0x10000000:popup - 0x10000000 + 4], firmware.thumb_bl(popup, 0x1025A100))
+        self.assertEqual(out[buzz - 0x10000000:buzz - 0x10000000 + 4], firmware.thumb_bl(buzz, stock))
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_note_sites_are_the_stocks(self):
+        for at, stock in firmware.NOTE_SITES:
+            self.assertEqual(STOCK[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_bl(at, stock))
 
     def test_stage_nor_too_big(self):
         with self.assertRaises(ValueError):

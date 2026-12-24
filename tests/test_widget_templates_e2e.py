@@ -76,7 +76,7 @@ class WidgetTemplatesTest(unittest.TestCase):
         OUT.mkdir(parents=True, exist_ok=True)
         with harness.installed(["loader", "widget-columns", "hello"], name="widget-templates") as (emu, port):
             cli = lambda *a: harness.cli_out([*a, "--hci-port", port])
-            self.assertEqual(json.loads(cli("list"))["stub"]["version"], 19)
+            self.assertGreaterEqual(json.loads(cli("list"))["stub"]["version"], 19)
             cli("cards", "set", "widgets:0x40/1,0x40/2")
             harness.ready(emu)
             names = self.shot(emu, "0-names")

@@ -1,5 +1,5 @@
 use crate::chan::MSG_MAX;
-use crate::layout::{EMOJI_SLOT, LOADER_SLOT, SHELL_SLOT, STUB_SLOT, VOLUME_SLOT, WASM_SLOT};
+use crate::layout::{LOADER_SLOT, SHELL_SLOT, STUB_SLOT, VOLUME_SLOT, WASM_SLOT};
 
 pub const MAX_DATA: usize = 128;
 pub const INFO: u16 = 0x90A0;
@@ -49,16 +49,10 @@ pub enum Request<'a> {
     Ping,
     Push { slot: u8, kind: u8, data: &'a [u8] },
     Volume,
-    Format,
 }
 
 fn slot(raw: u8, slots: u8) -> Result<u8, Status> {
     if raw < slots || raw == LOADER_SLOT { Ok(raw) } else { Err(Status::BadRequest) }
-}
-
-// stub 15: BEGIN and DELETE also take the emoji pack's slot; INFO does not (it has no package header)
-fn install_slot(raw: u8, slots: u8) -> Result<u8, Status> {
-    if raw == EMOJI_SLOT { Ok(raw) } else { slot(raw, slots) }
 }
 
 fn word(raw: &[u8], off: usize) -> u32 {
@@ -77,16 +71,15 @@ pub fn parse(c2: u16, payload: &[u8], slots: u8) -> Result<Request<'_>, Status> 
     match (c2, payload.len()) {
         (INFO, 1) if payload[0] == STUB_SLOT => Ok(Request::StubVersion),
         (INFO, 1) if payload[0] == VOLUME_SLOT => Ok(Request::Volume),
-        (DELETE, 1) if payload[0] == VOLUME_SLOT => Ok(Request::Format),
         (INFO, 1) if figos_slot(payload[0], true) => Ok(Request::Info(payload[0])),
         (BEGIN, 9) if figos_slot(payload[0], false) => Ok(Request::Begin { slot: payload[0], size: word(payload, 1), crc: word(payload, 5) }),
         (DELETE, 1) if figos_slot(payload[0], false) => Ok(Request::Delete(payload[0])),
         (INFO, 1) => Ok(Request::Info(slot(payload[0], slots)?)),
-        (BEGIN, 9) => Ok(Request::Begin { slot: install_slot(payload[0], slots)?, size: word(payload, 1), crc: word(payload, 5) }),
+        (BEGIN, 9) => Ok(Request::Begin { slot: slot(payload[0], slots)?, size: word(payload, 1), crc: word(payload, 5) }),
         (DATA, 5..=0x84) => Ok(Request::Data { offset: word(payload, 0), bytes: &payload[4..] }),
         // the stock decrypt helper returns NULL for an empty plaintext, so END carries one dummy byte
         (END, 1) => Ok(Request::End),
-        (DELETE, 1) => Ok(Request::Delete(install_slot(payload[0], slots)?)),
+        (DELETE, 1) => Ok(Request::Delete(slot(payload[0], slots)?)),
         (PING, 1) => Ok(Request::Ping),
         // empty data removes the record; a widget record is the whole file: v1 (64 B) or, stub 10, a well-formed v2
         // (up to 128 B; an icon the package lacks is left out when the card is drawn); a blob up to MSG_MAX
@@ -132,7 +125,6 @@ mod tests {
         assert_eq!(super::parse(MSG, &[24, 1], 24), Err(Status::BadRequest));
         // the reserved slots keep their meaning whatever the count
         assert_eq!(super::parse(INFO, &[STUB_SLOT], 24), Ok(Request::StubVersion));
-        assert_eq!(super::parse(DELETE, &[EMOJI_SLOT], 24), Ok(Request::Delete(EMOJI_SLOT)));
         assert_eq!(super::parse(DELETE, &[LOADER_SLOT], 24), Ok(Request::Delete(LOADER_SLOT)));
     }
 
@@ -201,7 +193,7 @@ mod tests {
         assert_eq!(parse(0x90A0, &[0xFE]), Ok(Request::StubVersion));
         assert_eq!(parse(0x90A0, &[0xFD]), Err(Status::BadRequest));
         assert_eq!(parse(INFO, &[VOLUME_SLOT]), Ok(Request::Volume));
-        assert_eq!(parse(DELETE, &[VOLUME_SLOT]), Ok(Request::Format));
+        assert_eq!(parse(DELETE, &[VOLUME_SLOT]), Err(Status::BadRequest));
         assert_eq!(parse(BEGIN, &[VOLUME_SLOT, 0, 0, 0, 0, 0, 0, 0, 0]), Err(Status::BadRequest));
     }
 
@@ -222,8 +214,9 @@ mod tests {
         assert!(matches!(parse(0x90A1, &[15, 0, 0, 0, 0, 0, 0, 0, 0]), Ok(Request::Begin { slot: 15, .. })));
         assert_eq!(parse(0x90A2, &[0; 4 + 129]), Err(Status::BadRequest));
         assert_eq!(parse(0x90A4, &[0xFF]), Ok(Request::Delete(0xFF)));
-        assert_eq!(parse(0x90A4, &[0xFD]), Ok(Request::Delete(0xFD)));
-        assert!(matches!(parse(0x90A1, &[0xFD, 0, 0, 0, 0, 0, 0, 0, 0]), Ok(Request::Begin { slot: 0xFD, .. })));
+        // the emoji pack's slot (stubs 15..32) is refused
+        assert_eq!(parse(0x90A4, &[0xFD]), Err(Status::BadRequest));
+        assert_eq!(parse(0x90A1, &[0xFD, 0, 0, 0, 0, 0, 0, 0, 0]), Err(Status::BadRequest));
         assert_eq!(parse(0x90A4, &[0xFC]), Err(Status::BadRequest));
     }
 }

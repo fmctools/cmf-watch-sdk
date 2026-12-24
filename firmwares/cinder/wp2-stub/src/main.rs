@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{applist, card, open, swipe, view, StubHeader};
+use wp2_stub::{applist, card, dots, open, swipe, view, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
-// 2 Heart Rate, 12 Music, 23 Find My Phone, 24 Settings
-const KEEP: [u8; 4] = [2, 12, 23, 24];
+// 2 Heart Rate, 5 Activity, 12 Music, 23 Find My Phone, 24 Settings
+const KEEP: [u8; 5] = [2, 5, 12, 23, 24];
 
 #[unsafe(link_section = ".header")]
 #[used]
@@ -20,6 +20,8 @@ static HEADER: StubHeader = StubHeader {
     gesture: Some(&swipe::GESTURE),
     // a new screen opened by a tap slides in over the old one (docs/recon.md "Open animation")
     push: Some(open::wp2_push),
+    // page dots while the face's pages move (docs/recon.md "Page dots")
+    post: Some(dots::wp2_post),
     ..wp2_stub::HEADER
 };
 

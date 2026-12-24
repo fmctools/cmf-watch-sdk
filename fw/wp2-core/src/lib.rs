@@ -2,13 +2,16 @@
 
 pub mod aes;
 pub mod accent;
+pub mod alarm;
 pub mod cards;
 pub mod chan;
+pub mod dashes;
+pub mod dots;
 pub mod emoji;
 pub mod etc2;
 pub mod events;
 pub mod font8x8;
-#[cfg(target_os = "none")]
+#[cfg(any(target_os = "none", test))]
 pub mod fs;
 pub mod gfx;
 pub mod gps;
@@ -16,6 +19,7 @@ pub mod heart;
 pub mod heap;
 pub mod memory;
 pub mod motion;
+pub mod notes;
 pub mod layout;
 pub mod lvcmd;
 pub mod model;
@@ -26,6 +30,7 @@ pub mod pkg;
 pub mod port;
 pub mod proto;
 pub mod pwm;
+pub mod scrollbar;
 pub mod stock;
 pub mod storage;
 pub mod swipe;

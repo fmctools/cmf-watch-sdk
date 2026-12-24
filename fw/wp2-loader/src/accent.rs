@@ -2,6 +2,8 @@
 //! (docs/accent-color.md). UI thread, like storage:: the app thread waits in `lv::submit` while this runs.
 use core::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
 use wp2_core::accent::{self, Effective, Face, Saved};
+use wp2_core::stock::{LV_STYLE_ARC_COLOR, LV_STYLE_BG_COLOR, LV_STYLE_BORDER_COLOR, LV_STYLE_OUTLINE_COLOR,
+                       LV_STYLE_TEXT_COLOR};
 use wp2_core::wfguard::Device;
 
 use crate::plat::fs;
@@ -75,9 +77,29 @@ fn save(s: Saved) -> i32 {
     0
 }
 
+/// Ember draws the accent in soft tones (`accent::soft`): its build points the stock at its own face colors.
+fn ember() -> bool {
+    let (at, stock) = accent::FACE_TABLE;
+    !cfg!(feature = "wp3") && unsafe { (at as *const u32).read_volatile() } != stock
+}
+
 /// The accent to draw now (the loader's own menu title uses it too).
 pub fn effective() -> Effective {
-    Effective::new(saved(), MODEL, face().as_ref())
+    let e = Effective::new(saved(), MODEL, face().as_ref());
+    if ember() { e.softened() } else { e }
+}
+
+/// An app's style value as Ember draws it: the stock orange most apps have written into them is the system's accent
+/// there too, in texts, lines, arcs, borders and the filled part of a slider. The fill of an object itself stays: its
+/// text is the app's, often white, and would be lost on a soft tone.
+pub fn app_color(prop: u32, sel: u32, value: u32) -> u32 {
+    const PART: u32 = 0xFF_0000;
+    let ink = matches!(prop, LV_STYLE_BORDER_COLOR | LV_STYLE_OUTLINE_COLOR | LV_STYLE_ARC_COLOR | LV_STYLE_TEXT_COLOR);
+    if value == accent::STOCK.into() && (ink || prop == LV_STYLE_BG_COLOR && sel & PART != 0) && ember() {
+        effective().rgb.into()
+    } else {
+        value
+    }
 }
 
 /// UI thread; `buf` is the whole ACCENT record in the app block, already range-checked by lv::submit.
@@ -126,7 +148,7 @@ pub fn execute(buf: &mut [u8]) -> i32 {
         }
         // OP_COLOR, index range-checked by `valid`
         _ => {
-            accent::color_response(index, out);
+            accent::color_response(index, ember(), out);
             0
         }
     }

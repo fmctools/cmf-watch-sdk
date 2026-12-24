@@ -1,9 +1,11 @@
 // /NAND2:, a FAT volume in res_e past the SDFS res_e still carries (docs/recon.md "res_e as a second FAT volume").
 // Only a firmware built with `nand2` (src/wp2apps/firmware.py) names FatFs volume 3 "NAND2"; on any other this finds
-// no volume and does nothing. Mounted with NO_FORMAT at boot; only a host's DELETE of VOLUME_SLOT formats (ble.rs).
+// no volume and does nothing. The FAT mount makes a file system only where it finds none (FR_NO_FILESYSTEM): a read
+// error leaves the volume alone. The stock's sector cache needs firmware.NAND2_CACHE for a second disk.
 use core::mem::transmute;
 use wp2_core::fs::{self, File};
-use wp2_core::layout::{name_slot, stub_ram, DIR, DIR2};
+use wp2_core::layout::{name_slot, slot_path, stub_ram, DIR, DIR2, LOADER_SLOT, VOLUME_MOUNTED};
+use wp2_core::pkg::{parse_header, HEADER_SIZE};
 use wp2_core::stock;
 
 // FatFs VolumeStr[3] (stock "USB"): firmware.py points it at "NAND2\0\0\0/NAND2:\0"
@@ -20,8 +22,8 @@ const FREE: u32 = 0x101C_E04B;
 const RES_E: u32 = 14;
 const NAND: u32 = 2;
 /// The FAT starts this far into res_e; the build refuses a res_e SDFS bigger (src/wp2apps/build.py NAND2_RESERVE).
-pub const RESERVE: u32 = 8 << 20;
-const NO_FORMAT: u8 = 1;
+pub const RESERVE: u32 = 16 << 20;
+const WATCHDOG_CLEAR: u32 = 0x1010_5211; // the stock's 11 s watchdog, which a stuck ui_service trips
 const DISK_SIZE: usize = 0x20;
 const MOUNT_SIZE: usize = 0x24;
 const FATFS_SIZE: usize = 0x250;
@@ -31,13 +33,12 @@ const FATFS_SIZE: usize = 0x250;
 pub enum State {
     /// the firmware has no NAND2 volume
     None = 0,
-    /// no FAT there yet (or a broken one): a host formats it
+    /// the volume would not mount: the apps stay on /NAND:
     Blank = 1,
-    Mounted = 2,
+    Mounted = VOLUME_MOUNTED,
     /// res_e's SDFS reaches into the volume's area: never touched
     Blocked = 3,
-    /// mounted, but app slots' files are still in /NAND:/wp2apps (a move not done or cut short): the apps stay there
-    /// until a host's format request moves them
+    /// mounted, but app slots' files are still in /NAND:/wp2apps (a copy failed): the next boot goes on
     Pending = 4,
 }
 
@@ -106,22 +107,52 @@ fn disk(name: *const u8) -> Result<(), State> {
     Ok(())
 }
 
-/// The volume's state, mounting it if it is not. `format` (a host's request): a missing FAT is made and the app slots'
-/// files move from /NAND: to /NAND2: (not while an app runs). StubRam::apps_root says /NAND2: only once none is left
-/// on /NAND:, so the apps are always all in one place.
-pub fn mount(format: bool) -> State {
-    let mut s = mount_volume(format);
+/// At boot, before anything reads an app slot (wfguard.rs): mounts the volume, made if there is none, moves the app
+/// slots' files from /NAND: to it and puts the firmware's own App Loader in place of an older one, which would look for
+/// the apps on /NAND:. A cut in the move leaves the apps where they are half way (Pending) and the next boot goes on:
+/// a file is deleted only after its copy is whole. Once per flash this takes the boot some seconds.
+pub fn boot() {
+    let mut s = mount_volume();
     if s == State::Mounted {
         let mut names = [[0u8; NAME]; BATCH];
-        if format && stub_ram().running_slot == 0xFF {
-            move_apps(&mut names);
-        }
+        move_apps(&mut names);
         if app_names(&mut names) > 0 {
             s = State::Pending;
+        } else {
+            install_loader();
         }
     }
-    stub_ram().apps_root = (s == State::Mounted) as u8;
-    s
+    stub_ram().volume = s as u8;
+}
+
+// Ember's res_e carries the App Loader (firmware.toml `res_e`); one from the store with the same version or newer stays
+// (WP2_LOADER_VERSION, scripts/build-fw)
+const BUNDLED: &[u8] = b"/NAND:E/L.pkg\0";
+
+fn install_loader() {
+    let new = loader_version(BUNDLED);
+    let (pkg, tmp) = (slot_path(LOADER_SLOT, false), slot_path(LOADER_SLOT, true));
+    if new.is_none() || loader_version(&pkg) >= new {
+        return;
+    }
+    fs::mkdir(DIR);
+    if copy(BUNDLED, &tmp) {
+        fs::unlink(&pkg);
+        fs::rename(&tmp, &pkg);
+    } else {
+        fs::unlink(&tmp);
+    }
+}
+
+fn loader_version(path: &[u8]) -> Option<u32> {
+    let mut file: File = [0; 0x2C];
+    let mut head = [0u8; HEADER_SIZE];
+    if fs::open(&mut file, path, fs::READ) < 0 {
+        return None;
+    }
+    let ok = fs::read_exact(&mut file, &mut head);
+    fs::close(&mut file);
+    parse_header(&head).ok().filter(|_| ok).map(|h| h.version)
 }
 
 const NAME: usize = 24;
@@ -189,14 +220,12 @@ fn move_apps(names: &mut [[u8; NAME]; BATCH]) {
     }
 }
 
-// The spinand FTL under both volumes loses a res_e write still in its cache when /NAND: is read next (e2e: only the
-// sector f_close flushed survived), so each chunk is synced before the next read; a heap chunk keeps the syncs few.
 const CHUNK: u32 = 4096;
 
 fn copy(from: &[u8], to: &[u8]) -> bool {
     let alloc: extern "C" fn(u32) -> *mut u8 = unsafe { transmute(ALLOC as usize) };
     let free: extern "C" fn(*mut u8) = unsafe { transmute(FREE as usize) };
-    let sync: extern "C" fn(*mut File) -> i32 = unsafe { transmute(stock::FS_SYNC as usize) };
+    let feed: extern "C" fn() = unsafe { transmute(WATCHDOG_CLEAR as usize) };
     let (mut src, mut dst): (File, File) = ([0; 0x2C], [0; 0x2C]);
     if fs::open(&mut src, from, fs::READ) < 0 {
         return false;
@@ -212,20 +241,22 @@ fn copy(from: &[u8], to: &[u8]) -> bool {
     }
     let buf = unsafe { core::slice::from_raw_parts_mut(p, CHUNK as usize) };
     let ok = loop {
+        feed();
         let n = fs::read(&mut src, buf);
         if n <= 0 {
             break n == 0;
         }
-        if fs::write(&mut dst, &buf[..n as usize]) != n || sync(&mut dst) < 0 {
+        if fs::write(&mut dst, &buf[..n as usize]) != n {
             break false;
         }
     };
     free(p);
     fs::close(&mut src);
+    let ok = ok && fs::sync(&mut dst) >= 0;
     fs::close(&mut dst) >= 0 && ok
 }
 
-fn mount_volume(format: bool) -> State {
+fn mount_volume() -> State {
     let Some(name) = name() else { return State::None };
     let mnt = unsafe { name.add(8) };
     if mounted(mnt) {
@@ -244,7 +275,7 @@ fn mount_volume(format: bool) -> State {
         w.add(2).write(0); // FS_FATFS
         w.add(3).write(mnt as u32);
         w.add(4).write(m.add(MOUNT_SIZE) as u32);
-        m.add(0x20).write(if format { 0 } else { NO_FORMAT });
+        // flags (+0x20) 0: not NO_FORMAT
     }
     let fs_mount: extern "C" fn(*mut u8) -> i32 = unsafe { transmute(FS_MOUNT as usize) };
     if fs_mount(m) == 0 {

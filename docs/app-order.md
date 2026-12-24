@@ -21,7 +21,8 @@ Cost: one loader install (about 54 KiB, the same transfer as a loader update) pe
 
 In the loader image (the bytes after the 64-byte package header) there is exactly one occurrence of the 8 ASCII
 bytes `WP2ORDER` (`57 50 32 4F 52 44 45 52`). The bytes after it are the table: 16 fields of 24 bytes (384 bytes) in
-every Watch Pro 2 loader and every loader before stub 26; 24 fields (576 bytes) in a Watch 3 Pro loader from stub 26,
+every loader before stub 26 and a Watch Pro 2 loader before stub 29; 24 fields (576 bytes) in a Watch 3 Pro loader
+from stub 26 and a Watch Pro 2 loader from stub 29,
 which then has the 8 bytes `ORDEREND` (`4F 52 44 45 52 45 4E 44`) right after the table. A host tells them apart by
 those 8 bytes at `t + 576` (step 2 below): there, the table is 24 fields; anywhere else, 16.
 
@@ -29,7 +30,7 @@ those 8 bytes at `t + 576` (step 2 below): there, the table is 24 fields; anywhe
   (UTF-8, 1..23 bytes, padded with `00` to 24 bytes). Byte-exact compare, case-sensitive. The phone gets the names
   from `INFO` (header bytes `0x08..0x20`) or from the packages it installed.
 - The first field that starts with `00` ends the list; fill all fields after it with `00`. At most one name per field:
-  16, or 24 in a 24-field table (one per slot of a Watch 3 Pro on stub 26). A host that knows only 16 fields writes 16
+  16, or 24 in a 24-field table (one per slot of a Watch 3 Pro on stub 26 or a Watch Pro 2 on stub 29). A host that knows only 16 fields writes 16
   into a 24-field table and leaves the rest zero: still a valid list, the other apps follow in slot order. The Watch 3
   Pro stub reads 24 fields only when `ORDEREND` follows them, so an older loader's 16 fields stay 16.
 - Names that are not installed are skipped. Installed apps not in the list follow, in slot order. A name listed

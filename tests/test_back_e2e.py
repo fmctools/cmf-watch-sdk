@@ -47,6 +47,7 @@ class BackTest(unittest.TestCase):
         self.assertEqual(uart.count("*** Booting Zephyr"), 1, "guest rebooted")
 
     def test_back_app_menu_list(self):
+        OUT.mkdir(parents=True, exist_ok=True)
         with harness.installed(["loader", "hello", "motor-hog"]) as (emu, port):
             dismiss_popup(emu)
             harness.ready(emu)

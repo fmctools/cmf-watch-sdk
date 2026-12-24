@@ -60,11 +60,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "crash-probe"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+]
+
+[[package]]
 name = "direct-cube"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app",
  "cmf-wp2-ui",
+]
+
+[[package]]
+name = "disconn-alert"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
 ]
 
 [[package]]
@@ -102,6 +116,14 @@ name = "hr-probe"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app",
+]
+
+[[package]]
+name = "inbox"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+ "wp2-core",
 ]
 
 [[package]]
@@ -144,6 +166,13 @@ dependencies = [
 
 [[package]]
 name = "motor-hold"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+]
+
+[[package]]
+name = "timer"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app",

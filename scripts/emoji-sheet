@@ -1,0 +1,25 @@
+#!/usr/bin/env -S uv run --locked --with pillow python
+"""scripts/emoji-sheet TWEMOJI_72x72 [LIST] [SHEET]: the built-in emoji (docs/emoji.md) from a Twemoji
+checkout's assets/72x72: every character of LIST (default fw/emoji/twemoji.txt) scaled to 30 x 30 (wp2apps.emoji.scale), in a sheet of COLUMNS per row, in LIST's order (default fw/emoji/twemoji.png). Pillow reads Twemoji's palette
+PNGs, which wp2apps' own reader does not."""
+from pathlib import Path
+import sys
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from wp2apps import emoji  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+folder = Path(sys.argv[1])
+names = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "fw/emoji/twemoji.txt"
+out = Path(sys.argv[3]) if len(sys.argv) > 3 else ROOT / "fw/emoji/twemoji.png"
+cps = [ord(c) for c in names.read_text().strip()]
+cols = emoji.SHEET_COLUMNS
+sheet = Image.new("RGBA", (cols * emoji.SIDE, -(-len(cps) // cols) * emoji.SIDE))
+for i, cp in enumerate(cps):
+    im = Image.open(folder / f"{cp:x}.png").convert("RGBA")
+    px = emoji.scale(im.width, im.height, im.tobytes())
+    sheet.paste(Image.frombytes("RGBA", (emoji.SIDE, emoji.SIDE), px), (i % cols * emoji.SIDE, i // cols * emoji.SIDE))
+sheet.save(out, optimize=True)
+print(f"{len(cps)} emoji, {out}")

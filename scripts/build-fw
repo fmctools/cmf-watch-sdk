@@ -6,13 +6,16 @@ firmware=${1:-fmc}
 shift || true
 out=$root/fw/target/thumbv7em-none-eabi/release
 mkdir -p "$root/target"
+# Ember carries the loader and puts it over one with a lower version (fw/wp2-stub/src/nand2.rs). Raise it when the
+# firmware needs the newer loader. 2 = apps on /NAND2:, 3 = the hour format for apps
+loader_version=${WP2_LOADER_VERSION:-3}
 cd "$root"
 if [ -f "$root/fw/wp2-loader/Cargo.toml" ]; then
     (cd "$root/fw" && cargo build --release -p wp2-loader)
     llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents "$out/wp2-loader" target/loader.bin
     rm -f target/loader.wp2app
     uv run --locked wp2apps pack target/loader.bin --elf "$out/wp2-loader" --kind loader --name loader \
-        --version "${WP2_LOADER_VERSION:-1}" --output target/loader.wp2app
+        --version "$loader_version" --output target/loader.wp2app
     # the Watch 3 Pro loader: the same crate with its own feature, in its own invocation and target dir (a feature of
     # the loader only, so the stubs never see it)
     (cd "$root/fw" && cargo build --release -p wp2-loader --features wp3 --target-dir target/wp3)
@@ -20,6 +23,6 @@ if [ -f "$root/fw/wp2-loader/Cargo.toml" ]; then
     llvm-objcopy -O binary --set-section-flags .data=alloc,load,contents "$out3/wp2-loader" target/loader-wp3.bin
     rm -f target/loader-wp3.wp2app
     uv run --locked wp2apps pack target/loader-wp3.bin --elf "$out3/wp2-loader" --kind loader --model wp3 \
-        --name loader --version "${WP2_LOADER_VERSION:-1}" --output target/loader-wp3.wp2app
+        --name loader --version "$loader_version" --output target/loader-wp3.wp2app
 fi
 uv run --locked wp2apps build "firmwares/$firmware" "$@"

@@ -47,6 +47,13 @@ def stock_app() -> bytes:
     return data
 
 
+def stock_resources(*names: str) -> list[bytes]:
+    """The stock's resource partitions as the watch has them, e.g. res (/NAND:A), fonts (/NAND:C)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        fwkit("unpack", firmware(), Path(tmp) / "image")
+        return [(Path(tmp) / f"image/raw/{name}.bin.bin").read_bytes() for name in names]
+
+
 def stock_app_wp3() -> bytes:
     data = app_from(firmware(FIRMWARE_WP3))
     if not hashlib.sha256(data).hexdigest().startswith("815a21fc80aa3941"):

@@ -53,6 +53,16 @@ class PublishFmcModels(unittest.TestCase):
         self.assertIn("firmwares/cinder/wp2-stub", mod.PATHS["cinder"]["patched"])
         self.assertEqual(mod.changelog({"kind": "custom"}, "v1", 14, "n"), [{"version": "v1", "notes": "n", "stub": 14}])
 
+    def test_ember_as_cinder(self):
+        mod = load({"FMC_LIVE_PATCHED_EMBER": "e1"})
+        self.assertEqual(mod.live_id("ember", "patched"), "e1")
+        self.assertEqual(mod.BOARD["ember"], mod.BOARD["wp2"])
+        self.assertEqual(mod.tag_of({"kind": "custom", "stub": 36}, "ember"), "ember-stub-v36")
+        self.assertIn("firmwares/ember/wp2-stub", mod.PATHS["ember"]["patched"])
+        ours = {m: mod.ours("Ember: quick settings", m) for m in ("wp2", "wp3", "cinder", "ember")}
+        self.assertEqual(ours, {"wp2": False, "wp3": False, "cinder": False, "ember": True})
+        self.assertTrue(mod.ours("Remember the last page", "wp2"))
+
     def test_unknown_model_refused(self):
         with self.assertRaises(SystemExit):
             load({}).live_id("wp9", "patched")

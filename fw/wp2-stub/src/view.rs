@@ -1,12 +1,12 @@
 use core::ffi::c_void;
+use wp2_core::cards::{turn, Turn, FOCUS, PRELOAD};
 use wp2_core::heap::{self, RES};
 use wp2_core::fs;
 use wp2_core::layout::{slot_path, stub_ram, StubRam, E_NOMEM, FACE_PATH, LOADER_SLOT, NO_FACE};
 use wp2_core::load::load;
 
-const PRELOAD: u32 = 2;
 const DELETE: u32 = 4;
-const FOCUS: u32 = 7;
+const PAINT: u32 = 5;
 const DEFOCUS: u32 = 8;
 const REFUSE: i32 = -2;
 
@@ -37,52 +37,79 @@ pub extern "C" fn wp2_view_proc(view_id: u32, msg: u32, data: *mut c_void) -> i3
     let ram = stub_ram();
     ram.trace[ram.trace_head as usize % ram.trace.len()] = (msg << 16) | view_id;
     ram.trace_head = ram.trace_head.wrapping_add(1);
-    if msg != PRELOAD && ram.loader_state == 1 && u32::from(ram.loader_view) != view_id {
-        return 0; // a view whose instance another view took over
+    if ram.accent_read != 0 && msg != PAINT {
+        crate::accent::load(); // Ember: an app may have set the accent
+    }
+    let owner = (ram.loader_state == 1).then_some(u32::from(ram.loader_view));
+    let turn = turn(msg, view_id, owner, ram.face_app);
+    match turn {
+        // laid out empty (its LAYOUT is ignored below): the stock's pager drags no view without a layout
+        Turn::Park => {
+            let layout: extern "C" fn(u32) -> i32 = unsafe { core::mem::transmute(wp2_core::stock::VIEW_LAYOUT as usize) };
+            return layout(view_id);
+        }
+        Turn::Ignore => return 0,
+        Turn::Pass | Turn::Load => {}
+    }
+    if msg == PRELOAD {
+        return load_loader(ram, view_id, data);
     }
     if msg == FOCUS || msg == DEFOCUS {
         ram.loader_focus = (msg == FOCUS) as u8;
+        if msg == DEFOCUS && ram.update_at != 0 {
+            crate::update::watch(ram);
+        }
     }
-    if msg == FOCUS && ram.reload != 0 && ram.loader_state == 1 {
-        // a new loader or page app arrived while this page was behind the face (ble.rs `end`): drop the old instance
-        // and load the new one as a PRELOAD would; its preload asks the stock for a fresh LAYOUT, which starts the app
-        if wp2_view_proc(view_id, PRELOAD, core::ptr::null_mut()) < 0 {
+    // the loader is another view's, or a new loader or page app arrived while this page was behind the face (ble.rs
+    // `end`): drop the old instance and load one here as a PRELOAD does; its preload asks the stock for a fresh LAYOUT,
+    // which starts the app
+    let load_now = turn == Turn::Load || (msg == FOCUS && ram.reload != 0 && ram.loader_state == 1);
+    if load_now && load_loader(ram, view_id, core::ptr::null_mut()) < 0 {
+        return REFUSE;
+    }
+    if ram.loader_state != 1 {
+        return REFUSE;
+    }
+    let rc = loader(ram)(view_id, msg, data);
+    if msg == DELETE {
+        ram.loader_focus = 0;
+        ram.note_slot = 0; // an app may have written `ncfg` (notes.rs)
+        release(ram);
+        ram.loader_state = 0;
+    }
+    rc
+}
+
+/// The loader for `view_id` from NAND, whoever had it before, and its PRELOAD.
+fn load_loader(ram: &mut StubRam, view_id: u32, data: *mut c_void) -> i32 {
+    ram.reload = 0;
+    ram.loader_view = view_id as u16;
+    if ram.loader_state == 1 {
+        // another view's, or a second PRELOAD without DELETE: let the old instance free its framebuffer first
+        loader(ram)(view_id, DELETE, core::ptr::null_mut());
+        ram.note_slot = 0; // its app may have written `ncfg` (notes.rs)
+    }
+    release(ram);
+    match load(LOADER_SLOT, &mut ram.load_file, &mut ram.load_scratch) {
+        Ok((block, h)) => {
+            ram.loader_block = block as u32;
+            ram.loader_size = h.image_size;
+            ram.loader_entry = h.entry;
+            ram.loader_state = 1;
+        }
+        Err(e) => {
+            ram.loader_state = if e == E_NOMEM { 3 } else { 2 };
+            ram.shortcut = 0;
+            ram.launch = 0; // a widget tap must not start its app on a later, unrelated menu open
             return REFUSE;
         }
     }
-    if msg == PRELOAD {
-        ram.reload = 0;
-        ram.loader_view = view_id as u16;
-        if ram.loader_state == 1 {
-            // a second PRELOAD without DELETE: let the old instance free its framebuffer first
-            loader(ram)(view_id, DELETE, core::ptr::null_mut());
-        }
-        release(ram);
-        match load(LOADER_SLOT, &mut ram.load_file, &mut ram.load_scratch) {
-            Ok((block, h)) => {
-                ram.loader_block = block as u32;
-                ram.loader_size = h.image_size;
-                ram.loader_entry = h.entry;
-                ram.loader_state = 1;
-            }
-            Err(e) => ram.loader_state = if e == E_NOMEM { 3 } else { 2 },
-        }
-    }
-    if ram.loader_state != 1 {
-        ram.launch = 0; // a widget tap must not start its app on a later, unrelated menu open
-        return REFUSE;
-    }
     ram.loader_active = 1;
-    let rc = loader(ram)(view_id, msg, data);
-    if msg == PRELOAD && rc < 0 {
+    let rc = loader(ram)(view_id, PRELOAD, data);
+    if rc < 0 {
         release(ram);
         ram.loader_state = 3;
         return REFUSE;
-    }
-    if msg == DELETE {
-        ram.loader_focus = 0;
-        release(ram);
-        ram.loader_state = 0;
     }
     rc
 }

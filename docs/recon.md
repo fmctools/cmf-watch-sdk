@@ -416,7 +416,8 @@ automatic pick filled 16..23); the 17th and 24th rows of the stock list and of t
 slot 23 and came back; the Apps row follows the 24th app; removing slot 20 left 23 and the 21st row then opened slot
 21; a reboot kept the 23; a reversed 23-name order put slot 23 first and slot 6 on the 17th row (a 16-name reading
 would put slot 0 there); after a second reboot the order held (first row slot 23, last row slot 0). The Watch Pro 2
-e2e (`tests/test_slots16_e2e.py`) still passes on stub 26: 16 slots, an upload to slot 16 is refused.
+e2e (then `tests/test_slots16_e2e.py`) still passed on stub 26: 16 slots, an upload to slot 16 is refused. Stub 29
+gives the Watch Pro 2 24 slots too (`docs/abi-1.4.md`, "24 app slots on the Watch Pro 2"; `tests/test_slots24_e2e.py`).
 
 Emulator hazard (not FMC code): after ~550..800 guest s with no BLE link the stock stack sends vendor HCI `0xFC8B`;
 Netsim's rootcanal decodes it as Intel "DDC Config Write", fails its length check (`len >= 2 && offset + len + 1 <=
@@ -451,7 +452,7 @@ thread switch-out hook `0x1004D6F0` and `set_autosleep_time` `0x10149420`; emula
 
 | Item | Value | Confidence |
 |---|---|---|
-| Thread list | `_kernel` `0x380445B0`, list head `+0x2C`, `k_thread`: next `+0x74`, name `+0x78`, `s8` prio `+0xE`, state `+0xD`, `u64` run time `+0xC0`. The switch-out hook prints `Thread %p %s run time %d ms` for a run over 10 ms at prio ≤ 14 | high |
+| Thread list | `_kernel` `0x380445B0`, list head `+0x2C`, `k_thread`: next `+0x74`, name `+0x78`, `s8` prio `+0xE`, state `+0xD`, stack start and size `+0x9C`, `u64` run time `+0xC0`. The switch-out hook prints `Thread %p %s run time %d ms` for a run over 10 ms at prio ≤ 14 | high |
 | Priority map (emulator, after boot) | cooperative: `displayworkq` −12, `BT HCI RX` −10, `BT TX` −9, `BT RX` −8, `prd_tsk_workq` −2, `dspworkq` −2, `sysworkq` −1. Preemptive: `main` 0, `media` 1, `BT MONITOR` 1, `bluetooth` 2, `lvglworkq` 2, a work queue 2, `ui_service` 3, `gps_service` 4, `diskio_cache` 4, `sensor_service` 5, `res_preload` 5, work queues 6, 7, 8, `userworkq` 8, `launcher` 10, `logsrv` 11, `wewear_read` 12, `tcomp_workq` 12, `vendor`, `vendor_read`, `ble_fate`, `fate_read`, `wewear`, `wewear_ftp`, `wewear_ftp_read` and a work queue 13, `standby` 14, `actlog` 14, `shell_uart` 14, `idle 00` 15 | high |
 | App priority | `idle` is 15, so `CONFIG_NUM_PREEMPT_PRIORITIES` = 15 and 14 is the lowest priority `k_thread_create` accepts for another thread. Apps run at **14**, equal to `standby`, `actlog` and `shell_uart`. With `motor-hog` spinning: at 4, `wp2apps list` failed after 7.3 s (the vendor/wewear threads at 13 starve); at 14 it answered in 1.5 s, and `standby` still ran (the panel blanked after the BLE disconnect and closed the view, which it did not at 4) | high (emulator) |
 | Charge popup | `p 4000 1 60` (charger in) → `msgbox_cache popup … mid:262` → `set_popup_msgbox id:0 - 262, flag:1`: `*(u8*)0x3800FAF4 = 1`, `*(u16*)0x3800FAF6 = 262`; `set_autosleep_time:10000`; the stock buzzes the motor itself (`980 ‰`, 30 Hz, 300 ms). No table lookup or `call` needed | high |
@@ -677,6 +678,14 @@ with the bpm), the stock workout's pause, the battery cost. Calling `hr_callback
 `os_mutex_lock` first stopped the emulator twice ("Guest hit a fatal or unsupported path"); the probe calls it on
 `ui_service`.
 
+## Steps
+
+| Item | Value | Confidence |
+|---|---|---|
+| Today's totals | ux2sys `0x15`, getter `0x100E2C6C`: refreshes, then copies 500 B from `0x3800ACDC` (user block 0 + `0x34E4`). `+0` steps, `+0x1A4` kcal, `+0x18` 24 hourly step counts | high (code, emulator) |
+| Refresh | `0x100C7204`: steps = the algorithm's count (`0x101DA9D2`) + the base u32 `0x3800CB1C`, with floats for distance and kcal; also the week's sums. The stock tile (`0x100A803C`, widgets 1-6) calls the getter on the UI thread | high (code) |
+| Goals | ux2sys `0x33`, getter `0x100E1F08`: 28 B from `0x38007904`, `+0` steps (10000 when 0), `+8` kcal | high (code) |
+
 ## GPS
 
 Ghidra (`scripts/recon/decomp`) on the functions below, the ux2sys table `0x101F4274` and the AT table
@@ -842,17 +851,76 @@ another app installed into the slot) unlinks it. Stub size: `0x2B5F` → `0x2DB3
 | Free view ids | the stock view table ends at id 237; `0xF1`…`0xFF` are unused. `wp2apps firmware` adds `0xF8`…`0xFF` (the same proc as `0xF0`, 8 × 24 B) | high (static) |
 | App page | view `0xF8 + slot`: the loader starts that app at LAYOUT (`cards.rs page_slot`) when its package declares a page. DEFOCUS pauses it (`APP_PAUSED`), FOCUS resumes or restarts it. A widget tap (`jump 208 -> 240`) PRELOADs `0xF0` while the page still exists: the stub hands the loader to the new view (`StubRam.loader_view`) and ignores the old view's later DELETE. The next face layout creates the page again and it starts the app again | high (emulator, `tests/test_app_pages_e2e.py`) |
 | Install under a page (stub 6) | the loader and its app run from RES heap copies (`load.rs`), so the packages may change under them. The stub tracks the loader view's focus (`StubRam.loader_focus`, msg 7/8); with the page out of view `BEGIN` for `0xFF` or the page's slot is taken and `END` sets `StubRam.reload`. At the page's next FOCUS the stub runs a PRELOAD on the same view: the old instance gets DELETE, the new one's preload calls `ui_view_layout`, the view manager sends a fresh LAYOUT and the new loader starts the new app. No fault, the stock keeps the page | high (emulator, `tests/test_page_install_e2e.py`) |
+| Face app and a page (stub 35) | the stock PRELOADs the pages after the face got its FOCUS, so the page took the only loader and the face stayed black (stubs 27–34, FMC and Cinder). `cards.rs turn`: a page's PRELOAD while the face app has the loader only asks for a LAYOUT and leaves it empty; without that LAYOUT the pager does not drag the page in (the swipe does nothing). At FOCUS the face or the page loads the loader if another of them has it or it is not loaded. Two app pages on one list follow the same rule (host test only, not tried in the emulator) | high (emulator, `tests/test_face_app_e2e.py`) |
 | Card list store | the 0x906D set copies its 98 B to `0x38007880` and calls `0x100E05EC(0xE4, 0)`. The loader does the same from the Apps menu: the store changes at once, the pager uses it from its next layout (CardList re-reads property 0x2F into `0x38045CA0` then) | high (emulator) |
 | Declarations | `app_features!` puts `"WP2F", flags, 0, 0, 0` into `.wp2info` after the icon (offset 0 without one); the menu's scan reads it after the icon. Not in the package header: its reserved bytes must be 0 for every stub so far | high |
 
-Still open: two app pages, or `view:0xF0` and an app page on one list, each PRELOAD takes the loader from the other
-and leaves the other page blank (the menu allows one page; `cards set` does not check); what the stock does with the
+Still open: `view:0xF0` and an app page on one list, each PRELOAD takes the loader from the other and leaves the other
+page blank (`cards set` does not check); what the stock does with the
 crown press on a page (the loader leaves it to the stock); an app page's memory while the face shows (its block stays
 allocated); a `cards set` while the card is on screen; the package icon on the tile (the stub has no room for an
 icon reader; the tile is text only); `param_id` of the stock families; byte `0x61`.
 
 Not proven in the first pass (no emulator on that machine) and settled by the emulator results above: the widget
 drawing and tapping. Still unmeasured: what the 1 s update costs (the stub's update returns at once).
+
+### Watch 3 Pro (1.0.1.77): widget cards and app pages (stub 32)
+
+Re-derived on the stock jx402_08 1.0.1.77 `app.bin` (sha256 `815a21fc…`) by disassembly; the WP2 addresses above do
+not carry over. Stub 32 adds the app widget and the app pages with the Watch Pro 2's behavior: "Add widget" / "Add
+page" in the long-press sheet, a tap that opens the app, PUSH from the phone, and a delete that drops the app's cards.
+
+| Item | Address / value | Confidence |
+|---|---|---|
+| Card list property (ux2sys) | `0x32`, 0x122 = 290 B: 8 cards of 36 B, then wrap at `+0x120` and one byte | high (disassembly of the 0x906D handler and the layout; emulator: RAM reads of `0x3800A404`) |
+| Store and save | `cards_store` `0x3800A404`; save `0x100D9FC8(0xE7, 0)` (the WP2 save takes `0xE4`) | high (0x906D set path) |
+| Layout's copy | `CardList` `0x100949DC` reads it into `0x3805E8E2` with `prop_read` `0x100DA35C` | high |
+| Card type 1 (widgets) | `+2` count (<= 4, clamped); widget k: an 8 B record at `+4+8k`, its u8 id at `+7+8k`, u16 param at `+10+8k` | high |
+| Card type 2 (a view) | `+2` u16 view id | high |
+| Card type 3 | `+2` u16 mapped through the 10-pair table at `0x102352D6` (0x18 -> 0x108 ... 0x21 -> 0x112) to a view. The emulator's stock list is five of them (`0x21`, `0x19`, `0x1A`, `0x1B`, `0x1C`), then one type 1 card of four stock widgets (`0x0C`, …); `wp2_core::cards` counts type 3 on this model (`Fmt::mapped`), or a new card would overwrite the first | high (static + emulator) |
+| 0x906D wire | get: `01 wrap count` then type 2/3 `t u16`, type 1 `01 n n x (id u8, param u16 LE)`; set: `01 wrap count (<= 8)` then the cards, written to `0x3800A404` and saved with `0xE7`. The set path does not check widget ids | high (disassembly, `ble906d.txt`) |
+| Card views | `card_widget_view`..`8`, ids `0xD0`..`0xD7` (records `0x10000D68`..`0x10000CDC`, procs `0x10094B29`..`0x10094BED` -> `0x100CFDB8`) | high |
+| `wgt_reg` | `0x1021BEA0`, 24 pointers, ids 0..0x17, all size class 0; the word after it (`0x00D10200`) is data, not a free entry | high |
+| `wgt_reg` entry | `{u8 id, u8 class, u16 state, u32 scene, u32 tap, delete +0xC, create +0x10, update +0x14, focus +0x18, reload +0x1C}` (the WP2 shape) | high (layout and lookup disassembly) |
+| `wgt_reg` lookup | `0x1009498C`: `cmp r0, #0x17` / `ldrls r3, [pc]` / `ldr r0, [r3, r0, lsl #2]`, literal at `0x1009499C`; its only callers are the card layout (`0x10094CF2`, `0x10094D10`) | high (xref over the whole image) |
+| Card layout | `0x10094C08` (`_card_widget_view_layout`): sizes per class from `0x10201E04` (0: 180x180, 1: 180x180, 2: 180x374, 3: 374x180, 4: 374x374), radius table after it; origin (46, 46), gap 14, wraps at 374; per widget `lv_obj_create` `0x10138B48`, `[obj+0x10]` = param (a word), size `0x101E4E22`, radius `0x101E6676`, bg opa `0x101E64C4(obj, 0xFF, 0)`, click cb `0x101CD003` (event 4, user data = the entry's tap), pos `0x101E4DB0`; ctx at `viewdata + 0x28 + 0x20k` (obj +0x10, state +0x14, id +0x18), entries at `viewdata + 0xA8 + 4k`; create then update; 1 s timer `0x101CCFF5` at `+0xB8` | high (disassembly, `layout.txt`) |
+| Tap handler | `0x101CD002`: action < 0x118: 0 nothing, 0x6C sport, else `view_open` `0x1019DEB0(action, 0)`; action >= 0x118: called as code with r0 = the target | high |
+| `0x10094AB0` (class by id, tables `0x102040EA` / `0x10204114`) | only on a dead path; the layout takes the class from the entry's byte 1 | medium (no live caller found) |
+| Fonts | `font_open_stock` `0x100D9151` (adds line spacing by path pointer: font24M +4, font32M +6); paths font24L `0x10263FF1`, font24M `0x10264006`, font32M `0x10238A39`. WP2: `0x102168B3`, `0x10201D85`, `0x10201DC4` | high |
+| `fw0_sys` partition | `0x24000..0x36F000` = `0x34B000`, then 400 KiB reserved (cmf.arnv.dev's NOR table, the same as the Watch Pro 2). The stock app is `0x2BD280`, so `0x8DD80` B can follow it; `WP3_STUB_MAX` was an unmeasured `0x5000` and is now `0x10000` | high: an app.bin `0x7080` B past the stock end (this stub with the goal buzz below) installed through the stock OTA and runs on a real Watch 3 Pro (2026-12-20); the reserved area itself is from the third-party table (no ACPT in the OTA image) |
+
+The registry has no free entry, so the patcher (`firmware.py add_stub_wp3`, header version 4) copies the 24 stock
+pointers after the stub, appends the stub's entry as id `0x18`, repoints the literal at `0x1009499C` and raises the
+lookup's bound at `0x1009498C` from `cmp r0, #0x17` (`0x2817`) to `#0x18` (`0x2818`). Both stock values are checked
+before they change. The stub's entry (`firmwares/fmc/wp3-stub/src/card.rs`) is class 3 (374x180), param 0 the Apps
+tile, param n app slot n - 1, drawn from the slot's `.wgt` record (`wp2_core::widget::card`: text, `columns`, or the
+package name). Pages: 24 view records `0x151..0x168` (name and proc of the menu view 0x147) follow the menu record in
+the copied view table; a card of type 2 with view `0x151 + slot` is that app's page.
+
+| Budget | Stub 22 | Stub 32 | Limit | Confidence |
+|---|---|---|---|---|
+| WP3 stub (`wp3-stub.bin`) | `0x411D` | `0x5DD5` (24 021 B) | | high (build) |
+| WP3 stub + view table + registry in `app-wp3.bin` | `0x4FA4` | `0x6EA0` (+ 24 page records, 25 registry words) | `0x10000` (`WP3_STUB_MAX`) | high (build) |
+| `StubRam` | | PUSH clocks of slots 16..23 in `push_at_hi` (stub 29); `widget_generation` | `0x1000` | high (layout tests) |
+
+Emulator run (2026-12-19, stock 1.0.1.77 + stub 23 of that branch, now 32, + the loader of this branch, Weather in slot 0; frames not
+committed):
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Add widget | a long press on Weather's row in the stock list opens the sheet; Add widget appends `01 00 01 00 00 00 00 18 00 00 01 00` after the stock cards, and the card is the first one left of the face (view `0xD1`) | high (emulator) |
+| PUSH | FMC Companion's golden Weather vector (`push-vectors.json` `weather_cards[0]`, 87 B columns) answers Ok and draws four columns with icons; text records draw; a push while the card is on screen draws within a second | high (emulator) |
+| Card view lifetime | the card view stays alive across swipes to the face and back (no DELETE, no create), so a record read only at create went stale. PUSH and the loader's `save_widget` bump `StubRam.widget_generation`; the card's `update` (1 s timer) draws again on a change | high (emulator) |
+| Degree sign | font24M and font32M draw neither `°` (C2 B0) nor `º` (C2 BA); U+02DA, U+2218, U+2103 and U+1D52 neither. The card draws a ring object at each mark, as Weather's own screen does | high (emulator frames) |
+| Tap | opens the loader view `0x147` with `launch` = slot + 1, and Weather runs | high (emulator) |
+| Card order | the pager shows the list from its last entry: the face, then entry 7, 6, …, 0 (with the widget card last, a swipe gave `0xD1`, `0xD0`, the five mapped cards, then entry 0). So `Fmt::near_face_last`: Add page appends `02 00 51 01`, a new app widget card goes before the page, and the page is the first card left of the face as on the Watch Pro 2 | high (emulator) |
+| Add page | the loader runs Weather on the page | high (emulator) |
+| Page LAYOUT without PRELOAD | after a page view's DELETE the pager may create it again with LAYOUT only (messages `2 3 8 4`, then `3 8 7`), so the stub drew "No loader installed". A LAYOUT with no loader loaded now loads it as a PRELOAD would; the loader's preload posts a fresh LAYOUT (`view_layout`) | high (emulator trace in `StubRam.trace`) |
+| Remove widget, Remove page, delete | each drops its card and leaves the stock cards as they were; deleting the app over BLE drops both | high (emulator) |
+| Persistence | `0x100D9FC8(0xE7, 0)` only posts the save; the card store sits in the RAM user block that data_storage type 0 holds, and type 0 is written by `save_all_data` (`0x100BA94C`: types 0, 1, 2, …; callers `0x1003C5D4`, `0x100E3B70`, `0x10155222`, `0x101552C4`, `0x101B05B6`) and a few other paths, so a bare `system_reset` lost an edit since the last flush, as it loses a phone 0x906D edit. The loader now writes type 0 itself after Add/Remove widget or page and after a delete (`0x101D0ECD(0, -1)`, the call wfguard makes for type 1) | high (emulator), the callers' names unverified |
+| Records on NAND | a widget record closed without `fs_sync` (`0x101162D9`) was not on the NAND after a reset; PUSH and the loader's `save_widget` now sync before closing. A machine reset with nothing saved first keeps the cards, the page and the pushed record byte for byte, also 1, 5 and 30 s after a push (emulator, 2026-12-20) | high (emulator) |
+| Weather's own record | Weather writes its own text record ("Weather", or "Open the app" with no data) each time it runs: from the card, the list or its page. A page next to the face is created at boot and runs its app, so with Weather on a page the card shows Weather's record after a reboot until the phone pushes again. PUSH takes one new write per record per 60 s (the same bytes again cost nothing) and answers LATER with the ms left before that | high (emulator) |
+| rustc 1.100.1 | written inline in `degree_label`, the build read `lv_obj_create`'s and `label`'s results from r11 and r1 instead of r0, so the ring went to `lv_obj_set_size(NULL)` and the watch faulted at every boot with a columns record. `ring_after` is its own `#[inline(never)]` function now; check the disassembly after changes there | high (disassembly + gdb) |
 
 ## Stock watch faces over BLE: set active, delete (0xFFFF9055)
 
@@ -907,6 +975,36 @@ Other paths:
 
 Not yet tried on hardware: unlist (delete); a set while the watch is in face edit mode (`WFM in EditMode` suggests the
 handler waits for it); dropping the active face (the code takes the entry at `idx`, so pick another `idx`).
+
+## Period tasks
+
+The stock's own scheduler for work that must run in deep sleep (alarm clock, step and weather updates). Stub 28 keeps one
+entry in it for the apps' alarms (`fw/wp2-stub/src/alarm.rs`). JX402 `1.0.0.73`.
+
+| What | Finding | Confidence |
+|---|---|---|
+| Table | `0x3800FC08`, 20 entries × `0x28` B: `+0` priv, `+4` process(now lo, now hi, entry), `+8` check(same) → due, `+0xC` timeout(same) → ms to the next run, -1 = none, `+0x10` period, `+0x18` u64 last run, `+0x20` flags (bit 0 used, 1 the counter's base, 2 run once now, 3 due) | high (static) |
+| Register | `0x101B9F08(ops *{process, check, timeout}, priv, period)` → `0x100E5EE0`: an entry with the same process is cleared and set again, then the runner is kicked. Any thread (no lock: the runner may look at a half-set entry, as with the stock's own) | high (emulator) |
+| Runner | work `0x100E5C58` on a work queue, not the UI thread: takes wake lock type 0, runs the due entries at priority 6, asks each for its timeout, sets the hardware alarm `ALARM8HZ_0` to the nearest (at most 300 s; `period_task_set_timeout_ms alarm_msec N` on UART) | high (static, emulator) |
+| Clock | `0x100E5B58()` → u64 ms from the PMU's 8 Hz counter, which runs in deep sleep | high (static) |
+| Interrupt | PMU notify 5 → `0x101212F8(dev)`, dev = `**0x100E5DDC` → the runner again. The emulator counts the 8 Hz clock but never raises the alarm (the stock's planned runs do not come either) | high (emulator) |
+| From a dark screen | a full wake lock (`0x101B59A8(id)`), then `OPEN_VIEW` from the runner: the view is laid out, `Exit S1`, `display blanking off` | high (emulator, S1); deep sleep not checked |
+| Message time | `0x100C148C()` → now as the message record has it (the ANCS parser `0x10052A64` writes it big-endian at `+2`); app type `0xFF` = an app without its own icon | high (static) |
+
+## App crashes
+
+`fw/wp2-loader/src/crash.rs`, loader only (no stub change). Before it, a CPU fault of an app rebooted the watch, and
+with that app as the face or a page every boot did it again (emulator: 4 boots in 40 s with `crash-probe` as the face).
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Vector table | VTOR = `0x2FFB4A00` (SRAM, writable), copied from app.bin `+0x200`. HardFault, MemManage, BusFault and UsageFault all go to `0x10105C2C` (Zephyr `z_arm_fault`: r0 = MSP, r1 = PSP, r2 = EXC_RETURN → `0x10105984`), which flushes the storage, logs and resets the watch | high (static + emulator) |
+| Catch | while an app runs the four vectors are the loader's. A fault from thread mode on the process stack, with PSP inside the app's thread buffer and BASEPRI 0, gets its CFSR/HFSR bits and the pending lazy FP save cleared and returns to a fresh frame at the top of the app's stack, which parks the thread with exit code -1000. The UI tick then stops the app as for any exit. Any other fault goes to the stock handler with its registers as they were | high (emulator, both models) |
+| Not covered | a fault on another thread (stock LVGL code on something the app gave it), a stock assert or heap panic, memory the app broke before it faulted, a stock lock the app held inside an API call | - |
+| Auto-start guard | the face and a page start with the watch. `/NAND:/wp2apps/face.grd` and `page.grd` hold the flag of `wfguard.rs` (the same stages and rules), id = the package's body checksum. Written only for a start in the first 120 s after boot, so later starts cost no NAND write; deleted after 65 s, or when the view goes away. A refused face: `face` is deleted and PRELOAD fails, so the stub shows the stock face. A refused page: PRELOAD fails, the flag stays | high (emulator) |
+| Back to the stock face | the stock's `0x1005DAAC` (enter clock, no arguments) from a one-shot `lv_timer`, a jump 16 → 16 | high (emulator) |
+
+Tests: `tests/test_crash_e2e.py`. Not yet on hardware.
 
 ## Watch face boot guard (stub 9)
 
@@ -1023,7 +1121,8 @@ every stock name to `model::WP3` (fs/heap/load through wp2-core `port.rs`; lv_ob
 0xCB; keys 0x1E / 0x1F / 0x04000001 / 0x71; wake id 0x147; AOD msgbox 0x136; time from the UTC API). The package
 records the model in header byte 0x38 (2; reserved and zero for WP2, so a WP2 stub refuses it, and the WP3 stub
 refuses a loader without it). The stub's view 0x147 loads slot L as the WP2 stub's view.rs does and shows a
-placeholder ("No loader installed") when it cannot. The stock music tile, widget cards and pages remain unsupported on this model (M3).
+placeholder ("No loader installed") when it cannot. The stock music tile remains unsupported on this model (M3); widget
+cards and app pages came with stub 32 ("Watch 3 Pro (1.0.1.77): widget cards and app pages").
 
 | Item | WP2 1.0.0.73 | Watch 3 Pro 1.0.1.77 |
 |---|---|---|
@@ -1212,7 +1311,7 @@ before, so its lr is saved). The info pool word is never patched: it feeds `AT G
 emulator: `GETVERSION:1.0.1.77-fmc`). Emulator (virtual BLE only): both models show the label on the About page,
 `AT GETVERSION` answers the stock version, and three boots each are clean.
 
-## Emoji font (stub 15, docs/emoji.md)
+## Emoji font (stub 30, docs/emoji.md)
 
 | Item | Value | Confidence |
 |---|---|---|
@@ -1223,22 +1322,23 @@ emulator: `GETVERSION:1.0.1.77-fmc`). Emulator (virtual BLE only): both models s
 | File mapping | `FUN_101D73AA` returns 0: pixels are read per glyph with seek + read (`FUN_10182C70`), never mapped, so the file may sit on the FAT | high |
 | Stand-in | `FUN_10185BBC(font, 0x56D7, 0x1F53E)` after the open: text font stand-in U+56D7, emoji stand-in U+1F53E loaded into the cache (`FUN_10182C70`); a font without it logs `wrong default emoji code, not found` and its first glyph stands in | high (emulator) |
 | When | once at boot (UART `open bitmap emoji font failed` at ~4.5 s when the file is missing; the font then has no emoji, nothing else fails) | high (emulator) |
+| File calls | `fs_read` `0x10107238`, `fs_seek` `0x101072F0`, `fs_close` `0x101071E0` call `file.mp->fs` (`mp + 0x1C`): `+4` read, `+0xC` lseek, `+0x10` tell, `+0x1C` close, a null entry answers `-ENOTSUP`; `fs_open` sets `file + 8` (flags) and clears `+9`, `fs_close` clears `+4` and `+9`. Stub 30 serves its built-in emoji through such a table (docs/emoji.md) | high (code), emulator |
 | Emulator | stock `emoji28.font` in the fixtures: 52 entries, 141 248 B, first `0x1F3BE`. A 54-entry font on `/NAND:/` opens after a reboot and the reader returns its pixels byte for byte (2026-12-17). A hand-made message popup (`FUN_100C45A4` + `msgbox_cache_popup(0x105)`) trips the virtual watchdog, with or without emoji; glyph pixels in the cache are not 64-byte aligned (`0x4006C020` stop) | high |
 
 ## Cinder: deleted stock apps
 
-Cinder (firmwares/cinder) hides the stock app list rows outside `KEEP` (2 Heart Rate, 12 Music, 23 Find My Phone,
-24 Settings) and deletes those apps: their views, their widgets and the Exercise videos. Static work on the stock
+Cinder (firmwares/cinder) hides the stock app list rows outside `KEEP` (2 Heart Rate, 5 Activity, 12 Music,
+23 Find My Phone, 24 Settings) and deletes those apps: their views, their widgets and the Exercise videos. Static work on the stock
 1.0.0.73 `app.bin` (capstone), checked in the emulator (`tests/test_cinder_delete_e2e.py`). The code of the deleted
 apps stays in `app.bin`; nothing can reach it.
 
 | Item | Finding | Confidence |
 |---|---|---|
-| Row targets | `0x101EAF40` `{icon, label, target}`: a target ≤ `0xF4` is a view id, above it a launch function. Functions: row 1 opens `0x6D`/`0x6E` (Exercise records), 2 `0x101D7EF8(…, 0xB2)` app_heart, 4 `(…, 0xE8)` vitality data, 5 `(…, 0x79)` activity, 6 `(…, 0xE9)` sleep data, 7 `OPEN_VIEW(0x9B)` stress, 8 `0xDA`/`0xD9` cycles, 9 `0xEB` world clock connect, 14 `(…, 0x5A)` weather. `drop_views` in firmware.toml names every view of rows 0, 1, 3–11, 13–22 (72 views) | high (static) |
+| Row targets | `0x101EAF40` `{icon, label, target}`: a target ≤ `0xF4` is a view id, above it a launch function. Functions: row 1 opens `0x6D`/`0x6E` (Exercise records), 2 `0x101D7EF8(…, 0xB2)` app_heart, 4 `(…, 0xE8)` vitality data, 5 `(…, 0x79)` activity, 6 `(…, 0xE9)` sleep data, 7 `OPEN_VIEW(0x9B)` stress, 8 `0xDA`/`0xD9` cycles, 9 `0xEB` world clock connect, 14 `(…, 0x5A)` weather. `drop_views` in firmware.toml names every view of rows 0, 1, 3, 4, 6–11, 13–21 (63 views) | high (static) |
 | Missing view entry | with the entry taken out of the table, `OPEN_VIEW` refuses cleanly (`view(106) entry not registered`, returns −1), but the launch function `0x101D7EF8` (rows, widget taps) jumps the stack to the missing id (`jump 16 -> 233`): the face loses focus and touch does nothing until the crown resets to the clock. So the entries stay | high (emulator) |
 | `gone_view` (stub header 6) | a dropped entry keeps its id and name, its proc becomes the stub's `view::wp2_gone_view` (desc 0): at PRELOAD it starts a one-shot `lv_timer` on the stock pop `0x101897FD` and returns 0. Both paths come back where they started within a tick: `jump 16 -> 106`, `jump 106 -> 16`; `jump 16 -> 233`, `jump 233 -> 16` (launch function called on `ui_service`) | high (emulator) |
 | Other openers | a scan for `movs r0/r1, #id` before `OPEN_VIEW`/jump/`0x101D7EF8` finds the jumps to dropped ids (`0x45`, `0xD9`, `0xDE`) only inside dropped views' own code; `OPEN_VIEW(0xCD)` at `0x1005DCB0` is the launcher's side-key shortcut (Calculator); `OPEN_VIEW(0x6A)` at `0x1006C926` opens the Exercise list from outside. 22 call sites load the id another way (tables, presenters): `gone_view` covers them as well | medium (static) |
-| Widgets | `wgt_reg` slots of deleted apps (`keep_widgets` leaves `0x00`, `0x19`–`0x1E` heart rate, `0x44`–`0x47`, `0x5C` music) are cleared. A card then draws a red placeholder with the id for each (`wgt_reg not found, wgt_id:46`), so the list itself is pruned: the stub replaces CardList's read of property 0x2F (`bl 0x100E096C` at `0x1009B7F8`) with `card::wp2_cards_read`, which drops widgets whose slot is empty and view cards whose view is missing or has `gone_view` (`wp2_core::cards::prune`), then empty cards. The emulator's default list (`93,97 | 25,46,35 | 92,4,90/2 | 72,81,83`) becomes heart rate alone and the music tile alone (`CardList: 208 209`) | high (emulator) |
+| Widgets | `wgt_reg` slots of deleted apps (`keep_widgets` leaves `0x00`, `0x01`–`0x18` and `0x5D` activity, `0x19`–`0x1E` heart rate, `0x44`–`0x47`, `0x5C` music) are cleared. A card then draws a red placeholder with the id for each (`wgt_reg not found, wgt_id:46`), so the list itself is pruned: the stub replaces CardList's read of property 0x2F (`bl 0x100E096C` at `0x1009B7F8`) with `card::wp2_cards_read`, which drops widgets whose slot is empty and view cards whose view is missing or has `gone_view` (`wp2_core::cards::prune`), then empty cards. The emulator's default list (`93,97 | 25,46,35 | 92,4,90/2 | 72,81,83`) becomes activity alone, heart rate alone, the music and steps tiles (`CardList: 208 209 210`) | high (emulator) |
 | Widget tap actions | ids 1–24 activity views, 25–30 app_heart (`0x101D7EF8`), 31–36 SpO2 `0x73`, 37–42 stress `0x9B`, 43–48 sleep `0xE9`, 49–53 and 97–98 weather `0x5A`, 54–58 timer `0x63`, 59–62 breathing `0x8C`, 63, 65–67 stopwatch `0x1C`, 68–71 no action, 72–86 phone call views, 87–91 Exercise `0x6B`, 92 music `0x90`, 93 activity `0x79`, 94 vitality `0xE8`, 95–96 cycles `0xDA` | high (static) |
 | `/NAND:E` | the only path on it is `"/NAND:E/%d.ajs"` (`0x10218005`), read from three places between `sport_prepartion_view`'s desc and `sport_prompt_sel_view`'s (Exercise preparation, a dropped view); the other `"/NAND:E"` reference is the mount table (`0x101DF778`) | high (static) |
 | Empty res_e | `ota-image --empty-res-e` (firmware.toml `empty_res_e`): res_e is a 64-byte SDFS with no files, byte for byte the empty SDFS the stock fixture NAND holds at `0x5BE9000` (`"sdfs.bin"`, count 0, size `0x40`). ota.xml: `file_size` the stored bytes, `orig_size` 64, `checksum` CRC32 of the raw bytes (as the stock: `0xA8749CF2` is the CRC of the unpacked res_e), `version` 5 → 6. The image is 17.7 MB instead of 56.9 MB; `fwkit verify` ok | high (static) |
@@ -1265,7 +1365,7 @@ a brick risk if it goes wrong. A safer use of the freed area: res_e stays read-o
 ## res_e as a second FAT volume
 
 Static (Ghidra, capstone) on WP2 `1.0.0.73` and WP3 `1.0.1.77`, then the WP2 emulator (2026-12-21). Built as
-`/NAND2:` in Cinder: `firmware.patch(nand2=True)`, stub `nand2.rs`, `wp2apps volume`; e2e `tests/test_nand2_e2e.py`.
+`/NAND2:` in Ember: `firmware.patch(nand2=True)`, stub `nand2.rs`, `wp2apps volume`; e2e `tests/test_nand2_e2e.py`.
 No partition-table change: the FAT lives in res_e's own 64 MB, past the SDFS res_e still carries.
 
 | Item | Finding | Confidence |
@@ -1279,10 +1379,11 @@ No partition-table change: the FAT lives in res_e's own 64 MB, past the SDFS res
 | Boot check | `_res_file_check` `0x100F5DF8` reads res_e's sector 0 (needs `"sdfs.bin"`), sums the entry table and each listed file's data, nothing else. SDFS header: `+0xC` count, `+0x10` total size (stock res_e `0x380DE00`, Cinder's empty one `0x40`) | high (emulator) |
 | FAT over SDFS data | stock res_e (19 videos), FAT at +16 MiB: the next boot fails `/NAND:E check`, `res_chk` set, the "upgrade again" screen | high (emulator) |
 | FAT past the SDFS | empty SDFS, FAT at +8 MiB (56 MiB): format in the BLE thread (`wewear_read`, 12 KiB stack), write, read, `system_reset`: `/NAND:E check ok`, mounted again with NO_FORMAT at the face's first load, file intact | high (emulator e2e) |
-| Stub | `nand2::mount` from `wp2_wf_boot` (ui_service, after the stock mounts): gate = volume 3's name is `NAND2`; read res_e's SDFS header through the new disk; `Blocked` when its size passes `RESERVE` (8 MiB, the build refuses a bigger res_e), else the disk moves to `res_e + RESERVE` and mounts with NO_FORMAT. Allocations: `0x10146A3D(size)` (zeroed), free `0x101CE04B`; disk 0x20 B and mount + FATFS 0x274 B, kept for the boot | high (emulator e2e) |
-| Apps on `/NAND2:` | stub 28: `nand2::mount(format)` moves every app slot's file (`name_slot(name[0])`, then `.` or `_`) from `/NAND:/wp2apps` to `/NAND2:/wp2apps` (copy, then unlink, a batch per directory pass; `fs_opendir/readdir/closedir` `0x10107D08/0x10107E08/0x10107AE8`) and sets `StubRam::apps_root` only when none is left; `layout::apps_dir` (stub, loader through `wp2_apps_nand2`) builds every app slot's path from it. Emulator e2e: hello installed before the format moves, a later install lands on `/NAND2:`, both match their packages byte for byte (sampled every 2 KiB), hello starts from its row after a reboot | high (emulator e2e) |
-| FTL write cache | a copy that alternates `/NAND:` reads with `/NAND2:` writes (512 or 256 B) leaves the old res_e bytes (the videos' JPEG tables) in every sector but the last one `f_close` flushed; the same writes from one thread with no read in between land. The disk ops hold no state, so the loss is in the spinand layer under both volumes. `nand2::copy` therefore syncs (`fs_sync` `0x101073A5`) after every 4 KiB heap chunk. An install writes 128 B per packet with the file open between packets and passed e2e; its CRC re-read (`ble::verify`) turns such a loss into a failed install. The loader's app-data writes are one open-write-close each | high (emulator e2e) |
-| Risks (watch) | an OTA with another res_e version rewrites res_e from its start: one bigger than 8 MiB (stock, FMC: 57 MB) destroys the FAT; back on Cinder the volume is `blank` and stays so until a host formats it. Real NAND wear, bad blocks and power loss during FAT writes are not tested; whether a factory reset clears the volume is unknown | medium |
+| Stub | `nand2::boot` from `wp2_wf_boot` (ui_service, 16 KiB stack, after the stock mounts): gate = volume 3's name is `NAND2`; read res_e's SDFS header through the new disk; `Blocked` when its size passes `RESERVE` (16 MiB, the build refuses a bigger res_e; Ember's fonts and loader are 9.2 MB), else the disk moves to `res_e + RESERVE` and mounts, with the mount op's own `f_mkfs` on `FR_NO_FILESYSTEM` only. Allocations: `0x10146A3D(size)` (zeroed), free `0x101CE04B`; disk 0x20 B and mount + FATFS 0x274 B, kept for the boot | high (emulator e2e) |
+| Watchdog | the stock's, about 11 s, trips when ui_service is stuck: `watchdog_clear` `0x10105210` (device `*0x38024A04`, api `+0xC`; called from 10 stock places). The move calls it before every 4 KiB | high (static) |
+| Apps on `/NAND2:` | stub 37: `boot` moves every app slot's file (`name_slot(name[0])`, then `.` or `_`) from `/NAND:/wp2apps` to `/NAND2:/wp2apps` (copy, then unlink, a batch per directory pass; `fs_opendir/readdir/closedir` `0x10107D08/0x10107E08/0x10107AE8`), then the App Loader from `/NAND:E/L.pkg` over an older one. `StubRam::volume` is `mounted` only when no file is left; `layout::apps_dir` (stub, loader through `wp2_apps_nand2`) builds every app slot's path from it | high (emulator e2e, also with resets in the move) |
+| Disk cache | under FatFs's diskio (`0x101251CC` read, `0x101252A0` write, worker thread `0x10124F1C`) sits one write-back cache of 4 sectors for all disks: `0x3802A694` `+0x24` flags (1 valid, 4 dirty), `+0x28` sector, `+0x2C` disk_info, `+0x30` disk name, `+0x34` data. A hit compares the disk, but the worker writes a dirty page it replaces to the disk **of the new request** (`0x1012504A` `vmov r0, s16`), at the old page's sector. Harmless with the stock's one disk; with two, `/NAND2:` data lands in `/NAND:` (faces, settings) and is missing in `/NAND2:` as soon as the two take turns. `firmware.NAND2_CACHE` loads the page's own name instead (`ldr.w r0, [r7, #0x30]`). Traced with gdb on `disk_access_write`; e2e `test_reads_between_writes`. Until 2026-12-24 this was taken for a loss in the spinand layer. The Watch 3 Pro's stock has two disks too, not looked at | high (static + emulator) |
+| Risks (watch) | an OTA with another res_e version rewrites res_e from its start: one bigger than 16 MiB (stock, FMC: 57 MB) destroys the FAT; back on Ember the boot makes an empty one. Real NAND wear, bad blocks and power loss during FAT writes are not tested; whether a factory reset clears the volume is unknown | medium |
 
 ## Cinder: interactive back swipe
 
@@ -1349,6 +1450,27 @@ is deleted.
 | Loader menu (FMC) | the menu and the app's frame are on one LVGL display: on a tap on a row the app starts, its frame (image, or the LVGL root it makes) stays hidden until `app::READY` (its first `show()` or its first wait for an event: ABI calls are synchronous, so an LVGL app's tree is built by then; at most 400 ms), then it slides in from x = W with radius circle + `clip_corner`, the menu container behind it at `(x − W) / 4` (`fw/wp2-loader/src/swipe.rs` `open`). A touch meanwhile is eaten and puts the frame home at once | high (emulator) |
 | Cinder list → view 240 | the stub's slide waits for `StubRam.open_ready`, which the loader sets once its first screen is up (the app's first frame, or the menu, the sheet or an error); the app's frame is in the view before it moves | high (emulator) |
 | Not checked | a real watch: two live views for the 200 ms (memory, the corner copy per step), the screen going off mid-slide (the slide is timed, so it lands at its end on the next tick; not run), stock views whose presenter fills in later than 48 ms (they slide in with what they had) | — |
+
+## Page dots (stub 33, Cinder)
+
+Ghidra on the view manager's post `0x1018CDF4`, the composer `0x1010184C`/`0x10101264`, `view_set_drag_pos`
+`0x1018BB04`, `view_cache_init2` `0x1018A4E0`; the emulator (`tests/test_cinder_dots_e2e.py`).
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Post | `0x1018CDF4` walks the view list from the head (top) and fills up to **3** layers from the last slot down, then the only `bl 0x1010184C` (`display_composer_post(layers, count, flags)`) at **`0x1018D0BE`**, on `lvglworkq` and as often on `displayworkq`, not on `ui_service`, with no lock held. The array of 3 is on the caller's stack and not read after the call | high (emulator) |
+| Layer (`0x24` B) | `+0` graphic buffer (0 = colour), `+4` colour, `+8` crop, `+0x10` frame (4 × i16, ends included), `+0x18` blending (0 none; 2 with the colour's alpha), `+0x1B` 0 = the composer references the buffer until the frame is out, `+0x1C` cleanup callback, `+0x20` its data. Index 0 is the bottom. The composer logs `supported layer num` (at most 3) | high |
+| Layers in use | the face at rest 1, two pages while they move 2, so one is free. Only the dirty area is posted: every frame is cut to it | high (emulator) |
+| Graphic buffer (`0x20` B) | `0x101D78FD (buf, w, h, format, usage, stride px, pixels)` fills one in place; references at `+0x1C` (1 = only its owner's) | high (static) |
+| A frame on request | `view_set_drag_pos` joins (`0x101BEC29`) the area into `mgr + 0x10`, sets bit 0 of the view's `+0x11` and of `mgr + 0x5E`, under the mutex `mgr + 0x64` (`mgr` = `0x380439B4`); the next vsync posts it. The focused view is at `mgr + 0x44` | high (emulator) |
+| Pages | the view cache's descriptor at `*(u32 *)0x3804398C` (0 = none up): `+1` bit 0 = wraps, `+2` u8 count, `+4` the view ids; by default 16, 208, 209 with wrap on. Page `i` at x means the list is at `i * 466 - x`; the view manager moves the page that comes in round the end to the right side | high (emulator) |
+| Stack | `displayworkq` has 1152 B, `lvglworkq` 1280 B. Never used after page swipes: 280 / 392 without the hook; 40 / 132 with stub 33's first version, which kept 336 B under the post (an overflow now and then: `STACK_SENTINEL over`, a reboot); 280 / 372 now: our layer goes into the stock's own array, the memory is made on `ui_service` | high (emulator) |
+| Our layer | the pages' pixels at 6 o'clock copied from the layers below, the dots blended over (`wp2_core::dots`), RGB565. An ARGB layer would need no copy, but the emulator's display engine takes RGB565 and alpha masks only, so it could not be proven | high (emulator) |
+| Memory | one block while they show (buffers and mask: 6 B a pixel, about 12 KB for 3 pages, 37 KB for 8), given back after the fade, once the composer holds neither buffer | high (emulator) |
+| Queue | the composer cuts a frame at the round panel's 7 bands (one queue entry each, 21 in all) and drops the frame with under 7 free; none was dropped with the dots on | high (static, emulator log) |
+| Emulator only: old pixels after the dots | the first partial frame of one layer after a composed one is sent twice, first with the last direct transfer's size and address (a 16 px edge of the previous card stayed on the music card). The LCD driver sets the DMA's address and size before its start bit (`0x1010AD32`..`0x1010AD4E`), so an old address means the DMA is not running; the emulator starts on bit 31 of `0x4006402C` alone, which the source change `0x1010AAC0` writes back. It happens without the dots too (a full frame then covers it) | high (static, emulator log); not seen on a watch either way |
+| Cost | the same swipes in the emulator: 14.9 posts/s on average without the hook, 13.7 with it | medium (one run) |
+| Not checked | a real watch: the third layer and the copy's cost at the panel's frame rate, and stale CPU cache lines over what the GPU drew | — |
 
 ## figOS firmware, stage 1 (docs/specs/2026-12-19-figos-firmware-design.md)
 
@@ -1472,6 +1594,32 @@ Stub 25 (fw/wp2-stub/src/settings.rs, key.rs). Emulator, JX402 1.0.0.73.
 | Our row | 14th, below About, with row 0's watch icon. Its subtitle is `StubRam.pick_name`, read from `dbl.cfg` at layout. The loader's pop back lays Settings out again, so the subtitle is fresh | high (emulator) |
 | Double press | the launcher key callback (literal `0x1005E170` → `0x1005DB09`) gets `0x04000001` only when no view took it. A second press within 400 ms → `launch = slot + 1`, `OPEN_VIEW(0xF0)`. The first press stays the stock's (face → app list, else the clock) | high (emulator) |
 
+From stub 36 the byte may be an action (`layout::DOUBLE_ACTIONS`): ux2sys `0x4E` 1 / 2 (play / pause, by `0x4D`), the
+all-day do-not-disturb set `0x1C` {0 / 1} (its word: `0x380077F8 + 0xEC`), views `0x86` (flashlight) and `0x43` (find my
+phone). Cinder keeps `flash_light_view` for it.
+
+## Message popup: open and buzz
+
+Stub 36 (fw/wp2-stub/src/notes.rs). JX402 1.0.0.73.
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Open | `FUN_100E58D0(mid)`, one caller: `bl` at `0x100D7496`, on the UI thread, for every message popup (mid `0x105`). Under do-not-disturb it returns before the buzz | high (emulator) |
+| Buzz | in it, `bl 0x100E08B8` (ux2sys set) at `0x100E595A` with prop `0x26` (motor), `&pattern`, 4 and `r4` = mid; `0x100E5948` sends `0xFFF` (stop) just before | high (emulator) |
+| Patterns | RAM table `0x380235B0`, count u16 at `+0x78` = 10, entries of 12 B: `on, off, count, gap` u16, `total` u32 ms. Entry 9 is empty and unused: ours. The player checks `total` when a pulse ends and before the next one starts | high (static), entry 9 in the emulator |
+| Player | `0x100FB330(dev, strength, pattern)`; the same pattern again without a stop in between goes on with the old counters | high (static) |
+
+## Upgrade screen
+
+Stub 38 (fw/wp2-stub/src/update.rs). JX402 1.0.0.73.
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Screen | msgbox `0x114`, proc `0x1006B2EC` (msgbox table entry at `0x10001508`), opened by `ota_view_init` `0x1006B3A8`: an arc, the percent and "Upgrading..." in the watch's language (texts `0x101EC300`, 16 B per language), the label at `+0x1C` of the data its paint timer (cb `0x101AE016`) has as user_data; the stub sets its own text there. LVGL timer list `0x3802B0D8`. `0x115` is loading, `0x116` the end of an OTA | high (emulator) |
+| Percent | u8 `0x3804852C`, set by `0x1006B39C(percent)`; the screen's own timer (888 ms) paints it. With the safe-mode byte `0x3804852B` set and 0 % it shows "Please connect to the app to upgrade again" instead | high (static), percent emulator |
+| Keys | it handles the button (`0x04000001`) and the swipe back (`0x71`) and does nothing: only a close takes it away | high (emulator, button) |
+| Open, close | thunks `0x101B9EEE(mid, arg)`, `0x101B9EF6(mid, 0)`, from any thread. As every msgbox it takes the focus from the view below (DEFOCUS) and gives it back (FOCUS) | high (emulator) |
+
 ## Accent setting (loader of 2026-12-18): no new stock addresses
 
 The user's accent (docs/accent-color.md, "Setting") reads only the face list already recorded above, re-checked for
@@ -1482,3 +1630,25 @@ is touched.
 
 The custom color (loader with setting version 2) adds no address either: it lives in the same setting file, read with the
 stock fs `read` the loader already uses.
+
+## Quick settings, font and accent (Ember, stub header 19)
+
+JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026-12-24).
+
+| Item | Value | Confidence |
+|---|---|---|
+| Control centre | view 1 `ctrl_center_view`, record `0x10000680`: proc 0, presenter `0x1006E45D`, attributes `0x101`. The presenter hands its descriptor `0x101ECE54` (scene `0x3384061C`, data `0x20C` B) to the common one, `0x100D587C`: layout `+0xC` `0x1006EE5D`, refresh `+0x10` `0x1006EC21`, load `+0x1C`, unload `+0x20` | high |
+| Our proc | the record's proc = `wp2_shade`, presenter 0. It returns `VIEW_LAYOUT(id)` at PRELOAD, builds at LAYOUT (3), refreshes at FOCUS (7) and PAINT (5), deletes its root at DELETE (4). Drag, focus and the view cache work as for the stock view; its scene and fonts are not loaded: `ResFbHeap` with it open 2,757,516 B free, 2,573,092 B on Cinder. The launcher lays it out at boot already | high (emulator) |
+| Stock tiles | click cb `0x1006E960`: do not disturb (get 9, set `0x1C`), power saving (`0x61`; on through view `0x98`, argument 10), raise to wake (`0x77`), brightness (`0x1A`: 0..4, bit 8 = automatic), settings (`0x44`), flashlight (`0x86`) | high |
+| Font open | `0x100DF9A0(lv_font_t *, path)`, 365 callers, opens with one `bl 0x10185C30` at `0x100DF9A6`; 11 other callers of `0x10185C30`, and the App Loader, go past it. All of them read the file through `0x10182DCC(path)`, whose one `bl fs_open` is at `0x10182E32` (Ember's hook) | high |
+| Text fonts | LVGL's binary font (`lv_font_conv --format bin`): tables head, cmap, loca, glyf, kern (not read). The reader takes cmap formats 0, 2 and 3, loca u16 or u32, fields of up to 7 bits for x, y, w, h, drops the fraction of an advance, unpacks compression 1 (each row XOR the one above, runs). Glyph 1 stands in for a missing letter. An open font is shared by path; at most `*0x380436E4` at once. Glyph cache: `{path, size}` table `0x101EACA0`, `0xA000` for font24M, 28M, 32R, 32M and sans32, else min(file size, `*0x3804360C`), in slots of size² · bpp / 8. The files hold only the letters of the stock's own texts (font28M: 1440, no Щ), sans32 (2 bpp, the rest 4) has 36,020 | high (decompile; the packing checked on every glyph of font32M) |
+| Baked font | `lv_font_get_glyph_dsc_fmt_txt` `0x101384F1`, `lv_font_get_bitmap_fmt_txt` `0x1013849D`; 8-byte glyph records, 4 bpp works, the cache pointer may be 0 | high (emulator) |
+| Stock accent | `movw #0xFA23` at 54 places, no literal word. They go to `lv_obj_set_style_{bg,text,line,…}_color` (tail `b.w 0x101C6F9A` at `0x101C7374`, `739E`, `73D2`, `7406`, `743A`, `748C`, `74C0`), `lv_style_set_text_color` (`b.w 0x1013B0A4` at `0x101CC77E`) and `lv_chart_add_series 0x10136128` (4 of its 22 calls) | high |
+| Pictures | `0x101878E4(res, item, mode)` decodes one into the list at `0x380437D8` (newest first; words: 4 width, 5 height, 6 bytes a pixel, 8 pixels, 15 next), then cleans the cache: `bl 0x101BEE00(pixels, size)` at `0x10187C54`. 95 or so icons and the voice animation of `bt_watch.res` have the accent | high (emulator) |
+| Face colors | `0x100DAC8C(index 0..9)` reads the table of ten RGB565 colors at `0x101FF59C` (literal `0x100DAC9C`): FA23 429E 5AEC FFFF D0C4 FE20 1D8B 351E 621C EA4F. Three callers: the editor's dots (view `0xDB`, `0x100B2586`) and the faces' lines and arcs (`0x101B9222`, `0x101B9296`). The entry's `+7` is this index + 1 | high (emulator) |
+| Face slots | The editor's "Function" page (view `0xDB`, faces with bit 2 in the entry's `+4`). A slot's frame is an item of type 8 in the face's file, a picture (`TRUE_COLOR_ALPHA`): `0x111` a red rectangle 450 × 228, `0x118` a red ring 134 × 134. `0x100DD5AC` makes it a clickable `simple_img`: `bl 0x1005A02C` at `0x100DD9DC` gives it the picture, the literal `0x100DDA68` is its SHORT_CLICKED callback (`0x100DDEC1`), which opens the list. The page draws the face at 0.68 of its size | high (emulator) |
+| Picture thread | `res_…`, 1256 B of stack: 548 never used on Cinder after a walk through settings, 292 with a file read in the picture hook | high (emulator) |
+| On and off pictures | by place in `bt_watch.res` from 1 (word 1 of the list's record): switch on 610, 1564, off 611, 1565; ticked circle 336, 593, 612, empty 594, 613. The on ones are one white with alpha, 3 bytes a pixel | high (emulator) |
+| Transitions | style property `0x67` = `{u16 *props (0 ends it), user_data, path_cb, time, delay}` works on states; `lv_obj_get_style_prop(obj, part, prop) 0x101C6E07`; clip corner is `0x17` and cuts children | high (emulator) |
+| Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
+| Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |

@@ -1,5 +1,10 @@
 # Cinder storage on Watch Pro 2
 
+**Outcome:** Cinder ships neither expanded layout. The stock partition table stays, and since stub 39 the space of `res_e`
+past 16 MiB is a second FAT volume, `/NAND2:`, for the apps ([firmwares.md](firmwares.md) "Deleted stock apps (Cinder)").
+Its `res_e` now carries the App Loader instead of an empty SDFS. The rest of this page is the research on resizing `udisk`,
+measured on Cinder with the empty `res_e`.
+
 Cinder replaces the Exercise videos with a 64-byte empty SDFS image. The stock partition table still gives
 `res_e` 64 MiB and `udisk` 10 MiB. A smaller OTA reduces transfer size. The FAT filesystem can only use
 space inside its partition, and replacing the SDFS header does not prove that every old byte was erased.

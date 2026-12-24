@@ -1,0 +1,13 @@
+[package]
+name = "crash-probe"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app = { path = "../../cmf-wp2-app" }
+
+[[bin]]
+name = "crash-probe"
+test = false
+bench = false

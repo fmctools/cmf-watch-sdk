@@ -17,9 +17,10 @@ SPORTLIST_VIEW = 0x6A  # Exercise, dropped
 SLEEP_ROW = 0x10074739  # the Sleep row's and the sleep widget's launch function: jumps to 0xE9 (dropped)
 SLEEP_VIEW = 0xE9
 MUSIC_VIEW = 0x90
-# what Cinder's cards_read keeps of this list: heart rate (0x19) alone, the music tile alone, the Music page
+# what Cinder's cards_read keeps of this list: activity (0x5d) alone, heart rate (0x19) alone, the music and steps
+# (0x04) tiles, the Music page
 CARDS = ["widgets:0x5d,0x61", "widgets:0x19,0x2e,0x23", "view:0x5a", "widgets:0x5c,0x04,0x5a/2", "view:0x90"]
-PAGES = "208 209 144"
+PAGES = "208 209 210 144"
 
 
 @skipUnless(harness.E2E, "set WP2_E2E=1 (needs the emulator, netsimd and gdb)")
@@ -42,13 +43,13 @@ class CinderDeleteTest(unittest.TestCase):
                         raise
                     harness.ready(emu)
             harness.ready(emu)
-            for card in range(3):
+            for card in range(4):
                 harness.swipe(emu, 420, 233, 40, 233, steps=4)
                 save_png(OUT / f"card{card + 1}.png", *emu.frame())
             uart = emu.uart()[mark:]
             self.assertNotIn("wgt_reg not found", uart)
             self.assertEqual(re.findall(r"CardList: ([\d ]+)", uart)[-1].split(), PAGES.split())
-            self.assertEqual(harness.focused(emu), MUSIC_VIEW, "the third page is the Music page")
+            self.assertEqual(harness.focused(emu), MUSIC_VIEW, "the fourth page is the Music page")
             emu.send("c 1", "c 0", pause=3)
             harness.ready(emu)
 

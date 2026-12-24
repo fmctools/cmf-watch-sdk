@@ -4,7 +4,7 @@ use core::sync::atomic::Ordering;
 use wp2_core::fs::{self, File};
 use wp2_core::chan::{listening, session_word, MSG_MAX};
 use wp2_core::layout::{
-    blob_path, data_path, slot_path, widget_path, stub_ram, StubRam, APP_PAUSED, APP_SIZE, APP_V11, EMOJI_SLOT,
+    blob_path, data_path, slot_path, widget_path, stub_ram, StubRam, APP_PAUSED, APP_SIZE, APP_V11,
     LOADER_ABI_MINOR, LOADER_SIZE,
     LOADER_SLOT, SHELL_SIZE, SHELL_SLOT, STUB_VERSION, WASM_SLOT, FACE_PATH,
 };
@@ -12,12 +12,14 @@ use wp2_core::pkg::{check_slot, crc32, file_size, parse_header, HEADER_SIZE, KIN
 use wp2_core::widget::{trailer_head, trailer_len, TRAILER_HEAD};
 use wp2_core::proto::{parse, push_wait, Request, Status, ANY_SLOT, DELETE, EVENT, INFO, MAX_DATA, PUSH, PUSH_WIDGET};
 use wp2_core::aes;
-use wp2_core::emoji;
-use wp2_core::cards::{page_or_face, APP_WIDGET, PAGE_VIEW};
+use wp2_core::cards::{self, page_or_face};
+use wp2_core::model::WP2;
 use wp2_core::stock::{
-    APP_SECRET, AUTHKEY, CARDS_SAVE, CARDS_STORE, KV_GET, OS_SLEEP, SESSION_KEY, STREAM_SPACE, SYS_CLOCK_TICK_GET,
-    WEWEAR_CTX,
+    APP_SECRET, AUTHKEY, CMU_PWMCLK, KV_GET, OS_SLEEP, PWM_DEVICE, PWM_OFF,
+    PWM_PIN_SET_CYCLES, SESSION_KEY, STREAM_SPACE, SYS_CLOCK_TICK_GET, WEWEAR_CTX,
 };
+use crate::update;
+use wp2_core::pwm::{pulse, pwm_params, STOCK_CLOCK};
 
 const READ_PAYLOAD: u32 = 0x100CC285;
 const DECRYPT: u32 = 0x101B608D;
@@ -36,6 +38,129 @@ const MAX_REPLY: usize = 1 + HEADER_SIZE;
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wp2_ble_default() {
     core::arch::naked_asm!("mov r2, r5", "b.w {c}", c = sym wp2_ble_c)
+}
+
+/// Hook 1: Replaces `bl 0x1014C818` ("Ble disconnected MAC") at 0x1015F778.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_ble_disconnect_1() {
+    core::arch::naked_asm!(
+        "push {{r4, lr}}",
+        "ldr r4, ={orig_fn}",
+        "blx r4",
+        "bl {hook}",
+        "pop {{r4, pc}}",
+        orig_fn = const 0x1014_C819u32,
+        hook = sym wp2_ble_disconnect_c,
+    )
+}
+
+/// Hook 2: Replaces `bl 0x101B9A32` ("wewear connect: 0") at 0x100CC130.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_ble_disconnect_2() {
+    core::arch::naked_asm!(
+        "push {{r4, lr}}",
+        "ldr r4, ={orig_fn}",
+        "blx r4",
+        "bl {hook}",
+        "pop {{r4, pc}}",
+        orig_fn = const 0x101B_9A33u32,
+        hook = sym wp2_ble_disconnect_c,
+    )
+}
+
+/// Hook 3: Replaces `bl 0x101464B4` inside the `r4 == 0` disconnect-only block at 0x100E0568.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_ble_disconnect_3() {
+    core::arch::naked_asm!(
+        "push {{r4, lr}}",
+        "ldr r4, ={orig_fn}",
+        "blx r4",
+        "bl {hook}",
+        "pop {{r4, pc}}",
+        orig_fn = const 0x1014_64B5u32,
+        hook = sym wp2_ble_disconnect_c,
+    )
+}
+
+fn pwm_buzz_once(duty_permille: u16, freq_hz: u16, ms: u32) {
+    let Some((clk, period)) = pwm_params(freq_hz) else { return };
+    let set: extern "C" fn(u32, u32, u32, u32, u32) -> i32 = unsafe { transmute(PWM_PIN_SET_CYCLES as usize) };
+    let off: extern "C" fn(u32, u32) -> i32 = unsafe { transmute(PWM_OFF as usize) };
+    let sleep: extern "C" fn(u32) = unsafe { transmute(OS_SLEEP as usize) };
+    unsafe { (CMU_PWMCLK as *mut u32).write_volatile(clk) };
+    set(PWM_DEVICE, 0, period.into(), pulse(period, duty_permille).into(), 1);
+    sleep(ms);
+    off(PWM_DEVICE, 0);
+    unsafe { (CMU_PWMCLK as *mut u32).write_volatile(STOCK_CLOCK) };
+}
+
+extern "C" fn wp2_ble_disconnect_c() {
+    // 0. 4-second debounce across the 3 disconnect hooks
+    let tick_fn: extern "C" fn() -> u64 = unsafe { transmute(SYS_CLOCK_TICK_GET as usize) };
+    let now = (tick_fn() as u32) | 1;
+    let last_ptr = &raw mut stub_ram().disconn_tick;
+    let last = unsafe { core::ptr::read_volatile(last_ptr) };
+    if last != 0 && now.wrapping_sub(last) < 4000 {
+        return;
+    }
+
+    // 1. Respect Do Not Disturb: all day or the timed window (docs/recon.md, "figOS firmware, phone link and messages")
+    let mut dnd = 0u32;
+    let get_dnd: extern "C" fn(*mut u32) -> i32 = unsafe { transmute(0x100E_16A1usize) };
+    get_dnd(&mut dnd);
+    if dnd != 0 {
+        return;
+    }
+
+    // 2. Off unless an app turned it on (disconn-alert): its file `<slot>_d_on`
+    let on = (0..crate::SLOTS).any(|slot| {
+        let path = wp2_core::layout::named_path(slot, b"d_on");
+        let mut f: File = [0; 0x2C];
+        let there = fs::open(&mut f, &path, fs::READ) == 0;
+        if there {
+            fs::close(&mut f);
+        }
+        there
+    });
+    if !on {
+        return;
+    }
+
+    // Mark timestamp before alerting so concurrent hooks skip immediately
+    unsafe { core::ptr::write_volatile(last_ptr, now) };
+
+    // 3. Push a standard notification ("Bluetooth" / "Phone disconnected") + popup (0x105)
+    let title = b"Bluetooth";
+    let body = b"Phone disconnected";
+    let mut msg = [0u8; 64];
+    msg[0] = 0; // generic notification icon
+    msg[1] = 0;
+    // msg[2..6] = 0 (big-endian timestamp)
+    msg[6] = title.len() as u8;
+    msg[7..7 + title.len()].copy_from_slice(title);
+    let body_start = 7 + title.len();
+    msg[body_start..body_start + body.len()].copy_from_slice(body);
+    let total_len = (body_start + body.len()) as u32;
+
+    let insert_msg: extern "C" fn(*const u8, u32) = unsafe { transmute(0x100C_45A5usize) };
+    let msgbox_popup: extern "C" fn(u16, usize) -> i32 = unsafe { transmute(0x101B_9EEFusize) };
+    let refresh_view: extern "C" fn(u32, u32, u32) = unsafe { transmute(0x101D_7327usize) };
+    insert_msg(msg.as_ptr(), total_len);
+    msgbox_popup(0x105, 0);
+    refresh_view(0x16, 0, 0);
+
+    // 4. Direct PWM double-buzz (150ms ON / 250ms OFF / 150ms ON), protected by sys_wake_lock(1)
+    let wake_lock: extern "C" fn(u32) = unsafe { transmute(0x101B_ACB5usize) };
+    let wake_unlock: extern "C" fn(u32) = unsafe { transmute(0x101B_ACBBusize) };
+    let sleep: extern "C" fn(u32) = unsafe { transmute(OS_SLEEP as usize) };
+    wake_lock(1);
+    pwm_buzz_once(850, 150, 150);
+    sleep(250);
+    pwm_buzz_once(850, 150, 150);
+    wake_unlock(1);
 }
 
 // Replaces `bl 0x100CC284` (read the payload into buf) in the stock default branch; frame is host-order.
@@ -167,11 +292,15 @@ fn busy(ram: &StubRam, slot: u8) -> bool {
     if slot == LOADER_SLOT { ram.loader_active != 0 } else { slot == ram.running_slot }
 }
 
-// Stub 6: the loader is held only by an app page that is not in view (behind the face). Its code and the app's run
-// from RES heap copies, not from the files, so an install may replace them; `end` marks the page for a reload on
-// its next FOCUS (view.rs). The menu (0xF0) or a page in view stays BUSY: that is an app in the foreground.
+// Stub 6: the loader is held only by an app page or the face app. Its code and the app's run from RES heap copies,
+// not from the files, so an install may replace them; `end` marks the view for a reload on its next FOCUS (view.rs).
+// In view, the upgrade screen covers it meanwhile (stub 38, update.rs). The menu (0xF0) stays BUSY.
+fn on_page(ram: &StubRam) -> bool {
+    ram.loader_active != 0 && page_or_face(u32::from(ram.loader_view), ram.face_app).is_some()
+}
+
 fn behind_face(ram: &StubRam) -> bool {
-    ram.loader_active != 0 && page_or_face(u32::from(ram.loader_view), ram.face_app).is_some() && ram.loader_focus == 0
+    on_page(ram) && ram.loader_focus == 0
 }
 
 fn status(out: &mut [u8], s: Status) -> usize {
@@ -211,12 +340,10 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             // stub 7: a page's app behind the face goes with its page (forget), as "Remove page" + Delete on the watch
             let s = if busy(ram, slot) && (slot == LOADER_SLOT || !behind_face(ram)) {
                 Status::Busy
-            } else if slot == EMOJI_SLOT {
-                emoji_pending(None) // the stock file again from the next boot
             } else if fs::unlink(&slot_path(slot, false)) < 0 {
                 Status::Io
             } else {
-                forget(slot);
+                cards::edit(&WP2, |f, c| cards::forget(f, c, slot));
                 drop_data(slot);
                 Status::Ok
             };
@@ -229,9 +356,9 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
         }
         Ok(Request::Push { slot, kind, data }) => push(ram, slot, kind, data, out),
         // status, the volume's state (nand2.rs State)
-        Ok(r @ (Request::Volume | Request::Format)) => {
+        Ok(Request::Volume) => {
             out[0] = Status::Ok as u8;
-            out[1] = crate::nand2::mount(matches!(r, Request::Format)) as u8;
+            out[1] = ram.volume;
             2
         }
     }
@@ -251,58 +378,8 @@ fn msg(ram: &mut StubRam, slot: u8, data: &[u8]) -> Status {
     }
 }
 
-// Stub 7: the app's widget (0x40 / slot + 1) and page (view 0xF8 + slot) leave the cards, stored as the phone's 0x906D
-// set does (same BLE thread). Same result as wp2_core::cards::forget, which does not fit in the stub's 0x3000 bytes
-// (unrolled loops, bounds-check formatting): plain loops over the 8 × 12-byte entries in place.
-#[inline(never)]
-fn forget(slot: u8) {
-    let c = CARDS_STORE as *mut u8;
-    let mut changed = false;
-    let mut i = 0;
-    while i < 96 {
-        let e = unsafe { c.add(i) };
-        let drop = match unsafe { *e } {
-            1 => unsafe {
-                let mut n = usize::from(*e.add(2)).min(4);
-                let mut k = 0;
-                while k < n {
-                    let p = e.add(3 + 2 * k);
-                    if *p == APP_WIDGET && *p.add(1) == slot + 1 {
-                        n -= 1;
-                        shift(p, 2 * (n - k) + 2, 2);
-                        changed = true;
-                    } else {
-                        k += 1;
-                    }
-                }
-                *e.add(2) = n as u8;
-                n == 0
-            },
-            2 => unsafe { u16::from_le_bytes([*e.add(2), *e.add(3)]) == PAGE_VIEW + u16::from(slot) },
-            _ => break,
-        };
-        if drop {
-            unsafe { shift(e, 96 - i, 12) };
-            changed = true;
-        } else {
-            i += 12;
-        }
-    }
-    if changed {
-        let save: extern "C" fn(u32, u32) -> u32 = unsafe { transmute(CARDS_SAVE as usize) };
-        save(0xE4, 0);
-    }
-}
-
-// drops `by` bytes at `p` from the `len` bytes there; the freed tail becomes zero
-#[inline(never)]
-unsafe fn shift(p: *mut u8, len: usize, by: usize) {
-    for j in 0..len {
-        unsafe { *p.add(j) = if j + by < len { *p.add(j + by) } else { 0 } };
-    }
-}
-
 fn drop_data(slot: u8) {
+    crate::alarm::wp2_alarm(slot, 0);
     // stub 27: a deleted face app leaves the face to the stock
     if crate::view::face_slot(false) == slot {
         fs::unlink(FACE_PATH);
@@ -333,7 +410,7 @@ fn push(ram: &mut StubRam, slot: u8, kind: u8, data: &[u8], out: &mut [u8; MAX_R
     }
     let tick: extern "C" fn() -> u64 = unsafe { transmute(SYS_CLOCK_TICK_GET as usize) };
     let now = tick() as u32;
-    let at = &mut ram.push_at[usize::from(slot)][usize::from(kind)];
+    let at = &mut ram.push_at(slot)[usize::from(kind)];
     let wait = push_wait(*at, now);
     if wait > 0 {
         out[0] = Status::Later as u8;
@@ -401,20 +478,18 @@ fn abort(ram: &mut StubRam) {
         fs::close(&mut ram.file);
         fs::unlink(&slot_path(ram.xfer_slot, true));
         ram.xfer_state = 0;
+        update::close(ram);
     }
 }
 
 fn begin(ram: &mut StubRam, slot: u8, size: u32, crc: u32) -> Status {
-    if busy(ram, slot) && !behind_face(ram) {
+    let held = busy(ram, slot);
+    if held && !on_page(ram) {
         return Status::Busy;
     }
+    let cover = held && (ram.loader_focus != 0 || ram.update_at != 0); // before `abort` closes the last one
     let limit = match slot { LOADER_SLOT => LOADER_SIZE, SHELL_SLOT => SHELL_SIZE, _ => APP_SIZE };
-    let bad = if slot == EMOJI_SLOT {
-        !(emoji::HEAD + emoji::ENTRY + emoji::GLYPH..=emoji::MAX_SIZE).contains(&size)
-    } else {
-        (size as usize) < HEADER_SIZE || size > HEADER_SIZE as u32 + 2 * limit
-    };
-    if bad {
+    if (size as usize) < HEADER_SIZE || size > HEADER_SIZE as u32 + 2 * limit {
         return Status::BadRequest;
     }
     abort(ram);
@@ -432,6 +507,9 @@ fn begin(ram: &mut StubRam, slot: u8, size: u32, crc: u32) -> Status {
     ram.xfer_size = size;
     ram.xfer_crc = crc;
     ram.xfer_written = 0;
+    if cover {
+        update::open(ram);
+    }
     Status::Ok
 }
 
@@ -450,6 +528,7 @@ fn data(ram: &mut StubRam, offset: u32, bytes: &[u8]) -> Status {
         return Status::Io;
     }
     ram.xfer_written += bytes.len() as u32;
+    update::percent(ram, ram.xfer_written * 100 / ram.xfer_size);
     Status::Ok
 }
 
@@ -460,9 +539,7 @@ fn end(ram: &mut StubRam) -> Status {
     fs::close(&mut ram.file);
     let slot = ram.xfer_slot;
     let tmp = slot_path(slot, true);
-    let s = if slot == EMOJI_SLOT { verify_emoji(ram, &tmp) } else { verify(ram, &tmp) };
-    let s = match s {
-        Status::Ok if slot == EMOJI_SLOT => emoji_pending(Some(&tmp)),
+    let s = match verify(ram, &tmp) {
         Status::Ok => {
             if name(&slot_path(slot, false)) != name(&tmp) {
                 drop_data(slot);
@@ -479,24 +556,13 @@ fn end(ram: &mut StubRam) -> Status {
         ram.inbox.push(ram.running_slot, b"pkg");
     } else if busy(ram, slot) {
         ram.reload = 1;
+        if ram.loader_focus != 0 && ram.update_at == 0 && on_page(ram) {
+            update::open(ram); // came into view, or the screen gave up on the host: its close is the FOCUS
+        }
     }
     ram.xfer_state = 0;
+    update::close(ram);
     s
-}
-
-// M.pkg is open from boot on and cannot be replaced or removed: the pack (None: removal, an empty file) waits in
-// M.new for the next boot (emoji.rs)
-fn emoji_pending(tmp: Option<&[u8]>) -> Status {
-    let new = data_path(EMOJI_SLOT, true);
-    fs::unlink(&new);
-    let ok = match tmp {
-        Some(tmp) => fs::rename(tmp, &new) >= 0,
-        None => {
-            let mut file: File = [0; 0x2C];
-            fs::open(&mut file, &new, fs::WRITE | fs::CREATE) >= 0 && fs::close(&mut file) >= 0
-        }
-    };
-    if ok { Status::Ok } else { Status::Io }
 }
 
 // the package name field, zeros if the file is missing
@@ -531,45 +597,6 @@ fn verify(ram: &mut StubRam, tmp: &[u8]) -> Status {
         }
     }
     s
-}
-
-// Stub 15: the emoji pack is read again whole, CRC and every rule of wp2_core::emoji, before it may replace the
-// installed one: the stock font reader opens it at every boot and trusts it.
-fn verify_emoji(ram: &mut StubRam, tmp: &[u8]) -> Status {
-    if fs::open(&mut ram.file, tmp, fs::READ) < 0 {
-        return Status::Io;
-    }
-    let s = scan_emoji(ram);
-    fs::close(&mut ram.file);
-    s
-}
-
-fn scan_emoji(ram: &mut StubRam) -> Status {
-    let mut head = [0u8; emoji::HEAD as usize];
-    if !fs::read_exact(&mut ram.file, &mut head) {
-        return Status::Io;
-    }
-    let mut check = emoji::Check::new(&head, ram.xfer_size);
-    let mut all = crc32(0, &head);
-    let mut off = emoji::HEAD as usize;
-    let size = ram.xfer_size as usize;
-    while off < size {
-        // 0x200 is whole index entries, the header is one entry long: every entry lies inside one chunk
-        let chunk = &mut ram.scratch[..(size - off).min(0x200)];
-        if !fs::read_exact(&mut ram.file, chunk) {
-            return Status::Io;
-        }
-        all = crc32(all, chunk);
-        check.feed(chunk);
-        off += chunk.len();
-    }
-    if all != ram.xfer_crc {
-        Status::Crc
-    } else if check.ok() {
-        Status::Ok
-    } else {
-        Status::Invalid
-    }
 }
 
 // (status, offset of a bad trailer's magic or 0)

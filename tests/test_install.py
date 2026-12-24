@@ -68,7 +68,7 @@ class InstallFlowTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_slots_16_to_23_on_a_watch_3_pro_from_stub_26(self):
         full = {n: sample(f"app{n}")[:64] for n in range(16)}
-        for stub, model in ((21, 2), (25, 2), (26, None), (30, None)):  # stubs before 26 on a Watch 3 Pro; a Watch Pro 2 stays at 16
+        for stub, model in ((21, 2), (25, 2), (26, None)):  # stubs before 26 on a Watch 3 Pro, before 29 on a Watch Pro 2
             s = FakeSession(full, stub=stub, model=model)
             with self.assertRaisesRegex(ValueError, "no free slot"):
                 await install.install(s, sample())
@@ -88,6 +88,10 @@ class InstallFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(install.BEGIN, [c for c, _ in s.calls])
         self.assertEqual(install.slots(install.Stub(26, 3)), 16)
         self.assertEqual(install.slots(install.Stub(26, 3, install.MODEL_WP3)), 24)
+        # a Watch Pro 2 from stub 29 takes 24 as well
+        self.assertEqual(install.slots(install.Stub(29, 3)), 24)
+        s = FakeSession(full, stub=29)
+        self.assertEqual(await install.install(s, sample()), 16)
 
     async def test_big_loader_needs_stub_11(self):
         big = package.pack(bytes(0x10004), name="loader", version=1, kind=package.KIND_LOADER)

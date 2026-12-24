@@ -100,6 +100,9 @@ pub const LV_STYLE_PAD_BOTTOM: u32 = 0x11;
 pub const LV_STYLE_PAD_LEFT: u32 = 0x12;
 pub const LV_STYLE_BG_COLOR: u32 = 0x20;
 pub const LV_STYLE_BG_OPA: u32 = 0x21;
+pub const LV_STYLE_BORDER_COLOR: u32 = 0x30;
+pub const LV_STYLE_OUTLINE_COLOR: u32 = 0x36;
+pub const LV_STYLE_ARC_COLOR: u32 = 0x52;
 pub const LV_STYLE_TEXT_COLOR: u32 = 0x55;
 pub const LV_STYLE_TEXT_OPA: u32 = 0x56;
 pub const LV_STYLE_TEXT_FONT: u32 = 0x57;
@@ -196,6 +199,14 @@ pub const POWER_DC5V: u32 = 0x101CE70F;
 // (sys_wake_unlock stores the time); AT SETWAKELOCK 0 also calls 0x100C1739, which blanks at once if it ran out.
 pub const WAKE_LOCK: u32 = 0x101B59A9;
 pub const WAKE_UNLOCK: u32 = 0x100C1859;
+// the message list and its popup (docs/recon.md, "figOS firmware, phone link and messages"), from any thread:
+// (record, len); msgbox_cache_popup(id, 0); the list view's refresh event (0x16, 0, 0)
+pub const MESSAGE_STORE: u32 = 0x100C_45A5;
+pub const MSGBOX_POPUP: u32 = 0x101B_9EEF;
+pub const MESSAGE_EVENT: u32 = 0x101D_7327;
+pub const MESSAGE_BOX: u32 = 0x105;
+// now, as the message record has it (the ANCS parser 0x10052A64)
+pub const MESSAGE_TIME: u32 = 0x100C_148D;
 // NVRAM read (name, buf, len) -> bytes read or < 0; takes the NVRAM lock, safe from any thread. The AT GETSECRET
 // handler 0x100E9DD0 reads the pairing secret with it (docs/recon.md, "Pairing secret").
 pub const KV_GET: u32 = 0x1010_E215;
@@ -208,6 +219,11 @@ pub const PROP_HR_MODE: u32 = 0x02;
 // (docs/abi-1.4.md, "Music"). Values are u32 but 0x4F (0x82 B: title [0..0x40], artist [0x41..0x81]).
 pub const UX2SYS_GET: u32 = 0x100E_082D;
 pub const PROP_PHONE_LINK: u32 = 0x31;
+// today's totals (0x1F4 B: steps +0, kcal +0x1A4) and the goals (steps +0, kcal +8), as the stock steps tile 0x100A803C
+// and the activity view 0x10081AA4 read them; the first getter adds up the step counter, so it is called, not its cell read
+pub const PROP_TOTALS: u32 = 0x15;
+pub const PROP_GOALS: u32 = 0x33;
+pub const TOTALS_LEN: usize = 0x1F4;
 pub const PROP_MEDIA_AVAILABLE: u32 = 0x4C;
 pub const PROP_MEDIA_PLAYING: u32 = 0x4D;
 pub const PROP_MEDIA_CMD: u32 = 0x4E;
@@ -309,3 +325,5 @@ pub const STREAM_FREE: u32 = 0x101C_E0EB;
 pub const PS_ALLOC: u32 = 0x1018_8519;
 pub const PS_FREE: u32 = 0x1018_8579;
 // Watch face manager and data_storage: wfguard.rs (Device)
+// to the clock view from anywhere (a jump: every view above goes; docs/recon.md, "Clock entry points"); no arguments
+pub const ENTER_CLOCK: u32 = 0x1005_DAAD;

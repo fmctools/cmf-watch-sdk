@@ -132,8 +132,8 @@ loader for the palette (op 3), so a later loader can add colors without an app u
 
 The face's color as RGB565 when its palette is known (`wp2_core::accent::face_rgb`): every Watch Pro 2 face, read
 with the Activity Mood palette (as the SDK's `Face::color` does), and the Watch 3 Pro's Duskscape face. The Watch Pro 2
-values are the sampled ones with the emulator's dimming undone (`FACE_WP2`: the emulator shows white as 160 of 255, so
-each channel times 255/160, capped), so the watch gets the face's real color; the Watch 3 Pro samples reach full
+values are the stock's own table (`FACE_WP2`: 10 colors at `0x101FF59C`, one table for every face; docs/recon.md "Quick
+settings, font and accent"); the Watch 3 Pro samples reach full
 scale and are used as sampled. Any other face, or none set: the stock accent, reported as source 3.
 
 ### Ops 1 to 4
@@ -188,6 +188,36 @@ accent::on_accent(s.rgb);                   // stock::BLACK or stock::WHITE for 
 The Watch Pro 2's Apps menu title ("Apps") draws in the effective accent. Its red Delete button stays red: it means
 danger, not the accent. The Watch 3 Pro shows apps as rows in the stock app list (stub 21), which draws no accent, so
 nothing else changes there.
+
+## Ember: the whole system
+
+In Ember (docs/firmwares.md) the stock UI follows the same setting: the accent of the Accent app, or the face's color.
+As in figOS, only its hue is used: `wp2_core::accent::soft` picks the nearest of figOS's soft schemes (a light color and
+a dark ink on it; a white accent gives the neutral lavender, a grey or black one a grey). Orange and red are a little
+stronger than in figOS and indigo is added, so the ten face colors stay apart.
+
+The faces follow: the stock keeps the ten colors a face can have in one table, which the editor's dots and the faces'
+rings and lines read, and Ember puts the soft tones there (`FACE_SOFT`). So a dot, the face and the system are one color.
+What a face has as a picture keeps its own.
+
+The stock has one accent, the literal `0xFA23`; its danger red `0xD0C4` (delete, power off, hang up) is another color
+and stays. `fw/wp2-stub/src/accent.rs` swaps the accent where it passes:
+
+- the seven `lv_obj_set_style_*` setters that take a color, and `lv_style_set_text_color`: their last jump goes to us;
+- the four chart series drawn in it;
+- pictures: after the stock decodes one, `accent::repaint` redraws the accent's pixels, edges included, if the picture
+  has any of exactly `0xFA23`. White on a filled button becomes the ink;
+- switches and ticked circles that are on, white in the stock: `ON` in `accent.rs` lists their pictures, and
+  `accent::tint` keeps only their shape.
+
+The setting is read from NAND at boot and at any message to the loader's view, so a color set in the Accent app shows on
+the next stock screen. It is read on `ui_service` only: the picture hook runs on the thread that loads pictures, and a file
+read there left 292 of its 1256 bytes of stack (Cinder: 548). Apps and the loader call `lv_obj_set_local_style_prop`
+itself: their colors are not changed. The ACCENT service answers in the soft tones on Ember (the accent, the face's
+color, the palette; a custom color is given back as it was picked), so an app that asks draws the system's color. An
+app with the stock orange (`stock::ACCENT`) written into it gets the system's color too, in texts, arcs, borders and the
+filled part of a slider (`app_color` in the loader's accent.rs); an object filled with it stays orange, as the white text on it would
+be lost. Colors in an app's own pictures and canvases are its own.
 
 ## For agents
 

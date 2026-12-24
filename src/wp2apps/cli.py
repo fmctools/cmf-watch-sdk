@@ -5,14 +5,16 @@ import os
 from pathlib import Path
 import re
 import shutil
+import statistics
 import struct
 import sys
 import tempfile
+import time
 import zlib
 
 from bleak.exc import BleakError
 
-from . import blegatt, build, channel, emoji, firmware, h4, icon, install, link, package, paths
+from . import blegatt, build, channel, firmware, h4, icon, install, link, package, paths
 
 
 def cmd_pack(args):
@@ -166,7 +168,7 @@ def cmd_nor(args):
         out.write(data)
 
 
-SLOT_RANGE = "slot must be 0..23 (8..15 from stub 8; 16..23 on a Watch 3 Pro from stub 26)"
+SLOT_RANGE = "slot must be 0..23 (8..15 from stub 8; 16..23 from stub 26 on a Watch 3 Pro, 29 on a Watch Pro 2)"
 
 
 def slot_arg(text):
@@ -228,6 +230,45 @@ def cmd_install(args):
     print(json.dumps({"installed": slot_name(slot)}))
 
 
+# the cell's resting voltage at 0, 10, .. 100 %: every tenth entry of the stock's table (app.bin 1.0.0.73 + 0x1FFE16)
+CELL_MV = (3390, 3641, 3700, 3740, 3775, 3830, 3900, 4000, 4102, 4215, 4312)
+
+
+def battery_percent(mv: float) -> float:
+    if mv >= CELL_MV[-1]:
+        return 100.0
+    i = max(0, sum(v <= mv for v in CELL_MV) - 1)
+    return max(0.0, 10 * (i + (mv - CELL_MV[i]) / (CELL_MV[i + 1] - CELL_MV[i])))
+
+
+def cmd_battery(args):
+    async def read():
+        transport = blegatt.gatt_over_ble(args.address) if args.address else h4.gatt_over_h4(args.hci_port)
+        async with transport as gatt:
+            session = link.Session()
+            await session.attach(gatt)  # no key exchange, so no "Paired" popup and no lit screen
+            values = []
+            for _ in range(5):
+                reply = await session.at("AT GETBATLV")
+                if not (found := re.search(rb"GETBATLV:(\d+)mv", reply)):
+                    raise ValueError(f"unexpected battery reply {reply!r}")
+                values.append(int(found[1]))
+                await asyncio.sleep(0.5)
+            return statistics.median(values)
+    now, mv = time.time(), asyncio.run(read())
+    result = {"mv": mv, "percent": round(battery_percent(mv), 1)}
+    if args.log:
+        with args.log.open("a+") as log:
+            log.write(f"{now:.0f},{mv}\n")
+            log.seek(0)
+            t0, mv0 = map(float, log.readline().split(","))
+        hours = (now - t0) / 3600
+        if hours >= 1:
+            result |= {"hours": round(hours, 1),
+                       "percent_per_hour": round((battery_percent(mv0) - battery_percent(mv)) / hours, 2)}
+    print(json.dumps(result))
+
+
 def cmd_push(args):
     if args.blob is not None:
         kind, data = install.PUSH_BLOB, bytes.fromhex(args.blob)
@@ -264,36 +305,7 @@ def cmd_remove(args):
 
 
 def cmd_volume(args):
-    async def run(s):
-        before = await install.volume(s)
-        if args.format and before in ("blank", "pending"):
-            return {"before": before, "state": await install.volume(s, format_=True)}
-        return {"state": before}
-    print(json.dumps(asyncio.run(with_watch(args, run))))
-
-
-def cmd_emoji(args):
-    if args.action == "pack":
-        glyphs, skipped = emoji.from_dir(args.folder)
-        data = emoji.build(glyphs)
-        args.output.write_bytes(data)
-        print(json.dumps({"glyphs": len(glyphs), "bytes": len(data), "skipped": skipped}))
-        return
-
-    async def run(s):
-        result = {"removed": "emoji"} if args.action == "remove" else {"installed": "emoji"}
-        if args.action == "install":
-            result["glyphs"] = await emoji.install(s, args.pack.read_bytes())
-        else:
-            await emoji.remove(s)
-        if args.reboot:
-            try:
-                await s.at("AT REBOOT", timeout=3)
-            except TimeoutError:
-                pass  # the reply may die with the link
-        result["shows"] = "now: the watch restarts" if args.reboot else "after the watch restarts"
-        return result
-    print(json.dumps(asyncio.run(with_watch(args, run))))
+    print(json.dumps({"state": asyncio.run(with_watch(args, install.volume))}))
 
 
 def cmd_list(args):
@@ -392,16 +404,25 @@ def cmd_cards(args):
 
     if args.action == "set":  # a bad spec fails here, before the watch is touched
         new = cards.Cards(args.wrap, tuple(cards.parse_card(c) for c in args.card))
-        cards.encode_set(new)
+        cards.encode_set(new, cards.WP3 if args.model == "wp3" else cards.WP2)
 
     async def run(s):
         nonlocal new
+        # the param's width is the model's: from --model, else the stub's INFO (a Watch Pro 2 without a stub when none
+        # answers: stock firmware stays silent)
+        if args.model:
+            wire = cards.WP3 if args.model == "wp3" else cards.WP2
+        else:
+            try:
+                wire = cards.WIRES.get((await asyncio.wait_for(install.stub(s), 10)).model, cards.WP2)
+            except (TimeoutError, ValueError):
+                wire = cards.WP2
         if args.action == "get":
-            return await cards.get(s)
+            return await cards.get(s, wire)
         if args.action != "set":
-            new = cards.with_apps(await cards.get(s))
-        await cards.put(s, new)
-        return await cards.get(s)
+            new = cards.with_apps(await cards.get(s, wire), wire)
+        await cards.put(s, new, wire)
+        return await cards.get(s, wire)
 
     print(json.dumps(cards.to_json(asyncio.run(with_watch(args, run)))))
 
@@ -480,6 +501,8 @@ def parser():
     for name, handler, help_ in (("install", cmd_install, "Install a package over BLE"),
                                  ("remove", cmd_remove, "Delete a slot and its app data"),
                                  ("list", cmd_list, "List installed packages"),
+                                 ("battery", cmd_battery, "The cell's voltage and charge; with --log also the drain "
+                                  "per hour (docs/battery.md)"),
                                  ("send", cmd_send, "Send one message to the running app (ABI 1.1)"),
                                  ("listen", cmd_listen, "Print the running app's messages as JSON lines"),
                                  ("play", cmd_play, "Stream an audio file to the Speaker app (16 kHz IMA ADPCM)"),
@@ -490,6 +513,8 @@ def parser():
         if name == "install":
             sub.add_argument("package", type=Path)
             sub.add_argument("--slot", type=slot_arg)
+        if name == "battery":
+            sub.add_argument("--log", type=Path, help="append to this file, one file per measured mode")
         if name == "remove":
             sub.add_argument("--slot", type=slot_arg, required=True)
         if name == "push":
@@ -541,11 +566,13 @@ def parser():
     actions = cards_cmd.add_subparsers(dest="action", required=True)
     for name, help_ in (("get", "Print the card list"),
                         ("set", "Replace the list: view:ID (a stock view) or widgets:ID[/PARAM],... (up to 4)"),
-                        ("add-apps", "Append a card with the stub's Apps widget (id 0x40) unless one has it")):
+                        ("add-apps", "Append a card with the stub's Apps widget (0x40, 0x18 on a Watch 3 Pro) unless one has it")):
         sub = actions.add_parser(name, help=help_)
         if name == "set":
             sub.add_argument("card", nargs="*", help="up to 8 cards, in page order")
             sub.add_argument("--wrap", action="store_true", help="the pages wrap around")
+        sub.add_argument("--model", choices=("wp2", "wp3"),
+                         help="the card encoding (widget params are u16 on a Watch 3 Pro); default: the stub's model")
         where = sub.add_mutually_exclusive_group(required=True)
         where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
         where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
@@ -560,27 +587,7 @@ def parser():
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
     where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
     sub.set_defaults(handler=cmd_widget)
-    emoji_cmd = commands.add_parser("emoji", help="Emoji pack for the stock notifications (stub 15, Watch Pro 2, "
-                                                  "docs/emoji.md)")
-    actions = emoji_cmd.add_subparsers(dest="action", required=True)
-    sub = actions.add_parser("pack", help="Build a pack from <code point>.png files (e.g. Twemoji's 1f308.png)")
-    sub.add_argument("folder", type=Path)
-    sub.add_argument("--output", type=Path, required=True)
-    sub.set_defaults(handler=cmd_emoji)
-    for name, help_ in (("install", "Install a pack over BLE; the watch draws it from its next start"),
-                        ("remove", "Delete the pack: the stock emoji from the next start")):
-        sub = actions.add_parser(name, help=help_)
-        if name == "install":
-            sub.add_argument("pack", type=Path)
-        sub.add_argument("--reboot", action="store_true", help="restart the watch afterwards (AT REBOOT)")
-        where = sub.add_mutually_exclusive_group(required=True)
-        where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
-        where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
-        sub.set_defaults(handler=cmd_emoji)
-    vol = commands.add_parser("volume", help="/NAND2:, the FAT volume in res_e (Cinder): its state; --format makes it "
-                                             "where there is none yet")
-    vol.add_argument("--format", action="store_true", help="format a blank volume and move the apps there (a volume "
-                                                           "with a FAT is never formatted again)")
+    vol = commands.add_parser("volume", help="State of /NAND2:, the apps' volume in res_e (Ember)")
     where = vol.add_mutually_exclusive_group(required=True)
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
     where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")

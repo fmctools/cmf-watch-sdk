@@ -14,7 +14,7 @@ fn main() {}
 mod device {
     use crate::log::{self, Log};
     use cmf_wp2_app::lv::{Batch, Lv};
-    use cmf_wp2_app::{stock, Api, BUTTON, MESSAGE, MSG_MAX, RESUME, STORE_MAX, TOUCH_UP};
+    use cmf_wp2_app::{stock, Api, HourFormat, BUTTON, MESSAGE, MSG_MAX, RESUME, STORE_MAX, TOUCH_UP};
     use core::fmt::Write;
 
     cmf_wp2_app::entry!(main);
@@ -189,11 +189,22 @@ mod device {
             self.reply(api, out.bytes());
         }
 
+        // Only the on-screen clock follows the preference. Keep the !time reply machine-readable.
+        fn clock(api: &Api, line: &mut Buf<64>, t: cmf_wp2_app::Time) {
+            if api.hour_format() == Some(HourFormat::Twelve) {
+                let period = if t.hour < 12 { "AM" } else { "PM" };
+                let _ = write!(line, "{}:{:02}:{:02} {}", (t.hour + 11) % 12 + 1, t.minute, t.second, period);
+            } else {
+                let _ = write!(line, "{:02}:{:02}:{:02}", t.hour, t.minute, t.second);
+            }
+        }
+
         fn draw(&mut self, api: &Api) {
             if let Some(u) = &mut self.ui {
                 let mut line = Buf::<64>::new();
                 if let Some(t) = api.time() {
-                    let _ = write!(line, "{:02}:{:02}:{:02}  ", t.hour, t.minute, t.second);
+                    Self::clock(api, &mut line, t);
+                    let _ = line.write_str("  ");
                 }
                 match api.battery() {
                     Some(b) => {
@@ -203,15 +214,15 @@ mod device {
                         let _ = line.write_str("?%  ");
                     }
                 }
-                let _ = write!(line, "count {}", self.counter);
+                let _ = write!(line, "#{}", self.counter);
                 let _ = u.b.text(u.log.status, line.str()).and_then(|_| u.b.submit(&u.lv));
                 return;
             }
             api.rect(0, 0, api.width, api.height, BG);
             let mut line = Buf::<64>::new();
             if let Some(t) = api.time() {
-                let _ = write!(line, "{:02}:{:02}:{:02}", t.hour, t.minute, t.second);
-                api.text(169, 120, line.str(), FG);
+                Self::clock(api, &mut line, t);
+                api.text(233 - 8 * line.str().len() as i16, 120, line.str(), FG);
                 line = Buf::new();
                 let _ = write!(line, "{:04}-{:02}-{:02}", t.year, t.month, t.day);
                 api.text(153, 150, line.str(), DIM);

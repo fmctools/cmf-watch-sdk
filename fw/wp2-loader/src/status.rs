@@ -19,7 +19,8 @@ const TEXT_ALIGN_CENTER: u32 = 2;
 
 /// Where it sits: centred at the very top of the round panel (the chord there is ~120 px), over every app's title.
 const Y: i32 = 4;
-const LABEL_W: i32 = 72;
+/// the widest time in the stock's font24M is 61 px, in Ember's 77 (tests/test_bitfont.py)
+const LABEL_W: i32 = 80;
 const BAR_W: i32 = 3;
 const BAR_H: i32 = 17;
 const BAR_GAP: i32 = 3;
@@ -38,8 +39,8 @@ struct Status {
     bars: [Obj; 3],
     font: [u32; 8],
     font_open: bool,
-    /// what is shown: minute of the day (0xFFFF none), GPS level (0xFF the bars hidden)
-    minute: u16,
+    /// Last rendered label and GPS level (0xFF the bars hidden)
+    text: [u8; 6],
     level: u8,
     at: u32,
     /// the app hid the bar (SHOWN false), as last applied
@@ -52,7 +53,7 @@ static mut ST: Status = Status {
     bars: [null_mut(); 3],
     font: [0; 8],
     font_open: false,
-    minute: 0xFFFE,
+    text: [0; 6],
     level: 0xFE,
     at: 0,
     hidden: false,
@@ -107,7 +108,7 @@ pub fn attach(parent: Obj) { #[cfg(feature = "wp3")] return;
     style(l, LV_STYLE_TEXT_OPA, 0xFF);
     style(l, LV_STYLE_TEXT_ALIGN, TEXT_ALIGN_CENTER);
     s.label = l;
-    (s.minute, s.level, s.at, s.hidden) = (0xFFFE, 0xFE, 0, false);
+    (s.text, s.level, s.at, s.hidden) = ([0; 6], 0xFE, 0, false);
     update(crate::app::millis(), true);
 }
 
@@ -159,7 +160,7 @@ fn update(now: u32, force: bool) {
         return;
     }
     s.at = now;
-    let minute = crate::svc::clock().map_or(0xFFFF, |(h, m)| u16::from(h) * 60 + u16::from(m));
+    let text = crate::clock::label(crate::svc::clock(), crate::clock::twelve_hour());
     let level = crate::gps::level().unwrap_or(0xFF);
     if level != s.level {
         let bars = level != 0xFF;
@@ -177,24 +178,9 @@ fn update(now: u32, force: bool) {
         stock!(LV_OBJ_SET_POS, fn(Obj, i32, i32))(s.label, lx, Y);
         s.level = level;
     }
-    if minute != s.minute {
-        let mut t = *b"--:--\0";
-        if minute != 0xFFFF {
-            t = clock12(minute);
-        }
-        stock!(LV_LABEL_SET_TEXT, fn(Obj, *const u8))(s.label, t.as_ptr());
-        s.minute = minute;
-    }
-}
-
-/// Minutes of the day as 12-hour time, NUL-ended: 0:05 → "12:05", 18:07 → "6:07".
-pub fn clock12(minute: u16) -> [u8; 6] {
-    let (h, m) = ((minute / 60 % 24) as u8, (minute % 60) as u8);
-    let h = if h % 12 == 0 { 12 } else { h % 12 };
-    if h >= 10 {
-        [b'1', b'0' + h % 10, b':', b'0' + m / 10, b'0' + m % 10, 0]
-    } else {
-        [b'0' + h, b':', b'0' + m / 10, b'0' + m % 10, 0, 0]
+    if text != s.text {
+        stock!(LV_LABEL_SET_TEXT, fn(Obj, *const u8))(s.label, text.as_ptr());
+        s.text = text;
     }
 }
 
