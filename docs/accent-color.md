@@ -213,7 +213,11 @@ and stays. `fw/wp2-stub/src/accent.rs` swaps the accent where it passes:
 The setting is read from NAND at boot and at any message to the loader's view, so a color set in the Accent app shows on
 the next stock screen. It is read on `ui_service` only: the picture hook runs on the thread that loads pictures, and a file
 read there left 292 of its 1256 bytes of stack (Cinder: 548). Apps and the loader call `lv_obj_set_local_style_prop`
-itself: their colors are not changed.
+itself: their colors are not changed. The ACCENT service answers in the soft tones on Ember (the accent, the face's
+color, the palette; a custom color is given back as it was picked), so an app that asks draws the system's color. An
+app with the stock orange (`stock::ACCENT`) written into it gets the system's color too, in texts, arcs, borders and the
+filled part of a slider (`app_color` in the loader's accent.rs); an object filled with it stays orange, as the white text on it would
+be lost. Colors in an app's own pictures and canvases are its own.
 
 ## For agents
 

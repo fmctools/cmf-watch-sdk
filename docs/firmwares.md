@@ -128,11 +128,15 @@ the stock LVGL, without figOS's own renderer. Three hooks of header version 19:
   find my phone, always-on display, settings. A tap on the battery turns power saving on (the stock asks first) or off.
   Taps move as in figOS, through LVGL's own transitions and animations: 100 ms down, 250 ms to the new state, for the
   corners, the colors, the brightness level and the line of text. Only the tile that changes is drawn again.
-- `font_open: Some(font::wp2_font_open)`: Google Sans Flex (SIL OFL 1.1) for Latin letters wherever a stock view opens
-  `font24*`, `font28*`, `font32*` or `font36*`. Other scripts and the other fonts (numbers, notifications) stay the
-  stock's. `scripts/font-bake FIGOS` draws the font and the icons again from a figOS checkout.
+- `font_open: Some(font::wp2_font_open)` and `fonts = "fw/fonts"` in `firmware.toml`: the stock's text fonts
+  (`font18M` to `font48R`, those the stock opens, and `sans32`, messages) in Google Sans, for the stock, the App Loader and apps alike.
+  The build takes the stock's files out of the stock image, puts our letters into them (`src/wp2apps/bitfont.py`) and
+  ships them as res_e, where Cinder has nothing and the stock its Exercise videos; the hook opens a font there first and
+  the stock's file when there is none. Google Sans Flex has the Latin letters, Google Sans (both SIL OFL 1.1) Cyrillic,
+  Greek, Hebrew, Thai and what else Flex lacks. Arabic, Devanagari, Chinese, Japanese, Korean and the big digits
+  (`num*`) stay the stock's. `scripts/font-bake FIGOS GOOGLESANS` draws `fw/fonts` and the quick settings' own font and icons again.
 - `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, in figOS's soft tones (docs/accent-color.md
-  "Ember: the whole system").
+  "Ember: the whole system"). The App Loader answers apps in the same tones.
 
 Release: as Cinder's, with the model `ember`, the variable `FMC_LIVE_PATCHED_EMBER` and tags `ember-stub-vN`, but by hand
 only: neither a push nor the model `all` drafts it. Findings: docs/recon.md "Quick

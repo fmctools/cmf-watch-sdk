@@ -482,7 +482,7 @@ fn exec(r: &Rec) -> Result<(), i32> {
         }
         Rec::Style { h, prop, sel, value } => {
             let v = if u32::from(prop) == LV_STYLE_TEXT_FONT { s.fonts[value as usize].as_ptr() as u32 } else { value as u32 };
-            style(o(h), prop.into(), v, sel);
+            style(o(h), prop.into(), crate::accent::app_color(prop.into(), sel, v), sel);
         }
         Rec::Font { slot, font } => open_font(slot as usize, font as usize)?,
         Rec::Text { h, s: t } => stock!(LV_LABEL_SET_TEXT, fn(Obj, *const u8))(o(h), cstr(t, &mut tmp)),

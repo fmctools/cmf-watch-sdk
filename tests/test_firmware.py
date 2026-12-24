@@ -369,7 +369,7 @@ class FirmwareTest(unittest.TestCase):
         stub = bytearray(fake_stub(ember=(hook, hook, table)))
         struct.pack_into("<5I", stub, table - 0x1025A080, *(hook,) * 4, table)
         out, base = firmware.patch(STOCK, bytes(stub)), firmware.patch(STOCK, fake_stub(ember=(0, 0, 0)))
-        sites = [(firmware.FONT_OPEN_CALL, firmware.STOCK_FONT_OPEN, firmware.thumb_bl),
+        sites = [(firmware.FONT_OPEN_CALL, firmware.STOCK_FS_OPEN, firmware.thumb_bl),
                  *((*s, firmware.thumb_b_w) for s in firmware.ACCENT_OBJ + firmware.ACCENT_STYLE),
                  *((*s, firmware.thumb_bl) for s in firmware.ACCENT_SERIES + firmware.ACCENT_PICTURE)]
         for at, stock, jump in sites:

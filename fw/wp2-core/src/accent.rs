@@ -247,6 +247,12 @@ impl Effective {
 
     /// Ops 1, 2 and 4: magic u32, choice, source, rgb u16, count, model, face rgb u16, face color, 1 when a custom
     /// color is saved, custom rgb u16, then zeros.
+    /// As Ember draws it: the accent and the face's color [`soft`]; the user's own color stays what they picked.
+    pub fn softened(self) -> Effective {
+        let face_rgb = if self.face_rgb == 0 { 0 } else { soft(self.face_rgb).0 };
+        Effective { rgb: soft(self.rgb).0, face_rgb, ..self }
+    }
+
     pub fn response(&self, out: &mut [u8]) {
         out.fill(0);
         out[..4].copy_from_slice(&MAGIC.to_le_bytes());
@@ -261,8 +267,9 @@ impl Effective {
 }
 
 /// Op 3: magic u32, rgb u16, name length, 0, name (ASCII), then zeros. `false` for an index outside 1..=COUNT.
-pub fn color_response(index: u16, out: &mut [u8]) -> bool {
+pub fn color_response(index: u16, ember: bool, out: &mut [u8]) -> bool {
     let Some(&(name, rgb)) = usize::from(index).checked_sub(1).and_then(|i| COLORS.get(i)) else { return false };
+    let rgb = if ember { soft(rgb).0 } else { rgb };
     out.fill(0);
     out[..4].copy_from_slice(&MAGIC.to_le_bytes());
     out[4..6].copy_from_slice(&rgb.to_le_bytes());
@@ -313,7 +320,11 @@ const SOFT: [(i32, u32, u32); 10] = [
 const NEUTRAL: (u32, u32) = (0xE7DFF2, 0x423D4B);
 const GREY: (u32, u32) = (0xB5AFBD, 0x322E39);
 
+/// The Watch Pro 2's pointer to the ten face colors and the stock's value of it.
+pub const FACE_TABLE: (usize, u32) = (0x100D_AC9C, 0x101F_F59C);
+
 /// [`FACE_WP2`] as Ember has it: each color [`soft`], so the editor's dot, the face and the system are one color.
+/// Its table goes into [`FACE_TABLE`] (`ACCENT_FACES` of src/wp2apps/firmware.py).
 pub const FACE_SOFT: [u16; 10] = [0xFDB0, 0xB63F, 0xB577, 0xE6FD, 0xFD54, 0xF6B1, 0xB778, 0xAEBF, 0xD63F, 0xFDDA];
 
 /// The accent as the system draws it, and what goes on a fill of it: as in figOS the user's color gives the hue only,
@@ -626,11 +637,18 @@ mod tests {
         assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()), MAGIC);
         assert_eq!((out[4], out[5], u16::from_le_bytes([out[6], out[7]]), out[8], out[9]), (6, SOURCE_USER, 0x6D1F, COUNT, 1));
         assert!(out[10..].iter().all(|&b| b == 0));
-        assert!(color_response(2, &mut out));
+        assert!(color_response(2, false, &mut out));
         assert_eq!((u16::from_le_bytes([out[4], out[5]]), out[6]), (0xFA6D, 3));
         assert_eq!(&out[8..11], b"Red");
         assert!(out[11..].iter().all(|&b| b == 0));
-        assert!(!color_response(0, &mut out) && !color_response(u16::from(COUNT) + 1, &mut out));
+        assert!(!color_response(0, false, &mut out) && !color_response(u16::from(COUNT) + 1, false, &mut out));
+        // Ember: the palette, the face and the accent in the tones the system draws
+        assert!(color_response(2, true, &mut out));
+        assert_eq!(out[4..6], soft(0xFA6D).0.to_le_bytes());
+        let face = Face { color: 2, ..Face::default() };
+        let e = Effective::new(Saved { choice: CUSTOM, custom: Some(0x07E0) }, 0, Some(&face)).softened();
+        assert_eq!((e.rgb, e.face_rgb, e.custom), (soft(0x07E0).0, FACE_SOFT[1], Some(0x07E0)));
+        assert_eq!(Effective::new(Saved::default(), 0, None).softened().face_rgb, 0);
     }
 
     #[test]

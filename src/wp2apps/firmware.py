@@ -72,10 +72,10 @@ ANCS_DS_NOTIFY_CALL, STOCK_ANCS_DS_NOTIFY = 0x100533D0, 0x10052A64
 # header version 18 adds the message popup's open and its buzz (fw/wp2-stub/src/notes.rs)
 STUB_HEADER_V18 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I")
 # header version 19 adds Ember's quick settings (shade.rs: the proc of the control centre's view) and its font (font.rs:
-# the one `bl lvgl_bitmap_font_open` in the wrapper every stock view opens its fonts with)
+# the `bl fs_open` in the text font reader 0x10182DCC, so every opener of a font gets the firmware's own copy)
 STUB_HEADER_V19 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I3I")
 CTRL_VIEW, CTRL_PRESENTER = 1, 0x1006E45D
-FONT_OPEN_CALL, STOCK_FONT_OPEN = 0x100DF9A6, 0x10185C30
+FONT_OPEN_CALL = 0x10182E32
 # and the user's accent in the stock UI (accent.rs, a table of 4 hooks and 10 colors): the b.w at the end of the 7 lv_obj_set_style_*
 # setters that take a color, of lv_style_set_text_color, the 4 chart series drawn in the accent, and the cache clean
 # after a picture is decoded
@@ -333,6 +333,17 @@ def sdfs(files: dict[str, bytes]) -> bytes:
     head = bytes(at - 32 - len(entries))
     size = at + len(data)
     return struct.pack("<12sIIIII", b"sdfs.bin", len(files), size, 0, words(entries), 0) + entries + head + data
+
+
+def sdfs_files(image: bytes) -> dict[str, bytes]:
+    """The files of an SDFS image (`sdfs`)."""
+    if image[:8] != b"sdfs.bin":
+        raise ValueError("not an SDFS image")
+    files = {}
+    for i in range(1, struct.unpack_from("<I", image, 12)[0] + 1):
+        name, at, size = struct.unpack_from("<12sII", image, 32 * i)
+        files[name.rstrip(b"\0").decode()] = image[at:at + size]
+    return files
 
 
 def res_e_version(content: bytes) -> int:
@@ -638,7 +649,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         if hook:
             put(out, at, thumb_bl(at, stock), thumb_bl(at, hook & ~1))
     if font_open:
-        put(out, FONT_OPEN_CALL, thumb_bl(FONT_OPEN_CALL, STOCK_FONT_OPEN), thumb_bl(FONT_OPEN_CALL, font_open & ~1))
+        put(out, FONT_OPEN_CALL, thumb_bl(FONT_OPEN_CALL, STOCK_FS_OPEN), thumb_bl(FONT_OPEN_CALL, font_open & ~1))
     if accent:
         for sites, jump, hook in zip((ACCENT_OBJ, ACCENT_STYLE, ACCENT_SERIES, ACCENT_PICTURE),
                                      (thumb_b_w, thumb_b_w, thumb_bl, thumb_bl), accent):

@@ -10,7 +10,7 @@ pub mod emoji;
 pub mod etc2;
 pub mod events;
 pub mod font8x8;
-#[cfg(target_os = "none")]
+#[cfg(any(target_os = "none", test))]
 pub mod fs;
 pub mod gfx;
 pub mod gps;

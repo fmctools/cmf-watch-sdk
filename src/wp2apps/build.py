@@ -7,11 +7,11 @@ import sys
 import tempfile
 import tomllib
 
-from . import emoji, firmware, paths
+from . import bitfont, emoji, firmware, paths
 
 ELF_DIR = paths.ROOT / "fw/target/thumbv7em-none-eabi/release"
 MODELS = {"wp2": (paths.FIRMWARE, paths.stock_app), "wp3": (paths.FIRMWARE_WP3, paths.stock_app_wp3)}
-KEYS = {"wp2": {"stub", "weak", "motor", "emoji", "drop_views", "keep_widgets", "empty_res_e", "quiet_hog", "no_message_popup", "blob", "blob_at", "res_e"},
+KEYS = {"wp2": {"stub", "weak", "motor", "emoji", "drop_views", "keep_widgets", "empty_res_e", "quiet_hog", "no_message_popup", "blob", "blob_at", "res_e", "fonts"},
         "wp3": {"stub"}}
 
 
@@ -48,6 +48,9 @@ def build(folder: Path, ota: bool = False, version_code: int | None = None) -> l
         subprocess.run(["llvm-objcopy", "-O", "binary", ELF_DIR / spec["stub"], stub], check=True)
         # res_e's own SDFS: its files by their names on the watch (/NAND:E/<name>)
         res_e = firmware.sdfs({n: (paths.ROOT / f).read_bytes() for n, f in spec["res_e"].items()}) if "res_e" in spec else None
+        if "fonts" in spec:  # the stock's text fonts with our letters
+            res, fonts = paths.stock_resources("res", "fonts")
+            res_e = firmware.sdfs(bitfont.merged(firmware.sdfs_files(res) | firmware.sdfs_files(fonts), paths.ROOT / spec["fonts"]))
         if model == "wp3":
             app = firmware.patch_wp3(stock_app(), stub.read_bytes(), label=name)
         else:

@@ -112,9 +112,8 @@ jobs:
               --version-code $((0x10000 + stub)) --empty-res-e
           fi
           if [ "$MODEL" = ember ]; then
-            scripts/build-fw ember
-            uv run --locked wp2apps ota-image --app target/ember/app-wp2.bin --output target/fw-ember.bin \
-              --version-code $((0x10000 + stub)) --empty-res-e  # firmwares/ember/firmware.toml empty_res_e
+            scripts/build-fw ember --ota --version-code $((0x10000 + stub))  # with its own res_e: the fonts
+            mv target/ember/fw-wp2.bin target/fw-ember.bin
           fi
           if [ "$MODEL" = wp3 ] || [ "$MODEL" = both ] || [ "$MODEL" = all ]; then
             test -f target/app-wp3.bin  # build-fw skips it without the 3 Pro stock image
