@@ -79,7 +79,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 36 = notifications: an archive and a vibration per app for the app that asks (fw/wp2-stub/src/notes.rs); a double
 //      press also does an action (DOUBLE_ACTIONS, key.rs) and tells the app it starts (StubRam.shortcut); stub header
 //      version 18; the Watch 3 Pro stub is unchanged
-pub const STUB_VERSION: u32 = 36;
+// 37 = Ember's (/NAND2:)
+// 38 = BEGIN into the loader or the app of a face or page in view is no longer BUSY: the stock's upgrade screen covers
+//      it until the install ends (fw/wp2-stub/src/update.rs); the Watch 3 Pro stub is unchanged
+pub const STUB_VERSION: u32 = 38;
 // this build's stub takes every model's slot count
 const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSION >= crate::model::WP3.slots_stub);
 /// the Watch 3 Pro's first stub with widget cards and app pages (the loader's sheet offers them from this one on)
@@ -311,6 +314,8 @@ pub struct StubRam {
     pub note_slot: u8,
     // stub 36: 1 = `launch` comes from a double press; the loader takes it and sends the app SHORTCUT
     pub shortcut: u8,
+    // stub 38 (fw/wp2-stub/src/update.rs): the upgrade screen is up; millis() | 1 of the host's last frame, 0 = closed
+    pub update_at: u32,
 }
 
 pub const NO_FACE: u8 = 0xFF;
@@ -387,6 +392,8 @@ mod tests {
         assert_eq!(offset_of!(StubRam, alarms), 0xC4C);
         // stub 33, read by tests/test_cinder_dots_e2e.py
         assert_eq!((offset_of!(StubRam, dots), offset_of!(StubRam, dots_block)), (0xD00, 0xD14));
+        // stub 38, read by tests/test_face_update_e2e.py
+        assert_eq!(offset_of!(StubRam, update_at), 0xD48);
         assert!(size_of::<StubRam>() <= 0xE00);
     }
 

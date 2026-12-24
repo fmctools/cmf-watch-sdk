@@ -198,8 +198,10 @@ uv run --locked wp2apps install target/<name>.wp2app --address <UUID>
 - An app page behind the face (section "Page") holds the loader too, but from stub 6 on that is no `BUSY`: the loader
   and the page's app take the install while the page is not in view, keep running the old code, and the page loads
   the new loader and starts the new app the next time it comes into view (`behind_face`, `fw/wp2-stub/src/view.rs`,
-  `tests/test_page_install_e2e.py`). Nothing to remove first, no host change. A page in view is a foreground app:
-  `BUSY` as before. Stub 5 answers `BUSY` to both.
+  `tests/test_page_install_e2e.py`). Nothing to remove first, no host change. A page in view, or an app that is
+  the watch face on screen, takes the install from stub 38 on: the stock's upgrade screen (the percent, "Updating loader..." or "Updating app...")
+  covers it and the view starts again from the new files at the end (`fw/wp2-stub/src/update.rs`,
+  `tests/test_face_update_e2e.py`). Stubs 6..37 answer `BUSY` to those, stub 5 also to a page behind the face.
 - From stub 7 on `remove` of a page's app behind the face is no `BUSY` either: the stub takes the app's page and its
   widgets (`0x40` / slot + 1) off the cards, as "Remove page" / "Remove widget" on the watch, then deletes the package
   and its data. Storing the cards lays the face out again at once (as the phone's `0x906D` set does), which deletes

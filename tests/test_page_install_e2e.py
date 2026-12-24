@@ -1,13 +1,12 @@
 """An app page behind the face keeps the loader loaded, yet a K host installs a new loader and the page's app without
 the user removing the page (stub 6, ble.rs `behind_face`): the stub takes the packages and loads them again on the
-page's next FOCUS (view.rs). A page in view stays BUSY. Needs target/app-wp2.bin (scripts/build-fw, stub 6),
+page's next FOCUS (view.rs). A page in view is covered by the upgrade screen (stub 38). Needs target/app-wp2.bin (scripts/build-fw, stub 6),
 target/loader.wp2app, target/loader-v2.wp2app (WP2_LOADER_VERSION=2 scripts/build-fw) and hello (scripts/build-app).
 Frames go to runs/page-install/."""
 import asyncio
 import json
 import struct
 import unittest
-import zlib
 from unittest import skipUnless
 
 from tests.e2e import harness
@@ -64,15 +63,15 @@ class PageInstallTest(unittest.TestCase):
             self.assertEqual(emu.peek(FOCUS, 1), b"\x01")
             self.assertEqual(emu.peek(RUNNING, 1)[0], hello, "the new loader started hello on the page")
 
-            hello_pkg = HELLO.read_bytes()
-
-            async def in_view(s):
+            async def in_view(s):  # the page is in view: the upgrade screen covers it (stub 38)
                 version = (await install.info(s, install.LOADER_SLOT)).version
-                with self.assertRaisesRegex(ValueError, "BUSY"):  # the page is in view: a foreground app
-                    await install._call(s, install.BEGIN,
-                                        struct.pack("<BII", hello, len(hello_pkg), zlib.crc32(hello_pkg)))
+                await install.upload(s, hello, HELLO.read_bytes())
                 return version
+            mark = len(emu.uart())
             self.assertEqual(self.k(port, in_view), 2)
+            emu.sleep(3)
+            self.assertIn(f"view {page} layout", emu.uart()[mark:], "the page did not start again")
+            self.assertEqual((emu.peek(RELOAD, 1), emu.peek(FOCUS, 1)), (b"\x00", b"\x01"))
             self.assertEqual(emu.peek(RUNNING, 1)[0], hello)
             self.assertNotIn("FATAL", emu.uart().upper())
 

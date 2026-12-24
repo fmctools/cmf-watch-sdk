@@ -461,6 +461,12 @@ can't be read back. So the stub answers its own release:
   double press ("Double press" below). Stub header version 18 adds `popup` and `buzz`, the `bl` sites `0x100D7496` and
   `0x100E595A`. `StubRam` grows by `note_seen`, `note_slot` and `shortcut`. The Watch 3 Pro stub is unchanged. Order:
   the OTA, then the loader; each works with the other's old version.
+- Stub 38 (no ABI bump, no header change; 37 is Ember's): `BEGIN` into the loader slot, or the slot of the running app,
+  is no longer `BUSY` while the loader runs a watch face app or an app page in view. The stock's upgrade screen covers
+  it with the percent until `END`, a failed write or 15 s without a frame from the host; its close restarts the view
+  from the new files (`fw/wp2-stub/src/update.rs`). The Apps menu and an app opened from it stay `BUSY`, and so does
+  `DELETE`. `StubRam` grows by `update_at`. Same frames, same statuses: hosts change nothing. The Watch 3 Pro stub is
+  unchanged. Order: the OTA only.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 
