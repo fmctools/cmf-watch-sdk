@@ -784,6 +784,13 @@ mod view {
         unsafe { (RETURN_CB as *mut u32).write_volatile(if on { 0 } else { RETURN_CLOCK }) };
     }
 
+    /// wp2_core::layout::apps_dir: the stub (37) keeps the app slots on Ember's /NAND2: while it is mounted
+    #[unsafe(no_mangle)]
+    pub fn wp2_apps_nand2() -> bool {
+        let ram = crate::plat::stub_ram();
+        !cfg!(feature = "wp3") && wp2_core::layout::has_volume(ram.version()) && ram.volume == wp2_core::layout::VOLUME_MOUNTED
+    }
+
     #[panic_handler]
     fn panic(_: &core::panic::PanicInfo) -> ! {
         // a fault reboots the watch: a hung ui_service would also stop the motor watchdog

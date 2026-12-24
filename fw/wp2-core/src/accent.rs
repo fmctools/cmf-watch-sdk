@@ -145,9 +145,9 @@ pub const COLORS: [(&str, u16); 8] = [
 ];
 pub const COUNT: u8 = COLORS.len() as u8;
 
-/// The Watch Pro 2's face colors as the panel shows them: [`PALETTE`] with the emulator's dimming undone (its white
-/// reads 160 of 255, so every channel times 255/160, capped). Index 1..=10 at `i - 1`.
-pub const FACE_WP2: [u16; 10] = [0xFA01, 0x427F, 0x5ACB, 0xFFFF, 0xD083, 0xFE40, 0x0DAB, 0x251F, 0x5A1D, 0xEA2E];
+/// The Watch Pro 2's face colors, the stock's one table for every face and the editor's dots (0x101FF59C, read by
+/// 0x100DAC8C). Index 1..=10 at `i - 1`.
+pub const FACE_WP2: [u16; 10] = [0xFA23, 0x429E, 0x5AEC, 0xFFFF, 0xD0C4, 0xFE20, 0x1D8B, 0x351E, 0x621C, 0xEA4F];
 /// The Watch 3 Pro's Duskscape face (id [`DUSKSCAPE`]), sampled from its editor's color dots (docs/accent-color.md).
 pub const FACE_WP3: [u16; 7] = [0xF202, 0x52CB, 0xC8A3, 0xF5E0, 0x154A, 0xEED8, 0xCEF9];
 pub const DUSKSCAPE: u32 = 0x112;
@@ -247,6 +247,12 @@ impl Effective {
 
     /// Ops 1, 2 and 4: magic u32, choice, source, rgb u16, count, model, face rgb u16, face color, 1 when a custom
     /// color is saved, custom rgb u16, then zeros.
+    /// As Ember draws it: the accent and the face's color [`soft`]; the user's own color stays what they picked.
+    pub fn softened(self) -> Effective {
+        let face_rgb = if self.face_rgb == 0 { 0 } else { soft(self.face_rgb).0 };
+        Effective { rgb: soft(self.rgb).0, face_rgb, ..self }
+    }
+
     pub fn response(&self, out: &mut [u8]) {
         out.fill(0);
         out[..4].copy_from_slice(&MAGIC.to_le_bytes());
@@ -261,8 +267,9 @@ impl Effective {
 }
 
 /// Op 3: magic u32, rgb u16, name length, 0, name (ASCII), then zeros. `false` for an index outside 1..=COUNT.
-pub fn color_response(index: u16, out: &mut [u8]) -> bool {
+pub fn color_response(index: u16, ember: bool, out: &mut [u8]) -> bool {
     let Some(&(name, rgb)) = usize::from(index).checked_sub(1).and_then(|i| COLORS.get(i)) else { return false };
+    let rgb = if ember { soft(rgb).0 } else { rgb };
     out.fill(0);
     out[..4].copy_from_slice(&MAGIC.to_le_bytes());
     out[4..6].copy_from_slice(&rgb.to_le_bytes());
@@ -282,9 +289,174 @@ pub fn valid(op: u8, index: u16) -> bool {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Ember: the stock UI in the user's accent (fw/wp2-stub/src/accent.rs, docs/accent-color.md "Ember: the whole system").
+
+fn rgb888(c: u16) -> [i32; 3] {
+    let c = i32::from(c);
+    [(c >> 11) * 255 / 31, (c >> 5 & 63) * 255 / 63, (c & 31) * 255 / 31]
+}
+
+fn rgb565(c: [i32; 3]) -> u16 {
+    let [r, g, b] = c.map(|v| v.clamp(0, 255));
+    ((r * 31 + 127) / 255 << 11 | (g * 63 + 127) / 255 << 5 | (b * 31 + 127) / 255) as u16
+}
+
+/// figOS's soft schemes (components/figos/core/theme.c, VIVID): the hue of the seed, the color drawn and the one on it.
+/// Orange and red are a little stronger than there, and indigo is new: the ten face colors must be told apart.
+const SOFT: [(i32, u32, u32); 10] = [
+    (15, 0xFFB787, 0x542313),  // orange
+    (42, 0xFDD186, 0x4C3400),  // amber
+    (46, 0xF4D889, 0x483800),  // yellow
+    (143, 0xB6F0C9, 0x0F492D), // green
+    (186, 0xA9EEF9, 0x00474F), // cyan
+    (208, 0xAAD6FE, 0x003756), // blue
+    (235, 0xB9C6FF, 0x1C2F60), // indigo
+    (258, 0xD6C5FF, 0x372A58), // violet
+    (336, 0xFFBBD5, 0x512137), // pink
+    (354, 0xFFA9A6, 0x532021), // red
+];
+/// and its neutral one, for a white accent, and a darker one for a grey or black one
+const NEUTRAL: (u32, u32) = (0xE7DFF2, 0x423D4B);
+const GREY: (u32, u32) = (0xB5AFBD, 0x322E39);
+
+/// The Watch Pro 2's pointer to the ten face colors and the stock's value of it.
+pub const FACE_TABLE: (usize, u32) = (0x100D_AC9C, 0x101F_F59C);
+
+/// [`FACE_WP2`] as Ember has it: each color [`soft`], so the editor's dot, the face and the system are one color.
+/// Its table goes into [`FACE_TABLE`] (`ACCENT_FACES` of src/wp2apps/firmware.py).
+pub const FACE_SOFT: [u16; 10] = [0xFDB0, 0xB63F, 0xB577, 0xE6FD, 0xFD54, 0xF6B1, 0xB778, 0xAEBF, 0xD63F, 0xFDDA];
+
+/// The accent as the system draws it, and what goes on a fill of it: as in figOS the user's color gives the hue only,
+/// and the scheme nearest to it the light, soft color and its dark ink.
+pub fn soft(rgb: u16) -> (u16, u16) {
+    let [r, g, b] = rgb888(rgb);
+    let (max, d) = (r.max(g).max(b), r.max(g).max(b) - r.min(g).min(b));
+    let (color, ink) = if d * 10 < max || d == 0 {
+        if max < 128 { GREY } else { NEUTRAL }
+    } else {
+        let hue = match max {
+            _ if max == r => 60 * (g - b) / d,
+            _ if max == g => 120 + 60 * (b - r) / d,
+            _ => 240 + 60 * (r - g) / d,
+        };
+        let far = |h: i32| {
+            let d = (hue - h).rem_euclid(360);
+            d.min(360 - d)
+        };
+        let s = SOFT.iter().min_by_key(|s| far(s.0)).unwrap();
+        (s.1, s.2)
+    };
+    let pack = |c: u32| rgb565([c >> 16, c >> 8 & 255, c & 255].map(|v| v as i32));
+    (pack(color), pack(ink))
+}
+
+/// Redraws a decoded stock picture (RGB565, or RGB565 + alpha with `bpp` 3) from the stock accent to `to`, a color and its ink ([`soft`]). A pixel
+/// that mixes the accent with white and black (an edge, a tick on a button) keeps its shares; any other color stays,
+/// the stock's danger red (0xD0C4) with them. A picture with no pixel of the exact accent is left as it is, and
+/// `to` not asked. On a
+/// filled button (more than half accent) white becomes the ink.
+pub fn repaint(px: &mut [u8], bpp: usize, to: impl FnOnce() -> (u16, u16)) {
+    if !(2..=3).contains(&bpp) {
+        return;
+    }
+    let at = |p: &[u8]| u16::from_le_bytes([p[0], p[1]]);
+    let exact = px.chunks_exact(bpp).filter(|p| at(p) == STOCK).count();
+    if exact == 0 {
+        return;
+    }
+    let to = to();
+    let white = if exact * 2 > px.len() / bpp { rgb888(to.1) } else { [255; 3] };
+    let (from, new) = (rgb888(STOCK), rgb888(to.0));
+    let mut last = (0, 0); // black stays black; runs of one color are most of a picture
+    for p in px.chunks_exact_mut(bpp) {
+        let c = at(p);
+        if c != last.0 {
+            let [r, g, b] = rgb888(c);
+            // c = a * accent + w * white, by red and blue; green tells whether that is what it is
+            let a = ((r - b) * 255 / (from[0] - from[2])).max(0);
+            let w = r - a * from[0] / 255;
+            let ours = b <= r + 16 && (g - a * from[1] / 255 - w).abs() <= 24;
+            last = (c, if ours { rgb565([0, 1, 2].map(|i| (a * new[i] + w * white[i]) / 255)) } else { c });
+        }
+        p[..2].copy_from_slice(&last.1.to_le_bytes());
+    }
+}
+
+/// Every pixel of a decoded RGB565 + alpha picture in one color, its shape (the alpha) kept.
+pub fn tint(px: &mut [u8], to: u16) {
+    for p in px.chunks_exact_mut(3) {
+        p[..2].copy_from_slice(&to.to_le_bytes());
+    }
+}
+
+/// `from` to `to` after `gone` of `time` ms, on a cubic that starts fast and lands softly.
+pub fn ease_out(from: i32, to: i32, gone: i32, time: i32) -> i32 {
+    let left = 256 - gone.clamp(0, time) * 256 / time.max(1);
+    to - (to - from) * (left * left * left >> 16) / 256
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ease_out_runs_from_end_to_end() {
+        let at = |t| ease_out(23, 116, t, 250);
+        assert_eq!((at(0), at(250), at(999)), (23, 116, 116));
+        assert!((0..250).all(|t| at(t) <= at(t + 1)) && at(80) > 80);
+        assert_eq!(ease_out(116, 23, 250, 250), 23);
+    }
+
+    #[test]
+    fn the_system_accent_is_soft() {
+        for c in (0..=0xFFFF).step_by(7) {
+            let (color, ink) = soft(c);
+            assert!(contrast_on_black(color) >= 9.0 && contrast_on_black(ink) <= 3.0, "{c:#x}");
+        }
+        // the palette's eight stay eight, and what has no hue is neutral
+        let mut colors: Vec<_> = COLORS.iter().map(|c| soft(c.1).0).collect();
+        colors.sort();
+        colors.dedup();
+        assert_eq!(colors.len(), COLORS.len());
+        assert_eq!(soft(STOCK).0, rgb565([0xFF, 0xB7, 0x87]));
+        // so do the ten of the face editor, and none is the stock accent, which the setters' hook looks for
+        assert_eq!(FACE_SOFT.map(|c| format!("{c:#06X}")), FACE_WP2.map(|c| format!("{:#06X}", soft(c).0)));
+        let mut faces = FACE_SOFT.to_vec();
+        faces.sort();
+        faces.dedup();
+        assert!(faces.len() == 10 && !faces.contains(&STOCK));
+    }
+
+    #[test]
+    fn repaint_moves_the_accent_only() {
+        let teal = COLORS[4].1;
+        let run = |px: &[u16], to| {
+            let mut raw: Vec<u8> = px.iter().flat_map(|c| c.to_le_bytes()).collect();
+            repaint(&mut raw, 2, || (to, 0x0841));
+            raw.chunks(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>()
+        };
+        // white, black, grey, the danger red, a heart, a photo's blue stay
+        let other = [0xFFFF, 0, 0x2966, 0xD0C4, 0xF929, 0x2993];
+        let mut px = vec![STOCK];
+        px.extend(other);
+        let out = run(&px, teal);
+        assert_eq!(out[0], teal);
+        for (o, n) in other.iter().zip(&out[1..]) {
+            assert!(rgb888(*o).iter().zip(rgb888(*n)).all(|(a, b)| (a - b).abs() <= 9), "{o:#x} {n:#x}");
+        }
+        // no exact accent: not a stock accent picture
+        assert_eq!(run(&[0xF9E0, 0xFA24], teal), [0xF9E0, 0xFA24]);
+        // a button's white tick takes the ink, a white beside a small mark does not
+        assert_eq!(run(&[STOCK, STOCK, STOCK, 0xFFFF], 0xFFFF), [0xFFFF, 0xFFFF, 0xFFFF, 0x0841]);
+        assert_eq!(run(&[STOCK, 0, 0, 0xFFFF], 0xFFFF)[3], 0xFFFF);
+        // half accent on black: half teal; alpha is not touched
+        let mut raw = [0x23, 0xFA, 7, 0x01, 0x79, 9]; // 0x7901 is about STOCK / 2
+        repaint(&mut raw, 3, || (teal, 0));
+        assert_eq!((raw[2], raw[5]), (7, 9));
+        let [r, g, _] = rgb888(u16::from_le_bytes([raw[3], raw[4]]));
+        assert!(r < 40 && (85..125).contains(&g), "{r} {g}");
+    }
 
     fn para() -> Vec<u8> {
         let mut p = vec![0u8; PARA_SIZE];
@@ -465,11 +637,18 @@ mod tests {
         assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()), MAGIC);
         assert_eq!((out[4], out[5], u16::from_le_bytes([out[6], out[7]]), out[8], out[9]), (6, SOURCE_USER, 0x6D1F, COUNT, 1));
         assert!(out[10..].iter().all(|&b| b == 0));
-        assert!(color_response(2, &mut out));
+        assert!(color_response(2, false, &mut out));
         assert_eq!((u16::from_le_bytes([out[4], out[5]]), out[6]), (0xFA6D, 3));
         assert_eq!(&out[8..11], b"Red");
         assert!(out[11..].iter().all(|&b| b == 0));
-        assert!(!color_response(0, &mut out) && !color_response(u16::from(COUNT) + 1, &mut out));
+        assert!(!color_response(0, false, &mut out) && !color_response(u16::from(COUNT) + 1, false, &mut out));
+        // Ember: the palette, the face and the accent in the tones the system draws
+        assert!(color_response(2, true, &mut out));
+        assert_eq!(out[4..6], soft(0xFA6D).0.to_le_bytes());
+        let face = Face { color: 2, ..Face::default() };
+        let e = Effective::new(Saved { choice: CUSTOM, custom: Some(0x07E0) }, 0, Some(&face)).softened();
+        assert_eq!((e.rgb, e.face_rgb, e.custom), (soft(0x07E0).0, FACE_SOFT[1], Some(0x07E0)));
+        assert_eq!(Effective::new(Saved::default(), 0, None).softened().face_rgb, 0);
     }
 
     #[test]

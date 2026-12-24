@@ -2,17 +2,23 @@
 //! The WP2 stub's hooks and modules. A firmware (`firmwares/<name>/wp2-stub`) is a thin binary that puts a
 //! `StubHeader` in `.header`: `HEADER` as is, or with some hooks replaced by its own.
 
+pub mod accent;
 pub mod alarm;
 pub mod applist;
 pub mod ble;
 pub mod card;
 pub mod dots;
 pub mod emoji;
+pub mod font;
+pub mod frame;
 pub mod key;
 pub mod msg;
 pub mod notes;
+pub mod nand2;
 pub mod open;
+pub mod scrollbar;
 pub mod settings;
+pub mod shade;
 pub mod swipe;
 pub mod update;
 pub mod view;
@@ -104,6 +110,17 @@ pub struct StubHeader {
     /// version 18: the popup's open and its buzz (notes.rs); None keeps the stock calls
     pub popup: Option<extern "C" fn(u32) -> u32>,
     pub buzz: Option<unsafe extern "C" fn()>,
+    /// version 19: the proc of the control centre's view (1), our quick settings (shade.rs); None keeps the stock's
+    pub shade: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
+    /// version 19: replaces `bl fs_open` in the stock's text font reader (0x10182E32, font.rs); None keeps the stock
+    /// fonts
+    pub font_open: Option<extern "C" fn(*mut u8, *const u8, u32) -> i32>,
+    /// version 19: the stock UI in the user's accent (accent.rs); None keeps the stock orange
+    pub accent: Option<&'static accent::Hooks>,
+    /// version 20: the round scroll bar's look (scrollbar.rs); None keeps the stock's
+    pub scroll_bar: Option<&'static scrollbar::Hooks>,
+    /// version 21: the outline of a slot in the watch face editor (frame.rs); None keeps the face's own picture
+    pub slot_frame: Option<extern "C" fn(*mut u8, *const u8)>,
 }
 
 /// Where link.ld puts `.header`.
@@ -119,7 +136,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 18,
+    version: 21,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -162,6 +179,11 @@ pub const HEADER: StubHeader = StubHeader {
     ancs_ds_notify: Some(msg::wp2_ancs_ds_notify),
     popup: Some(notes::wp2_popup),
     buzz: Some(notes::wp2_buzz),
+    shade: None,
+    font_open: None,
+    accent: None,
+    scroll_bar: None,
+    slot_frame: None,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.
@@ -189,6 +211,12 @@ extern "C" fn wp2_boot_c() {
     ram.stub_version = wp2_core::layout::STUB_VERSION;
     ram.version_magic = wp2_core::layout::VERSION_MAGIC;
     ram.alarm = alarm::wp2_alarm as usize as u32;
+}
+
+/// wp2_core::layout::apps_dir: the app slots' files are on /NAND2: while it is mounted (nand2.rs)
+#[unsafe(no_mangle)]
+pub fn wp2_apps_nand2() -> bool {
+    stub_ram().volume == wp2_core::layout::VOLUME_MOUNTED
 }
 
 #[panic_handler]

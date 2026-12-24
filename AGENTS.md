@@ -47,7 +47,7 @@ docs/emulator-windows.md Windows emulator setup and the scripts/emu-demo-windows
 src/wp2apps/  Python CLI: package, inspect and install apps
 sdk/          Rust workspace: cmf-wp2-app crate and example apps
 fw/           firmware core: wp2-core (shared no_std logic, host-tested), the stub's hooks (lib), loader
-firmwares/    one folder per firmware (fmc, …): firmware.toml and its stub crates (docs/firmwares.md)
+firmwares/    one folder per firmware (fmc, cinder, ember): firmware.toml and its stub crates (docs/firmwares.md)
 scripts/      emulator and build wrappers
 tests/        unittest suite
 ```

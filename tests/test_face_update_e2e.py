@@ -17,7 +17,7 @@ from tests.test_demo_e2e import save_png
 from wp2apps import firmware, h4, install, paths
 
 OUT = paths.ROOT / "runs" / "face-update"
-RUNNING, FOCUS, RELOAD, UPDATE_AT = (harness.STUB_RAM + off for off in (6, 0xB64, 0xB65, 0xD48))  # layout.rs
+RUNNING, FOCUS, RELOAD, UPDATE_AT = (harness.STUB_RAM + off for off in (6, 0xB64, 0xB65, 0xD54))  # layout.rs
 POPUP_ID = harness.POPUP_FLAGS + 2
 SCREEN, PERCENT = 0x114, 0x3804852C  # docs/recon.md, "Upgrade screen"
 CLOCK_VIEW = 0x10

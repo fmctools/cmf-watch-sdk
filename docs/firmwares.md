@@ -33,6 +33,7 @@ empty_res_e = true       # optional, with --ota: res_e (Exercise videos) as an e
 quiet_hog = true         # optional: no "run time" printk from PendSV (figOS)
 blob = "target/x.bin"    # optional: a file put on NOR at blob_at, after app.bin, read in place (figOS's fonts)
 blob_at = 0x10270000
+nand2 = true             # optional: the rest of res_e is /NAND2:, a FAT volume the stub mounts (below)
 res_e = { "L.pkg" = "target/loader.wp2app" }  # optional: files packed as SDFS into res_e, read via /NAND:E/<name> (figOS: S.pkg)
 emoji = "fw/emoji/twemoji.png"  # optional: built-in emoji (docs/emoji.md)
 
@@ -82,6 +83,27 @@ reads the card list, so no placeholder and no dead page shows. `empty_res_e` shi
 is 18 MB instead of 57 MB and the watch overwrites the 59 MB of Exercise videos. res_e goes out as version 6 and Cinder's app.bin expects 6: app.bin checks each resource partition's version against its own table at boot, and the installer writes only a file whose version differs from the running app's table (docs/recon.md). The code of the deleted apps stays in
 `app.bin`, unreachable. Findings: docs/recon.md "Cinder: deleted stock apps".
 
+`nand2 = true` (Ember) turns the rest of res_e into `/NAND2:`, a 48 MiB FAT volume for the apps, with nothing to do for
+the user: FatFs volume 3 is named `NAND2`, and the stub (37, `nand2.rs`) mounts it at the face's first load, makes the
+FAT when there is none, and moves every app slot's file (`<slot>.pkg`, `.dat`, `.wgt`, `.psh`, `.own`, `<slot>_<name>`)
+from `/NAND:/wp2apps` to `/NAND2:/wp2apps`. From then on installs, data and widgets live there (`layout::apps_dir`,
+`StubRam::volume`). A file is deleted only after its copy is whole, so a reset in the move costs nothing: the next boot
+goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
+
+An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
+the stub puts it in place of an installed one with a lower package version, or of none. That version is 3: 2 came with
+the volume, 3 with the hour format (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+higher version, from the store, stays.
+
+Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`
+(37, or 39 and later) before it reads `StubRam::volume`.
+
+`wp2apps volume` tells the state: `none` (no volume in this firmware), `mounted`, `blocked` (res_e's SDFS reaches past
+the volume's start at 16 MiB, the stock's or FMC's videos: never touched), `blank` (it would not mount) or `pending` (a
+copy failed, the next boot goes on). Flashing the stock or FMC writes the videos over the volume: the apps on it are
+gone, and the next Ember makes a new, empty one. Findings: docs/recon.md "res_e as a second FAT volume"; e2e:
+tests/test_nand2_e2e.py.
+
 ## Interactive back swipe (Cinder)
 
 In Cinder a right drag that starts at the left edge moves the stock view with the finger (header version 8,
@@ -117,6 +139,37 @@ Release: FMC and Cinder go through `.github/workflows/fmc-release.yml` and `scri
 `cinder` there, firmware only (it takes the Watch Pro 2 App Loader): one FMC record of kind `custom` (FMC Companion
 offers only the newest `patched` record, so FMC users are never offered Cinder), its id in the repository variable
 `FMC_LIVE_PATCHED_CINDER`, tags `cinder-stub-vN`, a concurrency group of its own.
+
+## Ember
+
+A copy of Cinder (the same deleted stock apps, app rows, back swipe, open animation, page dots) with figOS's look on
+the stock LVGL, without figOS's own renderer. Three hooks of header version 19, one of 20 and one of 21:
+
+- `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
+  pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
+  find my phone, always-on display, settings. A tap on the battery turns power saving on (the stock asks first) or off.
+  Taps move as in figOS, through LVGL's own transitions and animations: 100 ms down, 250 ms to the new state, for the
+  corners, the colors, the brightness level and the line of text. Only the tile that changes is drawn again.
+- `font_open: Some(font::wp2_font_open)` and `fonts = "fw/fonts"` in `firmware.toml`: the stock's text fonts
+  (`font18M` to `font48R`, those the stock opens, and `sans32`, messages) in Google Sans, for the stock, the App Loader and apps alike.
+  The build takes the stock's files out of the stock image, puts our letters into them (`src/wp2apps/bitfont.py`) and
+  ships them as res_e, where Cinder has nothing and the stock its Exercise videos; the hook opens a font there first and
+  the stock's file when there is none. Google Sans Flex has the Latin letters, Google Sans (both SIL OFL 1.1) Cyrillic,
+  Greek, Hebrew, Thai and what else Flex lacks. Arabic, Devanagari, Chinese, Japanese, Korean and the big digits
+  (`num*`) stay the stock's. `scripts/font-bake FIGOS GOOGLESANS` draws `fw/fonts` and the quick settings' own font and icons again.
+- `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, in figOS's soft tones (docs/accent-color.md
+  "Ember: the whole system"). The App Loader answers apps in the same tones.
+- `scroll_bar: Some(&scrollbar::HOOKS)`: figOS's scroll bar at 3 o'clock (`fw/wp2-core/src/scrollbar.rs`) in place of
+  the look of the stock's `jx_scroll_bar`, so every list has it: the stock's, the App Loader's and the apps'. It fades in
+  and out, and the thumb gets shorter when a list is pulled past its end. The widget itself stays the stock's
+  (docs/recon-lvgl.md `jx_scroll_bar`).
+- `slot_frame: Some(frame::wp2_slot_frame)`: in the watch face editor ("Function") a slot has figOS's dashes in the
+  accent in place of the face's own red frame, a circle or a rectangle as that frame is (`fw/wp2-core/src/dashes.rs`,
+  docs/recon.md "Face slots").
+
+Release: as Cinder's, with the model `ember`, the variable `FMC_LIVE_PATCHED_EMBER` and tags `ember-stub-vN`, but by hand
+only: neither a push nor the model `all` drafts it. Findings: docs/recon.md "Quick
+settings"; e2e: tests/test_ember_e2e.py.
 
 ## Page dots (Cinder)
 

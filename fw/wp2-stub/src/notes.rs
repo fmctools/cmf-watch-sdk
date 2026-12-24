@@ -6,7 +6,7 @@
 
 use core::mem::transmute;
 use wp2_core::fs;
-use wp2_core::layout::{slot_name, slot_path, stub_ram, StubRam};
+use wp2_core::layout::{named_path, slot_path, stub_ram, StubRam};
 use wp2_core::notes::{self, Buzz, CFG_MAX, ENTRIES, ENTRY, REC};
 use wp2_core::stock::UX2SYS_SET_LEN;
 
@@ -63,13 +63,6 @@ fn list() -> &'static [[u8; ENTRY]; ENTRIES] {
     unsafe { &*(LIST as *const [[u8; ENTRY]; ENTRIES]) }
 }
 
-fn path(slot: u8, name: &[u8; 4]) -> [u8; 22] {
-    let mut p = *b"/NAND:/wp2apps/0_ncfg\0";
-    p[15] = slot_name(slot);
-    p[17..21].copy_from_slice(name);
-    p
-}
-
 /// `ncfg` of the app that has one, in `load_scratch` (UI thread only, as the loader's load): its length. The slot is
 /// kept; "nobody" too, until a loader view closes (view.rs), as only a running app writes the file.
 fn config(ram: &mut StubRam) -> Option<usize> {
@@ -92,7 +85,7 @@ fn config(ram: &mut StubRam) -> Option<usize> {
 
 fn read(ram: &mut StubRam, slot: u8) -> Option<usize> {
     let f = &mut ram.load_file;
-    if fs::open(f, &path(slot, b"ncfg"), fs::READ) < 0 {
+    if fs::open(f, &named_path(slot, b"ncfg"), fs::READ) < 0 {
         return None;
     }
     let n = fs::read(f, &mut ram.load_scratch[..CFG_MAX]);
@@ -117,7 +110,7 @@ pub fn archive(ram: &mut StubRam) {
         return;
     }
     let (f, rec) = (&mut ram.load_file, &mut ram.load_scratch[..REC]);
-    if fs::open(f, &path(ram.note_slot - 1, b"nlog"), fs::READ | fs::WRITE | fs::CREATE) < 0 {
+    if fs::open(f, &named_path(ram.note_slot - 1, b"nlog"), fs::READ | fs::WRITE | fs::CREATE) < 0 {
         return;
     }
     let mut last = notes::newest(|i| {

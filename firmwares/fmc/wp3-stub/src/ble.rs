@@ -279,6 +279,8 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             3
         }
         Ok(Request::Push { slot, kind, data }) => push(ram, slot, kind, data, out),
+        // no /NAND2: for apps on this model
+        Ok(Request::Volume) => status(out, Status::BadRequest),
     }
 }
 

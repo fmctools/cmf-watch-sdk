@@ -331,6 +331,14 @@ def heap(emu: Emu) -> tuple[int, int]:
     return free, biggest
 
 
+def thread(emu: Emu, name: bytes) -> int:
+    """The k_thread whose name starts with `name` (docs/recon.md "Thread list")."""
+    at = u32(emu, 0x380445DC)
+    while at and not emu.peek(at + 0x78, 16).startswith(name):
+        at = u32(emu, at + 0x74)
+    return at
+
+
 def free_stack(emu: Emu, thread: int) -> int:
     """Bytes of the k_thread's stack that were never used (the kernel fills it with 0xAA; the sentinel is below)."""
     start, size = struct.unpack("<2I", emu.peek(thread + STACK_INFO, 8))
