@@ -79,7 +79,15 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 36 = notifications: an archive and a vibration per app for the app that asks (fw/wp2-stub/src/notes.rs); a double
 //      press also does an action (DOUBLE_ACTIONS, key.rs) and tells the app it starts (StubRam.shortcut); stub header
 //      version 18; the Watch 3 Pro stub is unchanged
-pub const STUB_VERSION: u32 = 36;
+// 37 = the `code` widget record (widget.rs T_CODE): a card in the app's own two colours with a square code (a QR)
+//      and its lines, on both watches; Watch 3 Pro: the full-size app widget (wgt_reg 0x19, 374x374, a card of its
+//      own) for apps that declare `F_WIDGET_FULL`, where a `code` record is a round card; stub header version 6
+// 38 = Watch 3 Pro: a crown click back the other way right after a finger scroll is no longer lost (crown.rs);
+//      stub header version 7
+// 39 = iPhone notifications closer to the phone's own (docs/notifications.md, wp2-core notice.rs): the icon pack in
+//      ICON_SLOT, the seen list (/NAND:/wp2apps/apps.seen, proto SEEN), the popup's app line, subtitle, whole message
+//      and action buttons; Watch 3 Pro only, stub header version 8
+pub const STUB_VERSION: u32 = 39;
 // this build's stub takes every model's slot count
 const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSION >= crate::model::WP3.slots_stub);
 /// the Watch 3 Pro's first stub with widget cards and app pages (the loader's sheet offers them from this one on)
@@ -94,6 +102,14 @@ pub const SHELL_SLOT: u8 = 0xFC;
 pub const SHELL_SIZE: u32 = 0x40_0000;
 // a figOS app on its way in (KIND_WASM, a figOS firmware only), /NAND:/wp2apps/W.pkg: figOS installs it and deletes it
 pub const WASM_SLOT: u8 = 0xFB;
+// stub 39: BEGIN/DELETE for this slot install or remove the notification icon pack, /NAND:/wp2apps/T.pkg (notice.rs);
+// 0xFA is taken by another change (the volume slot)
+pub const ICON_SLOT: u8 = 0xF9;
+// stub 39: the ANCS app ids the watch has seen (notice::Seen), read by the phone with proto SEEN
+pub const SEEN_PATH: &[u8] = b"/NAND:/wp2apps/apps.seen\0";
+/// stub 39: who decides which apps notify. Absent: every app (the stub opens the stock per-app mask for each
+/// notification, so no phone app is needed). A first byte `p`: the mask a phone app wrote, as stock.
+pub const NOTIFY_PATH: &[u8] = b"/NAND:/wp2apps/notify.cfg\0";
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
 // stub 11: 128 KiB. A budget, not a reserve: the stub allocates exactly the image from ResFbHeap, and only while the
@@ -153,6 +169,7 @@ pub fn slot_name(slot: u8) -> u8 {
         EMOJI_SLOT => b'M',
         SHELL_SLOT => b'S',
         WASM_SLOT => b'W',
+        ICON_SLOT => b'T',
         _ => SLOT_NAMES.get(usize::from(slot)).copied().unwrap_or(b'_'),
     }
 }
@@ -311,6 +328,14 @@ pub struct StubRam {
     pub note_slot: u8,
     // stub 36: 1 = `launch` comes from a double press; the loader takes it and sends the app SHORTCUT
     pub shortcut: u8,
+    // Watch 3 Pro goal buzz (stub header version 5, goal.rs): the type 5 widget states that opted in, the rhythm's
+    // lv_timer, the tick clock (ms) at the tap and the strength last sent to the chip. Zeroed at boot like the rest
+    pub goal_widgets: [u32; crate::goal::WIDGETS],
+    pub goal_timer: u32,
+    pub goal_start: u32,
+    pub goal_sent: u8,
+    // stub 39 (Watch 3 Pro, notice.rs): the notifications' state block in ResFbHeap (0 until the first ANCS request)
+    pub notice: u32,
 }
 
 pub const NO_FACE: u8 = 0xFF;
