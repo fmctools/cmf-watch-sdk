@@ -1038,3 +1038,27 @@ A standalone `lv_submit` record `[0x27, 0, 0, 0]` reads the current preference. 
 -95 for an unavailable or unknown preference. It cannot be combined with drawing records. The SDK maps
 all other responses to `None`. The time structure and the API table are unchanged.
 See [Native hour format](hour-format.md) for examples and compatibility.
+
+## Several pages and declarations over INFO (stub 65, loader 13, no ABI bump)
+
+Watch 3 Pro only; the Watch Pro 2 stub is unchanged.
+
+- **Pages.** Each app page is a card `View(0x151 + slot)` in the card list (`Cards` above, stock command `0x906D`). The
+  pager shows the list from its last entry, so the last page in the list is the one next to the face. A host sets the
+  order by writing the list with the pages last, nearest the face at the end (`wp2apps.cards.with_pages`). The watch
+  relays out the face's neighbours on its next swipe, so no reboot is needed.
+- **One app at a time.** The loader stays one instance. The stub hands it to the page that gets `FOCUS` (a `PRELOAD`,
+  then the usual `LAYOUT`); the page that had it stops its app. Before its `DELETE` the stub keeps that page's last
+  frame (a RES block, at most 3, while 1.5 MiB stays free) and writes it into the page view's surface buffer, so the
+  page slides in with it; the loader copies it into its framebuffer at the page's `LAYOUT` and frees it.
+- **Loader 13 on an older stub** keeps the one-page behaviour (`Add page` replaces): it reads the stub version
+  (`StubRam.version >= 65`) before it keeps several.
+- **Declarations over INFO.** `INFO` (`0x90A0`) with two bytes `[slot, 1]` answers `status ‖ header (64) ‖ record (8)`:
+  the app's `"WP2F"` record from `.wp2info` (zeros when the package has none). An empty slot answers the status alone.
+  Older stubs and the Watch Pro 2 stub answer `BadRequest` (1), so a host tries it only from stub 65 on a Watch 3 Pro.
+  `wp2apps.install.declared(session, slot)` reads it.
+- **Wp3Ram** (`layout::Wp3Ram`, StubRam + `0xE00` = `0x3871FAC0` on the Watch 3 Pro) gets
+  `page_focus_at` (+0x20, ms at the page's `FOCUS`), `page_frame_at` (+0x24, ms at the app's first frame there,
+  bit 0 set; their difference is the app's start time), `page_fb` (+0x28, the loader's framebuffer, 0 when none),
+  `page_drawn` (+0x2C, set once a page app drew), `page_snap` (+0x30, 3 blocks, newest first) and `page_snap_slot`
+  (+0x3C, their slots). StubRam itself is unchanged. A kept block is one 466 x 466 RGB565 frame.

@@ -142,7 +142,11 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 64 = Watch 3 Pro: face and accent together (docs/accent-color.md, "Face and accent together"): a color picked in the
 //      stock face editor makes the accent setting follow the face (firmwares/fmc/wp3-stub accent.rs); stub header
 //      version 8. The loader sets the face's color when the user picks an accent. The Watch Pro 2 stub is unchanged
-pub const STUB_VERSION: u32 = 64;
+// 65 = Watch 3 Pro: several app pages next to the face, one app at a time (docs/app-guide.md "Page"). The page in view
+//      takes the loader at its FOCUS (firmwares/fmc/wp3-stub menu.rs), the others show the app's name until then;
+//      the loader's "Add page" keeps the pages already there (cards::toggle_page `several`). No stub header change;
+//      the Watch Pro 2 stub is unchanged
+pub const STUB_VERSION: u32 = 65;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -153,6 +157,8 @@ pub fn has_volume(version: u32) -> bool {
 const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSION >= crate::model::WP3.slots_stub);
 /// the Watch 3 Pro's first stub with widget cards and app pages (the loader's sheet offers them from this one on)
 pub const STUB_WP3_CARDS: u32 = 32;
+/// the Watch 3 Pro's first stub with several app pages (the loader's "Add page" keeps the others from this one on)
+pub const STUB_WP3_PAGES: u32 = 65;
 // INFO for this slot answers the stub's version instead of a package header; an older stub answers BadRequest
 pub const STUB_SLOT: u8 = 0xFE;
 // the emoji pack of stubs 15..32, /NAND:/wp2apps/M.pkg: refused now, and the file deleted at boot. Not to be reused: an
@@ -521,6 +527,59 @@ pub struct Wp3Ram {
     pub goal_sent: u8,
     // notifications (stub 63, notice.rs): their state block in ResFbHeap, 0 until the first ANCS request
     pub notice: u32,
+    // several app pages (stub 65, menu.rs). `page_focus_at` is the tick (ms) of the last FOCUS of a page
+    // view, `page_frame_at` that of the loader's first app frame on a page after it, 0 until then: the time from
+    // a swipe to the app's screen, kept for measuring it on a watch (RAM reads in the emulator)
+    pub page_focus_at: u32,
+    pub page_frame_at: u32,
+    // loader 13 on stub 65: the framebuffer of the page app the loader runs (0 = none) and 1 once that app drew into it.
+    // The stub copies that frame into `page_snap` when another page takes the loader and writes it into that page
+    // view's surface buffer, so the page slides in showing it; the loader puts it back in its framebuffer when the page
+    // takes the loader again. `page_snap`: RES blocks of one 466 x 466 RGB565 frame, newest first, 0 = none;
+    // `page_snap_slot[i]` is the app slot of `page_snap[i]`.
+    pub page_fb: u32,
+    pub page_drawn: u32,
+    pub page_snap: [u32; PAGE_SNAPS],
+    pub page_snap_slot: [u8; 4],
+}
+
+/// How many page frames the stub keeps (each `SNAP_BYTES` of ResFbHeap).
+pub const PAGE_SNAPS: usize = 3;
+/// A snapshot block: one 466 x 466 RGB565 frame.
+pub const SNAP_BYTES: u32 = 466 * 466 * 2;
+
+impl Wp3Ram {
+    /// The snapshot of `slot`'s page: its index in `page_snap`.
+    pub fn snap_of(&self, slot: u8) -> Option<usize> {
+        (0..PAGE_SNAPS).find(|&i| self.page_snap[i] != 0 && self.page_snap_slot[i] == slot)
+    }
+
+    /// Takes snapshot `i` out of the table (the later ones move up) and returns its block, which the caller frees.
+    pub fn snap_remove(&mut self, i: usize) -> u32 {
+        let block = self.page_snap[i];
+        for j in i..PAGE_SNAPS - 1 {
+            self.page_snap[j] = self.page_snap[j + 1];
+            self.page_snap_slot[j] = self.page_snap_slot[j + 1];
+        }
+        self.page_snap[PAGE_SNAPS - 1] = 0;
+        self.page_snap_slot[PAGE_SNAPS - 1] = 0;
+        block
+    }
+
+    /// The oldest snapshot, the first to go when memory is short or the table is full.
+    pub fn snap_oldest(&self) -> Option<usize> {
+        (0..PAGE_SNAPS).rev().find(|&i| self.page_snap[i] != 0)
+    }
+
+    /// Puts `block` first as `slot`'s snapshot. The caller has made room (`snap_oldest` + `snap_remove`).
+    pub fn snap_insert(&mut self, slot: u8, block: u32) {
+        for j in (1..PAGE_SNAPS).rev() {
+            self.page_snap[j] = self.page_snap[j - 1];
+            self.page_snap_slot[j] = self.page_snap_slot[j - 1];
+        }
+        self.page_snap[0] = block;
+        self.page_snap_slot[0] = slot;
+    }
 }
 
 const _: () = assert!(WP3_RAM_AT as usize + core::mem::size_of::<Wp3Ram>() <= STUB_RAM_SIZE as usize);
@@ -571,6 +630,38 @@ pub fn stub_ram() -> &'static mut StubRam {
 mod tests {
     use super::*;
     use core::mem::{offset_of, size_of};
+
+    #[test]
+    fn page_snaps_newest_first() {
+        let mut ram: Wp3Ram = unsafe { core::mem::zeroed() };
+        assert_eq!(ram.snap_of(0), None, "slot 0 is a real slot: an empty entry is a 0 block");
+        assert_eq!(ram.snap_oldest(), None);
+        ram.snap_insert(4, 0x100);
+        ram.snap_insert(1, 0x200);
+        ram.snap_insert(7, 0x300);
+        assert_eq!((ram.page_snap, &ram.page_snap_slot[..3]), ([0x300, 0x200, 0x100], &[7, 1, 4][..]));
+        assert_eq!((ram.snap_of(4), ram.snap_of(1), ram.snap_of(2)), (Some(2), Some(1), None));
+        // full: the oldest goes before a new one
+        let old = ram.snap_oldest().unwrap();
+        assert_eq!(ram.snap_remove(old), 0x100);
+        ram.snap_insert(2, 0x400);
+        assert_eq!(ram.page_snap, [0x400, 0x300, 0x200]);
+        // the middle one taken back by its page
+        assert_eq!(ram.snap_remove(ram.snap_of(7).unwrap()), 0x300);
+        assert_eq!((ram.page_snap, &ram.page_snap_slot[..2]), ([0x400, 0x200, 0], &[2, 1][..]));
+        assert_eq!(ram.snap_oldest(), Some(1));
+    }
+
+    #[test]
+    fn wp3_ram_offsets() {
+        // docs/abi-1.4.md, "Several pages and declarations over INFO": the pages' fields as RAM reads see them
+        assert_eq!(offset_of!(Wp3Ram, notice), 0x1C);
+        assert_eq!(offset_of!(Wp3Ram, page_focus_at), 0x20);
+        assert_eq!(offset_of!(Wp3Ram, page_fb), 0x28);
+        assert_eq!(offset_of!(Wp3Ram, page_snap), 0x30);
+        assert_eq!(offset_of!(Wp3Ram, page_snap_slot), 0x3C);
+        assert_eq!(size_of::<Wp3Ram>(), 0x40);
+    }
 
     #[test]
     fn stub_ram_offsets() {

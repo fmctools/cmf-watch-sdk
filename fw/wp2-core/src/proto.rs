@@ -18,6 +18,10 @@ pub const PUSH: u16 = 0x90A8;
 // stub 63, host -> stub: [index]; reply [status, count, length, app id] (notice::seen_reply). 0x90A9 is the Watch 3
 // Pro's DATA
 pub const SEEN: u16 = 0x90AA;
+// stub 65 (Watch 3 Pro): INFO [slot, INFO_FEATURES] answers the header and then the package's 8-byte declarations
+// record (`pkg::FEATURES`, zeros without one), so a host sees which apps have a widget or a page. An older stub, and the
+// Watch Pro 2's, answer BadRequest
+pub const INFO_FEATURES: u8 = 1;
 pub const PUSH_WIDGET: u8 = 0;
 pub const PUSH_BLOB: u8 = 1;
 // one write per slot and kind per minute: each one is a NAND write
@@ -53,6 +57,7 @@ pub enum Request<'a> {
     Push { slot: u8, kind: u8, data: &'a [u8] },
     Volume,
     Seen(u8),
+    Features(u8),
 }
 
 fn slot(raw: u8, slots: u8) -> Result<u8, Status> {
@@ -84,6 +89,7 @@ pub fn parse(c2: u16, payload: &[u8], slots: u8) -> Result<Request<'_>, Status> 
         (BEGIN, 9) if figos_slot(payload[0], false) => Ok(Request::Begin { slot: payload[0], size: word(payload, 1), crc: word(payload, 5) }),
         (DELETE, 1) if figos_slot(payload[0], false) => Ok(Request::Delete(payload[0])),
         (INFO, 1) => Ok(Request::Info(slot(payload[0], slots)?)),
+        (INFO, 2) if payload[1] == INFO_FEATURES && payload[0] < slots => Ok(Request::Features(payload[0])),
         (BEGIN, 9) => Ok(Request::Begin { slot: install_slot(payload[0], slots)?, size: word(payload, 1), crc: word(payload, 5) }),
         (DATA, 5..=0x84) => Ok(Request::Data { offset: word(payload, 0), bytes: &payload[4..] }),
         // the stock decrypt helper returns NULL for an empty plaintext, so END carries one dummy byte
@@ -140,6 +146,10 @@ mod tests {
         assert_eq!(super::parse(INFO, &[ICON_SLOT], 24), Err(Status::BadRequest));
         assert_eq!(super::parse(SEEN, &[3], 24), Ok(Request::Seen(3)));
         assert_eq!(super::parse(SEEN, &[], 24), Err(Status::BadRequest));
+        assert_eq!(super::parse(INFO, &[23, INFO_FEATURES], 24), Ok(Request::Features(23)));
+        assert_eq!(super::parse(INFO, &[24, INFO_FEATURES], 24), Err(Status::BadRequest));
+        assert_eq!(super::parse(INFO, &[LOADER_SLOT, INFO_FEATURES], 24), Err(Status::BadRequest), "the loader declares nothing");
+        assert_eq!(super::parse(INFO, &[3, 2], 24), Err(Status::BadRequest));
     }
 
     #[test]

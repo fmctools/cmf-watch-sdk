@@ -32,7 +32,8 @@ pub const MODEL_ID: u8 = M.model_id as u8;
 const EEXIST: i32 = -17;
 const HEADER_LEN: usize = 11;
 // longest reply: status + 64-byte header
-const MAX_REPLY: usize = 1 + HEADER_SIZE;
+// INFO with the declarations (stub 65) is the longest: status, header, record
+const MAX_REPLY: usize = 1 + HEADER_SIZE + wp2_core::pkg::FEATURES;
 const APP_SECRET: &[u8] = b"APP_SECRET\0";
 
 pub fn ram() -> &'static mut StubRam {
@@ -250,6 +251,7 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
     match parse(c2, payload, crate::SLOTS) {
         Err(s) => status(out, s),
         Ok(Request::Info(slot)) => info(slot, out),
+        Ok(Request::Features(slot)) => features(slot, out),
         // status, the stub's release (u32 LE), the highest package abi_minor it accepts, then the model byte
         Ok(Request::StubVersion) => {
             out[0] = Status::Ok as u8;
@@ -364,9 +366,39 @@ fn info(slot: u8, out: &mut [u8; MAX_REPLY]) -> usize {
     if fs::open(&mut file, &slot_path(slot, false), fs::READ) < 0 {
         return 1;
     }
-    let ok = fs::read_exact(&mut file, &mut out[1..]);
+    let ok = fs::read_exact(&mut file, &mut out[1..1 + HEADER_SIZE]);
     fs::close(&mut file);
-    if ok { MAX_REPLY } else { 1 }
+    if ok { 1 + HEADER_SIZE } else { 1 }
+}
+
+// stub 65: INFO, then the declarations record (pkg::FEATURES), read where the loader's menu reads it: after the icon,
+// else at the image's start. Zeros without one; an empty slot answers the status alone, as INFO does
+fn features(slot: u8, out: &mut [u8; MAX_REPLY]) -> usize {
+    use wp2_core::pkg::{features_at, FEATURES, ICON_DESC};
+    if info(slot, out) == 1 {
+        return 1;
+    }
+    let size = u32::from_le_bytes(out[1 + 36..1 + 40].try_into().unwrap());
+    let rec = &mut out[1 + HEADER_SIZE..];
+    rec.fill(0);
+    let mut file: File = [0; M.fs_file as usize];
+    if fs::open(&mut file, &slot_path(slot, false), fs::READ) < 0 {
+        return MAX_REPLY;
+    }
+    let mut desc = [0u8; ICON_DESC];
+    if fs::seek(&mut file, HEADER_SIZE as u32) >= 0 && fs::read_exact(&mut file, &mut desc) {
+        let at = features_at(&desc, size);
+        if at == 0 {
+            rec.copy_from_slice(&desc[..FEATURES]);
+        } else if fs::seek(&mut file, (HEADER_SIZE + at) as u32) < 0 || !fs::read_exact(&mut file, rec) {
+            rec.fill(0);
+        }
+    }
+    fs::close(&mut file);
+    if &rec[..4] != b"WP2F" {
+        rec.fill(0);
+    }
+    MAX_REPLY
 }
 
 fn abort(ram: &mut StubRam) {
@@ -509,7 +541,7 @@ fn scan_icons(ram: &mut StubRam) -> Status {
 }
 
 // the package name field, zeros if the file is missing
-fn name(path: &[u8]) -> [u8; 24] {
+pub(crate) fn name(path: &[u8]) -> [u8; 24] {
     let mut file: File = [0; M.fs_file as usize];
     let mut raw = [0u8; 0x20];
     if fs::open(&mut file, path, fs::READ) >= 0 {

@@ -76,6 +76,35 @@ class CardsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             cards.with_apps(Cards(False, (View(1),) * 8))
 
+    def test_pages_stand_next_to_the_face(self):
+        from wp2apps.cards import Mapped
+        stock = Cards(False, (Mapped(0x21), Widgets(((0x0C, 0),)), View(0x151 + 9)))
+        # Watch 3 Pro: the last card is next to the face, so the nearest page goes last
+        got = cards.with_pages(stock, [4, 1, 7], cards.WP3)
+        self.assertEqual(got.cards, (Mapped(0x21), Widgets(((0x0C, 0),)), View(0x158), View(0x152), View(0x155)))
+        self.assertEqual(cards.pages(got, cards.WP3), [4, 1, 7])
+        self.assertEqual(cards.with_pages(got, [], cards.WP3).cards, stock.cards[:2])
+        # Watch Pro 2: the first card is next to the face
+        got = cards.with_pages(Cards(False, (View(0xB2),)), [3, 0], cards.WP2)
+        self.assertEqual(got.cards, (View(0xFB), View(0xF8), View(0xB2)))
+        self.assertEqual(cards.pages(got, cards.WP2), [3, 0])
+        for bad in ([1, 1], [24], [-1]):
+            with self.assertRaises(ValueError):
+                cards.with_pages(stock, bad, cards.WP3)
+        with self.assertRaises(ValueError):
+            cards.with_pages(Cards(False, (View(1),) * 7), [0, 1], cards.WP3)
+
+    def test_declared(self):
+        from wp2apps import install, package
+        header = b"WP2A" + bytes(package.HEADER_SIZE - 4)
+        for reply, want in ((b"\0" + header + b"WP2F\x03\x02\0\0", ["widget", "page"]),
+                            (b"\0" + header + bytes(8), []), (b"\0", None)):
+            s = FakeSession(reply)
+            self.assertEqual(asyncio.run(install.declared(s, 5)), want)
+            self.assertEqual(s.calls, [(install.INFO, bytes([5, install.INFO_FEATURES]), install.INFO | 0xA000)])
+        with self.assertRaises(ValueError):
+            asyncio.run(install.declared(FakeSession(b"\x01"), 5))
+
     def test_parse_card(self):
         self.assertEqual(cards.parse_card("view:0xB2"), View(0xB2))
         self.assertEqual(cards.parse_card("widgets:0x19,64/2"), Widgets(((0x19, 0), (64, 2))))

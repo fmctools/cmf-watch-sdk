@@ -86,6 +86,22 @@ async def info(s, slot: int) -> Header | None:
                   kind == package.KIND_APP and entry != 0)
 
 
+# stub 65 (Watch 3 Pro): INFO [slot, INFO_FEATURES] adds the package's 8-byte app_features! record after the header
+INFO_FEATURES = 1
+STUB_FEATURES = 65
+
+
+async def declared(s, slot: int) -> list[str] | None:
+    """What the app in `slot` declares (package.features names: widget, page, face, widget-full), from the watch;
+    None for an empty slot. Stub 65 on a Watch 3 Pro; an older stub refuses (ValueError)."""
+    raw = await _call(s, INFO, bytes([slot, INFO_FEATURES]))
+    if not raw:
+        return None
+    if len(raw) != package.HEADER_SIZE + 8:
+        raise ValueError(f"INFO with declarations is {len(raw)} bytes")
+    return package.features(raw[package.HEADER_SIZE:])
+
+
 @dataclass(frozen=True)
 class Stub:
     version: int  # 1: a stub from before the version was readable

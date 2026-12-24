@@ -22,13 +22,17 @@ MAX_WIDGETS = 4
 class Wire:
     """One model's card encoding: the widget param's width and the stub's app widget id (wp2-core cards.rs Fmt
     app_widget: fw/wp2-stub/src/card.rs on the Watch Pro 2, firmwares/fmc/wp3-stub/src/card.rs from stub 32 on the
-    Watch 3 Pro). With param 0 the widget is the "Apps" tile that opens the loader menu, else it is app slot param - 1's."""
+    Watch 3 Pro). With param 0 the widget is the "Apps" tile that opens the loader menu, else it is app slot param - 1's.
+    `page_view` + slot is an app's page; `near_face_last`: the pager shows the list's last card next to the face."""
     param_bytes: int
     app_widget: int
+    page_view: int = 0xF8
+    near_face_last: bool = False
 
 
 WP2 = Wire(1, 0x40)
-WP3 = Wire(2, 0x18)
+WP3 = Wire(2, 0x18, 0x151, True)
+APP_SLOTS = 24
 WIRES = {1: WP2, 2: WP3}  # install.MODEL_WP2, MODEL_WP3
 APPS_WIDGET = WP2.app_widget
 
@@ -111,6 +115,32 @@ def with_apps(cards: Cards, wire: Wire = WP2) -> Cards:
     if len(cards.cards) >= MAX_CARDS:
         raise ValueError(f"all {MAX_CARDS} cards are taken")
     return Cards(cards.wrap, cards.cards + (Widgets(((wire.app_widget, 0),)),))
+
+
+def page_slot(card: Card, wire: Wire = WP2) -> int | None:
+    """The app slot whose page this card is."""
+    if isinstance(card, View) and wire.page_view <= card.view < wire.page_view + APP_SLOTS:
+        return card.view - wire.page_view
+    return None
+
+
+def pages(cards: Cards, wire: Wire = WP2) -> list[int]:
+    """The apps' pages in the order a swipe from the face shows them (wp2-core cards.rs `pages`)."""
+    slots = [s for s in (page_slot(c, wire) for c in cards.cards) if s is not None]
+    return slots[::-1] if wire.near_face_last else slots
+
+
+def with_pages(cards: Cards, slots: list[int], wire: Wire = WP2) -> Cards:
+    """The list with these app pages, nearest the face first, together next to the face; the other cards keep their
+    order. Several pages run from stub 65 on a Watch 3 Pro (docs/app-guide.md, "Page")."""
+    if any(not 0 <= s < APP_SLOTS for s in slots) or len(set(slots)) != len(slots):
+        raise ValueError(f"app slots 0..{APP_SLOTS - 1}, each once")
+    rest = tuple(c for c in cards.cards if page_slot(c, wire) is None)
+    views = tuple(View(wire.page_view + s) for s in slots)
+    new = Cards(cards.wrap, rest + views[::-1] if wire.near_face_last else views + rest)
+    if len(new.cards) > MAX_CARDS:
+        raise ValueError(f"{len(new.cards)} cards: the watch takes {MAX_CARDS}")
+    return new
 
 
 def parse_card(spec: str) -> Card:
