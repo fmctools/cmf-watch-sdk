@@ -11,7 +11,7 @@ from wp2apps import firmware, paths
 
 OUT = paths.ROOT / "runs" / "ember"
 CTRL_VIEW, CLOCK_VIEW, SETTINGS_VIEW, FLASHLIGHT_VIEW, ASK_VIEW = 1, 16, 0x44, 0x86, 0x98
-LOADER_VIEW, FIND_PHONE_VIEW, START_TIME_VIEW, SOUND_VIEW = 0xF0, 0x43, 0x58, 0x4F
+LOADER_VIEW, FIND_PHONE_VIEW, START_TIME_VIEW, SOUND_VIEW, EDIT_VIEW = 0xF0, 0x43, 0x58, 0x4F, 0xDB
 FACES = 0x3801AE50  # the face list: +5 the active entry; entries of 16 bytes from +0xC, their color at +7
 FS_FIND_MOUNT = 0x10106FA1
 USER = 0x380077F8  # user block 0: +0x28 brightness, +0xEC do not disturb all day
@@ -131,6 +131,35 @@ class EmberTest(unittest.TestCase):
             active = emu.peek(FACES + 5, 1)[0]
             emu.poke(FACES + 0xC + 16 * active + 7, b"\x07")  # the face's green
             check("face-green", FIND_PHONE_VIEW, lambda r, g, b: g > r + 20 and g > b + 10)
+
+            # a dot of the face editor (hold the face, its gear) has the color the system takes from it
+            def panel():
+                w, _, px = harness.round_panel(*emu.frame())
+                return w, list(zip(px[::3], px[1::3], px[2::3]))
+
+            emu.send("t 1 233 233", pause=1.5)
+            emu.send("t 0 233 233", pause=1.5)
+            emu.send("t 1 233 420", "t 0 233 420", pause=2)
+            self.assertEqual(harness.focused(emu), EDIT_VIEW)
+            for _ in range(10):  # to the first dot
+                harness.swipe(emu, 233, 130, 233, 330, steps=3, pause=0.5)
+            dots = {}
+            for index in range(1, 11):
+                self.assertEqual(emu.peek(FACES + 0xC + 16 * active + 7, 1)[0], index)
+                w, px = panel()
+                dots[index] = px[233 * w + 433]
+                harness.swipe(emu, 233, 330, 233, 130, steps=3, pause=0.5)
+            self.assertEqual(len(set(dots.values())), 10, dots)
+            for _ in range(2):
+                emu.send("c 1", "c 0", pause=1.5)
+            for index, dot in dots.items():
+                emu.poke(FACES + 0xC + 16 * active + 7, bytes([index]))
+                emu.call(harness.OPEN_VIEW, FIND_PHONE_VIEW, 0)
+                emu.sleep(1.5)
+                self.assertGreater(panel()[1].count(dot), 100, f"dot {index} {dot}")
+                emu.send("c 1", "c 0", pause=1)
+            # the thread that loads pictures has 1256 bytes of stack; Cinder leaves about 548, a file read there 292
+            self.assertGreater(harness.free_stack(emu, harness.thread(emu, b"res_")), 450)
             uart = emu.uart()
             self.assertNotIn("FATAL", uart.upper())
             self.assertEqual(uart.count("*** Booting Zephyr"), 2, "the reset above, no other")

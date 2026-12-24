@@ -76,7 +76,7 @@ STUB_HEADER_V18 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I")
 STUB_HEADER_V19 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I3I")
 CTRL_VIEW, CTRL_PRESENTER = 1, 0x1006E45D
 FONT_OPEN_CALL, STOCK_FONT_OPEN = 0x100DF9A6, 0x10185C30
-# and the user's accent in the stock UI (accent.rs, a table of 4 hooks): the b.w at the end of the 7 lv_obj_set_style_*
+# and the user's accent in the stock UI (accent.rs, a table of 4 hooks and 10 colors): the b.w at the end of the 7 lv_obj_set_style_*
 # setters that take a color, of lv_style_set_text_color, the 4 chart series drawn in the accent, and the cache clean
 # after a picture is decoded
 ACCENT_OBJ = tuple((at, 0x101C6F9A) for at in (0x101C7374, 0x101C739E, 0x101C73D2, 0x101C7406, 0x101C743A, 0x101C748C,
@@ -84,6 +84,8 @@ ACCENT_OBJ = tuple((at, 0x101C6F9A) for at in (0x101C7374, 0x101C739E, 0x101C73D
 ACCENT_STYLE = ((0x101CC77E, 0x1013B0A4),)
 ACCENT_SERIES = tuple((at, 0x10136128) for at in (0x100707FE, 0x10081682, 0x100A1B34, 0x100A26EC))
 ACCENT_PICTURE = ((0x10187C54, 0x101BEE00),)
+# and the literal of 0x100DAC8C, the ten colors a face can have (the editor's dots and every face read them there)
+ACCENT_FACES = (0x100DAC9C, 0x101FF59C)
 NOTE_SITES = (
     (0x100D7496, 0x100E58D0),  # the popup's open
     (0x100E595A, 0x100E08B8),  # its vibration
@@ -536,10 +538,11 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
-        if accent % 4 or not base <= accent <= base + len(stub) - 16:
+        if accent % 4 or not base <= accent <= base + len(stub) - 20:
             raise ValueError("bad stub accent table")
-        accent = struct.unpack_from("<4I", stub, accent - base)
-        if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in accent):
+        *accent, faces = struct.unpack_from("<5I", stub, accent - base)
+        if (not all(p & 1 and base <= p & ~1 < base + len(stub) for p in accent)
+                or faces % 2 or not base <= faces <= base + len(stub) - 20):
             raise ValueError("bad stub accent table")
     if gesture:
         if gesture % 4 or not base <= gesture <= base + len(stub) - 12:
@@ -641,6 +644,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
                                      (thumb_b_w, thumb_b_w, thumb_bl, thumb_bl), accent):
             for at, stock in sites:
                 put(out, at, jump(at, stock), jump(at, hook & ~1))
+        put(out, ACCENT_FACES[0], struct.pack("<I", ACCENT_FACES[1]), struct.pack("<I", faces))
     if msg_copy_title:
         put(out, *MSG_BODY_OFF_FIX)
         put(out, MSG_TITLE_COPY_CALL, thumb_bl(MSG_TITLE_COPY_CALL, STOCK_MEMCPY),

@@ -367,7 +367,7 @@ class FirmwareTest(unittest.TestCase):
     def test_v19_ember(self):
         hook, table = 0x1025A0C1, WIDGET_AT
         stub = bytearray(fake_stub(ember=(hook, hook, table)))
-        struct.pack_into("<4I", stub, table - 0x1025A080, *(hook,) * 4)
+        struct.pack_into("<5I", stub, table - 0x1025A080, *(hook,) * 4, table)
         out, base = firmware.patch(STOCK, bytes(stub)), firmware.patch(STOCK, fake_stub(ember=(0, 0, 0)))
         sites = [(firmware.FONT_OPEN_CALL, firmware.STOCK_FONT_OPEN, firmware.thumb_bl),
                  *((*s, firmware.thumb_b_w) for s in firmware.ACCENT_OBJ + firmware.ACCENT_STYLE),
@@ -375,6 +375,12 @@ class FirmwareTest(unittest.TestCase):
         for at, stock, jump in sites:
             i = at - 0x10000000
             self.assertEqual((base[i:i + 4], out[i:i + 4]), (jump(at, stock), jump(at, hook & ~1)), hex(at))
+        i = firmware.ACCENT_FACES[0] - 0x10000000
+        self.assertEqual((base[i:i + 4], out[i:i + 4]), tuple(struct.pack("<I", p) for p in (firmware.ACCENT_FACES[1], table)))
+        # the colors the core has for the stock's table are the stock's
+        colors = re.search(r"FACE_WP2: \[u16; 10\] = \[([^]]*)", (paths.ROOT / "fw/wp2-core/src/accent.rs").read_text())[1]
+        self.assertEqual(struct.unpack_from("<10H", STOCK, firmware.ACCENT_FACES[1] - 0x10000000),
+                         tuple(int(c, 16) for c in colors.split(",")))
         for app, want in ((base, (0, firmware.CTRL_PRESENTER)), (out, (hook, 0))):
             moved = struct.unpack_from("<I", app, firmware.VIEW_START_LITERALS[0] - 0x10000000)[0] - firmware.VIEW_TABLE
             self.assertEqual(struct.unpack_from("<II", app, 0x10000680 + moved - 0x10000000 + 4), want)

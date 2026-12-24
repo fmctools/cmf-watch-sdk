@@ -211,6 +211,7 @@ pub extern "C" fn wp2_shade(view_id: u32, msg: u32, data: *mut c_void) -> i32 {
         PRELOAD => return stock!(VIEW_LAYOUT, fn(u32) -> i32)(view_id),
         LAYOUT if ram.shade == 0 && !data.is_null() => {
             let scr = stock!(LV_DISP_GET_SCR_ACT, fn(Obj) -> Obj)(unsafe { *(data as *const Obj) });
+            crate::accent::load(); // the launcher lays this view out at boot
             let root = layout(scr);
             ram.shade = root as u32;
             refresh(root);

@@ -313,7 +313,7 @@ pub struct StubRam {
     pub shortcut: u8,
     // Ember's quick settings (fw/wp2-stub/src/shade.rs): the root object while view 1 is laid out, 0 = it is not
     pub shade: u32,
-    // Ember's accent (fw/wp2-stub/src/accent.rs): the saved setting, read again from NAND while accent_read is 0
+    // Ember's accent (fw/wp2-stub/src/accent.rs): the saved setting; accent_read 1 = it was read (Ember only)
     pub accent_read: u8,
     pub accent_choice: u8,
     pub accent_custom: u16,

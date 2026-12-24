@@ -22,32 +22,39 @@ const PICTURES: usize = 0x3804_37D8;
 /// bt_watch.res from 1
 const ON: [u32; 5] = [610, 1564, 336, 593, 612];
 
-/// The four hooks, in the order src/wp2apps/firmware.py reads them.
+/// The four hooks and the face colors, in the order src/wp2apps/firmware.py reads them.
 #[repr(C)]
 pub struct Hooks {
     obj: extern "C" fn(*mut u8, u32, u32, u32),
     style: extern "C" fn(*mut u8, u32, u32),
     series: extern "C" fn(*mut u8, u32, u32) -> *mut u8,
     picture: extern "C" fn(*mut u8, u32),
+    /// in place of the stock's table of the ten face colors
+    faces: &'static [u16; 10],
 }
-pub static HOOKS: Hooks = Hooks { obj, style, series, picture };
+static FACES_SOFT: [u16; 10] = accent::FACE_SOFT;
+pub static HOOKS: Hooks = Hooks { obj, style, series, picture, faces: &FACES_SOFT };
+
+/// Reads the setting from NAND. On ui_service only: the hooks also run on the thread that loads pictures, whose 1256
+/// bytes of stack have no room for a file.
+pub fn load() {
+    let ram = stub_ram();
+    let mut f: fs::File = [0; 0x2C];
+    let mut raw = [0u8; accent::SETTING_BYTES + 1];
+    let mut n = 0;
+    if fs::open(&mut f, accent::SETTING_PATH, fs::READ) >= 0 {
+        n = fs::read(&mut f, &mut raw).max(0) as usize;
+        fs::close(&mut f);
+    }
+    let saved = accent::decode_setting(&raw[..n]);
+    ram.accent_choice = saved.choice;
+    ram.accent_custom = saved.custom.unwrap_or(0);
+    ram.accent_read = 1;
+}
 
 /// The accent the system draws in now, and the ink on it.
 pub fn system() -> (u16, u16) {
     let ram = stub_ram();
-    if ram.accent_read == 0 {
-        let mut f: fs::File = [0; 0x2C];
-        let mut raw = [0u8; accent::SETTING_BYTES + 1];
-        let mut n = 0;
-        if fs::open(&mut f, accent::SETTING_PATH, fs::READ) >= 0 {
-            n = fs::read(&mut f, &mut raw).max(0) as usize;
-            fs::close(&mut f);
-        }
-        let saved = accent::decode_setting(&raw[..n]);
-        ram.accent_choice = saved.choice;
-        ram.accent_custom = saved.custom.unwrap_or(0);
-        ram.accent_read = 1;
-    }
     let face = Face::parse(unsafe { core::slice::from_raw_parts(FACES as *const u8, accent::PARA_SIZE) });
     let saved = Saved { choice: ram.accent_choice, custom: Some(ram.accent_custom) };
     accent::soft(Effective::new(saved, 0, face.as_ref()).rgb)

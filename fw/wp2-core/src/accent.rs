@@ -145,9 +145,9 @@ pub const COLORS: [(&str, u16); 8] = [
 ];
 pub const COUNT: u8 = COLORS.len() as u8;
 
-/// The Watch Pro 2's face colors as the panel shows them: [`PALETTE`] with the emulator's dimming undone (its white
-/// reads 160 of 255, so every channel times 255/160, capped). Index 1..=10 at `i - 1`.
-pub const FACE_WP2: [u16; 10] = [0xFA01, 0x427F, 0x5ACB, 0xFFFF, 0xD083, 0xFE40, 0x0DAB, 0x251F, 0x5A1D, 0xEA2E];
+/// The Watch Pro 2's face colors, the stock's one table for every face and the editor's dots (0x101FF59C, read by
+/// 0x100DAC8C). Index 1..=10 at `i - 1`.
+pub const FACE_WP2: [u16; 10] = [0xFA23, 0x429E, 0x5AEC, 0xFFFF, 0xD0C4, 0xFE20, 0x1D8B, 0x351E, 0x621C, 0xEA4F];
 /// The Watch 3 Pro's Duskscape face (id [`DUSKSCAPE`]), sampled from its editor's color dots (docs/accent-color.md).
 pub const FACE_WP3: [u16; 7] = [0xF202, 0x52CB, 0xC8A3, 0xF5E0, 0x154A, 0xEED8, 0xCEF9];
 pub const DUSKSCAPE: u32 = 0x112;
@@ -296,19 +296,25 @@ fn rgb565(c: [i32; 3]) -> u16 {
 }
 
 /// figOS's soft schemes (components/figos/core/theme.c, VIVID): the hue of the seed, the color drawn and the one on it.
-const SOFT: [(i32, u32, u32); 9] = [
-    (15, 0xFFBFAC, 0x542313),  // orange
+/// Orange and red are a little stronger than there, and indigo is new: the ten face colors must be told apart.
+const SOFT: [(i32, u32, u32); 10] = [
+    (15, 0xFFB787, 0x542313),  // orange
     (42, 0xFDD186, 0x4C3400),  // amber
     (46, 0xF4D889, 0x483800),  // yellow
     (143, 0xB6F0C9, 0x0F492D), // green
     (186, 0xA9EEF9, 0x00474F), // cyan
-    (216, 0xAAD6FE, 0x003756), // blue (figOS's seed is at 208; a face's pure blue, 236, is not violet)
+    (208, 0xAAD6FE, 0x003756), // blue
+    (235, 0xB9C6FF, 0x1C2F60), // indigo
     (258, 0xD6C5FF, 0x372A58), // violet
     (336, 0xFFBBD5, 0x512137), // pink
-    (354, 0xFFBEBC, 0x532021), // red
+    (354, 0xFFA9A6, 0x532021), // red
 ];
-/// and its neutral one, for a grey, white or black accent
+/// and its neutral one, for a white accent, and a darker one for a grey or black one
 const NEUTRAL: (u32, u32) = (0xE7DFF2, 0x423D4B);
+const GREY: (u32, u32) = (0xB5AFBD, 0x322E39);
+
+/// [`FACE_WP2`] as Ember has it: each color [`soft`], so the editor's dot, the face and the system are one color.
+pub const FACE_SOFT: [u16; 10] = [0xFDB0, 0xB63F, 0xB577, 0xE6FD, 0xFD54, 0xF6B1, 0xB778, 0xAEBF, 0xD63F, 0xFDDA];
 
 /// The accent as the system draws it, and what goes on a fill of it: as in figOS the user's color gives the hue only,
 /// and the scheme nearest to it the light, soft color and its dark ink.
@@ -316,7 +322,7 @@ pub fn soft(rgb: u16) -> (u16, u16) {
     let [r, g, b] = rgb888(rgb);
     let (max, d) = (r.max(g).max(b), r.max(g).max(b) - r.min(g).min(b));
     let (color, ink) = if d * 10 < max || d == 0 {
-        NEUTRAL
+        if max < 128 { GREY } else { NEUTRAL }
     } else {
         let hue = match max {
             _ if max == r => 60 * (g - b) / d,
@@ -395,16 +401,20 @@ mod tests {
     fn the_system_accent_is_soft() {
         for c in (0..=0xFFFF).step_by(7) {
             let (color, ink) = soft(c);
-            assert!(contrast_on_black(color) >= 11.0 && contrast_on_black(ink) <= 3.0, "{c:#x}");
+            assert!(contrast_on_black(color) >= 9.0 && contrast_on_black(ink) <= 3.0, "{c:#x}");
         }
         // the palette's eight stay eight, and what has no hue is neutral
         let mut colors: Vec<_> = COLORS.iter().map(|c| soft(c.1).0).collect();
         colors.sort();
         colors.dedup();
         assert_eq!(colors.len(), COLORS.len());
-        assert_eq!((soft(0), soft(0x5ACB)), (soft(0xFFFF), soft(0xFFFF)));
-        assert_eq!(soft(FACE_WP2[1]).0, rgb565([0xAA, 0xD6, 0xFE]));
-        assert_eq!(soft(STOCK).0, rgb565([0xFF, 0xBF, 0xAC]));
+        assert_eq!(soft(STOCK).0, rgb565([0xFF, 0xB7, 0x87]));
+        // so do the ten of the face editor, and none is the stock accent, which the setters' hook looks for
+        assert_eq!(FACE_SOFT.map(|c| format!("{c:#06X}")), FACE_WP2.map(|c| format!("{:#06X}", soft(c).0)));
+        let mut faces = FACE_SOFT.to_vec();
+        faces.sort();
+        faces.dedup();
+        assert!(faces.len() == 10 && !faces.contains(&STOCK));
     }
 
     #[test]
