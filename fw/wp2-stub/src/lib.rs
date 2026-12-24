@@ -5,6 +5,7 @@
 pub mod accent;
 pub mod alarm;
 pub mod applist;
+pub mod bat;
 pub mod ble;
 pub mod card;
 pub mod dots;
@@ -121,6 +122,9 @@ pub struct StubHeader {
     pub scroll_bar: Option<&'static scrollbar::Hooks>,
     /// version 21: the outline of a slot in the watch face editor (frame.rs); None keeps the face's own picture
     pub slot_frame: Option<extern "C" fn(*mut u8, *const u8)>,
+    /// version 22: extended BLE BAS table (0x2A19 + 0x2BED) & periodic battery sync (bat.rs); None keeps the stock calls
+    pub bas_attrs: Option<&'static [bat::BtGattAttr; 7]>,
+    pub bat_report: Option<extern "C" fn() -> i32>,
 }
 
 /// Where link.ld puts `.header`.
@@ -136,7 +140,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 21,
+    version: 22,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -184,6 +188,8 @@ pub const HEADER: StubHeader = StubHeader {
     accent: None,
     scroll_bar: None,
     slot_frame: None,
+    bas_attrs: Some(&bat::BAS_ATTRS),
+    bat_report: Some(bat::wp2_bat_report),
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.

@@ -98,6 +98,10 @@ NOTE_SITES = (
     (0x100D7496, 0x100E58D0),  # the popup's open
     (0x100E595A, 0x100E08B8),  # its vibration
 )
+# header version 22 adds extended BLE BAS (0x2A19 + 0x2BED) & HFP battery sync (fw/wp2-stub/src/bat.rs)
+STUB_HEADER_V22 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I5I2I")
+BAS_SVC_ENTRY, STOCK_BAS_ATTRS, STOCK_BAS_COUNT = 0x101DF304, 0x101FCE2C, 4
+BAT_CHECK_CALL, STOCK_BAT_GET = 0x1014A4FE, 0x101CE70E
 AOD_CALL, STOCK_AOD_ENTER = 0x1005E13C, 0x100677C0
 # header version 12 adds the launcher's key callback (fw/wp2-stub/src/key.rs): the literal it registers with
 # ui_manager_register_callback(3, …) at 0x1005DEAC (docs/recon.md "Launcher key handler"); and setlist_view's layout
@@ -558,23 +562,24 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               10: STUB_HEADER_V10, 11: STUB_HEADER_V11, 12: STUB_HEADER_V12,
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
-              19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21}.get(version, STUB_HEADER)
+              19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21,
+              22: STUB_HEADER_V22}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
-        popup, buzz, shade, font_open, accent, scroll_bar, slot_frame = (*rest[5:], *(0,) * 36)[:36]
+        popup, buzz, shade, font_open, accent, scroll_bar, slot_frame, bas_attrs, bat_report = (*rest[5:], *(0,) * 38)[:38]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
-             slot_frame)
+             slot_frame, bat_report)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 22) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 23) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -697,6 +702,12 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     if slot_frame:
         at, stock = SLOT_FRAME
         put(out, at, thumb_bl(at, stock), thumb_bl(at, slot_frame & ~1))
+    if bas_attrs:
+        if bas_attrs % 4 or not base <= bas_attrs <= base + len(stub) - 7 * 20:
+            raise ValueError("bad stub bas_attrs table")
+        put(out, BAS_SVC_ENTRY, struct.pack("<II", STOCK_BAS_ATTRS, STOCK_BAS_COUNT), struct.pack("<II", bas_attrs, 7))
+    if bat_report:
+        put(out, BAT_CHECK_CALL, thumb_bl(BAT_CHECK_CALL, STOCK_BAT_GET), thumb_bl(BAT_CHECK_CALL, bat_report & ~1))
     if msg_copy_title:
         put(out, *MSG_BODY_OFF_FIX)
         put(out, MSG_TITLE_COPY_CALL, thumb_bl(MSG_TITLE_COPY_CALL, STOCK_MEMCPY),
