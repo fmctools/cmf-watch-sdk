@@ -4,7 +4,7 @@ use core::sync::atomic::Ordering;
 use wp2_core::fs::{self, File};
 use wp2_core::chan::{listening, session_word, MSG_MAX};
 use wp2_core::layout::{
-    blob_path, data_path, slot_path, widget_path, stub_ram, StubRam, APP_PAUSED, APP_SIZE, APP_V11, DIR,
+    blob_path, data_path, slot_path, widget_path, stub_ram, StubRam, APP_PAUSED, APP_SIZE, APP_V11,
     LOADER_ABI_MINOR, LOADER_SIZE,
     LOADER_SLOT, SHELL_SIZE, SHELL_SLOT, STUB_VERSION, WASM_SLOT, FACE_PATH,
 };
@@ -114,10 +114,9 @@ extern "C" fn wp2_ble_disconnect_c() {
         return;
     }
 
-    // 2. Off unless an app turned it on (disconn-alert): its file `/NAND:/wp2apps/<slot>_d_on`
-    let mut path = *b"/NAND:/wp2apps/0_d_on\0";
+    // 2. Off unless an app turned it on (disconn-alert): its file `<slot>_d_on`
     let on = (0..crate::SLOTS).any(|slot| {
-        path[15] = wp2_core::layout::slot_name(slot);
+        let path = wp2_core::layout::named_path(slot, b"d_on");
         let mut f: File = [0; 0x2C];
         let there = fs::open(&mut f, &path, fs::READ) == 0;
         if there {
@@ -351,6 +350,12 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             3
         }
         Ok(Request::Push { slot, kind, data }) => push(ram, slot, kind, data, out),
+        // status, the volume's state (nand2.rs State)
+        Ok(Request::Volume) => {
+            out[0] = Status::Ok as u8;
+            out[1] = ram.volume;
+            2
+        }
     }
 }
 
@@ -480,7 +485,7 @@ fn begin(ram: &mut StubRam, slot: u8, size: u32, crc: u32) -> Status {
         return Status::BadRequest;
     }
     abort(ram);
-    let rc = fs::mkdir(DIR);
+    let rc = fs::mkdir(wp2_core::layout::apps_dir(slot));
     if rc < 0 && rc != EEXIST {
         return Status::Io;
     }

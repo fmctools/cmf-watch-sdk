@@ -13,6 +13,7 @@ pub mod font;
 pub mod key;
 pub mod msg;
 pub mod notes;
+pub mod nand2;
 pub mod open;
 pub mod settings;
 pub mod shade;
@@ -201,6 +202,12 @@ extern "C" fn wp2_boot_c() {
     ram.stub_version = wp2_core::layout::STUB_VERSION;
     ram.version_magic = wp2_core::layout::VERSION_MAGIC;
     ram.alarm = alarm::wp2_alarm as usize as u32;
+}
+
+/// wp2_core::layout::apps_dir: the app slots' files are on /NAND2: while it is mounted (nand2.rs)
+#[unsafe(no_mangle)]
+pub fn wp2_apps_nand2() -> bool {
+    stub_ram().volume == wp2_core::layout::VOLUME_MOUNTED
 }
 
 #[panic_handler]

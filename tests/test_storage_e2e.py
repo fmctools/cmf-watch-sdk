@@ -76,7 +76,7 @@ class StorageTest(unittest.TestCase):
             free, (ready, version, slots, total, avail, files, complete, partial) = self.start(emu, 0, PROBE_ELF, 1)
             print(f"\nslots {slots}, total {total}, free {avail}, files {files}, complete {complete}, partial {partial}")
             self.assertEqual((ready, version), (1, 1))
-            self.assertIn(slots, (8, 16))
+            self.assertIn(slots, (8, 16, 24))
             self.assertTrue(0 < avail <= total, (total, avail))
             self.assertLessEqual(files, 96)
             self.assertNotEqual(loader(emu, "SCAN_BUFFER (.0)"), bytes(4), "scan cache allocated")

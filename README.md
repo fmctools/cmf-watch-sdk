@@ -126,7 +126,7 @@ number. The loader is matched by its build CRC. CI signs in to FMC as a `publish
   (`wp2apps firmware --weak PERMILLE`, `--weak 0` drops it). It is English in every UI language: a translation needs
   `res` edits (strings, scene, a glyph in the roller font). Stock levels
   keep their strength; `--motor PERMILLE` scales every stock vibration instead.
-- Packages live in `/NAND:/wp2apps` on the stock FAT volume.
+- Packages live in `/NAND:/wp2apps` on the stock FAT volume (Ember: in `/NAND2:/wp2apps`, docs/firmwares.md).
 - Addresses are valid for JX402 `1.0.0.73` only, except the watch face guard's, which also exist for the Watch 3
   Pro `1.0.1.77`. Other builds need them re-derived.
 

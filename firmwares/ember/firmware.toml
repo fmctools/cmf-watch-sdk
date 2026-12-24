@@ -51,3 +51,7 @@ keep_widgets = [0x00, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x44, 0x45, 0x46, 0x47
 # res_e: the stock's text fonts with Google Sans letters (scripts/font-bake), in place of 19 Exercise videos (59 MB, read
 # only by the deleted Exercise views). font.rs opens them (docs/firmwares.md "Ember")
 fonts = "fw/fonts"
+# ... and the App Loader, which the stub puts in place of an older one (nand2.rs): the apps' volume needs it
+res_e = { "L.pkg" = "target/loader.wp2app" }
+# the rest of res_e, past 16 MB, is /NAND2:, a 48 MB FAT volume for the apps. The stub makes it at the first boot
+nand2 = true

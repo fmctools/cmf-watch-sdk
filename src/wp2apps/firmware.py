@@ -437,10 +437,21 @@ def _swap_hook(out: bytearray, at: int, target: int) -> int:
     return (at + len(code) + 3) & ~3
 
 
+# /NAND2: (stub nand2.rs, docs/recon.md "res_e as a second FAT volume"): FatFs volume 3 ("USB", no disk on the WP2) in
+# both of its name tables, VolumeStr and the diskio names, gets the name "NAND2"; the mount point string follows it
+NAND2_TABLES = (0x101FB1CC, 0x101FB1E4)
+NAND2_STOCK = 0x1023C948  # "USB"
+NAND2_NAMES = b"NAND2\0\0\0/NAND2:\0"
+# The stock's one write-back cache under FatFs (4 sectors, docs/recon.md "Disk cache") writes a dirty page it gives up to
+# the disk of the request that takes its place: with two disks, /NAND2:'s data over /NAND:'s. Take the page's own disk.
+NAND2_CACHE = (0x1012504A, bytes.fromhex("18ee100a"), bytes.fromhex("d7f83000"))  # vmov r0, s16 -> ldr.w r0, [r7, #0x30]
+NAND2_RESERVE = 16 << 20  # the FAT starts this far into res_e (nand2.rs RESERVE): res_e's SDFS must end before it
+
+
 def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, reserve: bool = True,
           weak: int | None = None, label: str | None = None, drop_views: tuple[str, ...] = (),
           keep_widgets: tuple[int, ...] | None = None, empty_res_e: bool = False, quiet_hog: bool = False,
-          no_message_popup: bool = False, blob: tuple[int, bytes] | None = None, res_e_version: int | None = None, emoji: bytes | None = None,
+          no_message_popup: bool = False, blob: tuple[int, bytes] | None = None, res_e_version: int | None = None, emoji: bytes | None = None, nand2: bool = False,
           _verify: bool = True) -> bytes:
     """motor: stock vibrations at this many permille of their strength; reserve: the loader's heap reservation;
     weak: a fourth vibration level at this many permille; label: the firmware's name, "<version>-<label>" on the About page (add_label);
@@ -452,7 +463,8 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
     (HOG_PRINT); no_message_popup: the stock keeps phone messages in its list but opens no popup for them (figOS shows
     them itself); blob: (address, bytes) put on NOR at that address after everything else, read in place (figOS's
     fonts); res_e_version: app.bin expects res_e at this version (res_e_version(), figOS's own res_e);
-    emoji: a font (wp2apps.emoji.build) the stub serves in place of the stock one (add_emoji)."""
+    emoji: a font (wp2apps.emoji.build) the stub serves in place of the stock one (add_emoji); nand2:
+    FatFs volume 3 is "NAND2", which the stub mounts as /NAND2: in res_e (NAND2_TABLES)."""
     if _verify and not hashlib.sha256(app).hexdigest().startswith(STOCK_SHA256_PREFIX):
         raise ValueError("not the stock JX402 1.0.0.73 app.bin (sha256 mismatch)")
     if stub is not None and not reserve:
@@ -486,6 +498,14 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
         version = res_e_version or RES_E_EMPTY_VERSION
         put(out, at, struct.pack("<I", old), struct.pack("<I", old & 0x80000000 | version))
     out += bytes(-len(out) % 4)
+    if nand2:
+        if stub is None:
+            raise ValueError("nand2 needs the stub (it mounts the volume)")
+        names = APP_VBASE + len(out)
+        out += NAND2_NAMES
+        put(out, *NAND2_CACHE)
+        for at in NAND2_TABLES:
+            put(out, at, struct.pack("<I", NAND2_STOCK), struct.pack("<I", names))
     if label:
         add_label(out, app, label)
     if emoji is not None:
