@@ -37,7 +37,7 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
               entry=None, guard=None, types=None,
               proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None, grid=None, emoji=None,
               cards_read=None, gone=None, gesture=None, push=None, ble_disconn=None, post=None, msg_hooks=None,
-              notes=None):
+              notes=None, ember=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
     image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
@@ -47,7 +47,9 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     animation's push hook (0 = none); ble_disconn: a header version 15 with the 3 BLE disconnect alert hooks (0 = none);
     post: a header version 16 with the composer's post hook (0 = none); msg_hooks: a header version 17 with the 5
     notification/ANCS hooks (0 = none); notes: a header version 18 with the message popup's open and buzz hooks (0 =
-    none)."""
+    none); ember: a header version 19 with the quick settings, the font open and the accent table's address."""
+    if ember is not None:
+        notes = notes or (0,) * 2
     if notes is not None:
         msg_hooks = msg_hooks or (0,) * 5
     if msg_hooks is not None:
@@ -82,6 +84,8 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
         fields, version = fields + tuple(msg_hooks), 17
     if notes is not None:
         fields, version = fields + tuple(notes), 18
+    if ember is not None:
+        fields, version = fields + tuple(ember), 19
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -359,6 +363,24 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual(base[call:call + 4], firmware.thumb_bl(firmware.PUSH_JUMP_CALL, firmware.STOCK_JUMP))
         with self.assertRaises(ValueError):
             firmware.patch(STOCK, fake_stub(push=0x10000001))  # outside the stub
+
+    def test_v19_ember(self):
+        hook, table = 0x1025A0C1, WIDGET_AT
+        stub = bytearray(fake_stub(ember=(hook, hook, table)))
+        struct.pack_into("<4I", stub, table - 0x1025A080, *(hook,) * 4)
+        out, base = firmware.patch(STOCK, bytes(stub)), firmware.patch(STOCK, fake_stub(ember=(0, 0, 0)))
+        sites = [(firmware.FONT_OPEN_CALL, firmware.STOCK_FONT_OPEN, firmware.thumb_bl),
+                 *((*s, firmware.thumb_b_w) for s in firmware.ACCENT_OBJ + firmware.ACCENT_STYLE),
+                 *((*s, firmware.thumb_bl) for s in firmware.ACCENT_SERIES + firmware.ACCENT_PICTURE)]
+        for at, stock, jump in sites:
+            i = at - 0x10000000
+            self.assertEqual((base[i:i + 4], out[i:i + 4]), (jump(at, stock), jump(at, hook & ~1)), hex(at))
+        for app, want in ((base, (0, firmware.CTRL_PRESENTER)), (out, (hook, 0))):
+            moved = struct.unpack_from("<I", app, firmware.VIEW_START_LITERALS[0] - 0x10000000)[0] - firmware.VIEW_TABLE
+            self.assertEqual(struct.unpack_from("<II", app, 0x10000680 + moved - 0x10000000 + 4), want)
+        struct.pack_into("<I", stub, table - 0x1025A080 + 4, 0x10000001)
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, bytes(stub))  # a hook outside the stub
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]

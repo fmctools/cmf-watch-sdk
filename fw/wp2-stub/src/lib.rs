@@ -2,17 +2,20 @@
 //! The WP2 stub's hooks and modules. A firmware (`firmwares/<name>/wp2-stub`) is a thin binary that puts a
 //! `StubHeader` in `.header`: `HEADER` as is, or with some hooks replaced by its own.
 
+pub mod accent;
 pub mod alarm;
 pub mod applist;
 pub mod ble;
 pub mod card;
 pub mod dots;
 pub mod emoji;
+pub mod font;
 pub mod key;
 pub mod msg;
 pub mod notes;
 pub mod open;
 pub mod settings;
+pub mod shade;
 pub mod swipe;
 pub mod view;
 pub mod wfguard;
@@ -103,6 +106,13 @@ pub struct StubHeader {
     /// version 18: the popup's open and its buzz (notes.rs); None keeps the stock calls
     pub popup: Option<extern "C" fn(u32) -> u32>,
     pub buzz: Option<unsafe extern "C" fn()>,
+    /// version 19: the proc of the control centre's view (1), our quick settings (shade.rs); None keeps the stock's
+    pub shade: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
+    /// version 19: replaces `bl lvgl_bitmap_font_open` in the stock's font open (0x100DF9A6, font.rs); None keeps the
+    /// stock fonts
+    pub font_open: Option<extern "C" fn(*mut font::Font, *const u8) -> i32>,
+    /// version 19: the stock UI in the user's accent (accent.rs); None keeps the stock orange
+    pub accent: Option<&'static accent::Hooks>,
 }
 
 /// Where link.ld puts `.header`.
@@ -118,7 +128,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 18,
+    version: 19,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -161,6 +171,9 @@ pub const HEADER: StubHeader = StubHeader {
     ancs_ds_notify: Some(msg::wp2_ancs_ds_notify),
     popup: Some(notes::wp2_popup),
     buzz: Some(notes::wp2_buzz),
+    shade: None,
+    font_open: None,
+    accent: None,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.

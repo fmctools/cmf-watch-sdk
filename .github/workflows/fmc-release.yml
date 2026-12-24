@@ -10,6 +10,8 @@
 # FMC_LIVE_PATCHED_WP3 / FMC_LIVE_LOADER_WP3, see scripts/publish-fmc) and its own tags (wp3-stub-vN, wp3-loader-...).
 # cinder: the Cinder firmware (firmwares/cinder) for the Watch Pro 2, firmware only (it takes the wp2 App Loader); its
 # record (kind custom) is FMC_LIVE_PATCHED_CINDER, its tags cinder-stub-vN.
+# ember: the Ember firmware (firmwares/ember), the same way: FMC_LIVE_PATCHED_EMBER, ember-stub-vN. By hand only:
+# neither `all` nor a push drafts it.
 # figOS is released by the fmctools/figOS repository's own workflow (its .github/workflows/fmc-release.yml), with
 # this repository's scripts/publish-fmc from its submodule.
 name: FMC release
@@ -26,9 +28,9 @@ on:
         type: choice
         options: [firmware, loader, both]
       model:
-        description: Which watch (wp2 = Watch Pro 2, wp3 = Watch 3 Pro; cinder = that firmware, Watch Pro 2)
+        description: Which watch (wp2 = Watch Pro 2, wp3 = Watch 3 Pro; cinder, ember = that firmware, Watch Pro 2)
         type: choice
-        options: [wp2, wp3, both, cinder, all]
+        options: [wp2, wp3, both, cinder, ember, all]
         default: wp2
       description:
         description: Store description, markdown (\n for a line break; empty keeps the live text; `both` gives it to both records)
@@ -109,6 +111,11 @@ jobs:
             uv run --locked wp2apps ota-image --app target/cinder/app-wp2.bin --output target/fw-cinder.bin \
               --version-code $((0x10000 + stub)) --empty-res-e
           fi
+          if [ "$MODEL" = ember ]; then
+            scripts/build-fw ember
+            uv run --locked wp2apps ota-image --app target/ember/app-wp2.bin --output target/fw-ember.bin \
+              --version-code $((0x10000 + stub)) --empty-res-e  # firmwares/ember/firmware.toml empty_res_e
+          fi
           if [ "$MODEL" = wp3 ] || [ "$MODEL" = both ] || [ "$MODEL" = all ]; then
             test -f target/app-wp3.bin  # build-fw skips it without the 3 Pro stock image
             uv run --locked wp2apps ota-image --model wp3 --app target/app-wp3.bin --output target/fw-wp3.bin \
@@ -122,6 +129,7 @@ jobs:
           FMC_LIVE_PATCHED_WP3: ${{ vars.FMC_LIVE_PATCHED_WP3 }}
           FMC_LIVE_LOADER_WP3: ${{ vars.FMC_LIVE_LOADER_WP3 }}
           FMC_LIVE_PATCHED_CINDER: ${{ vars.FMC_LIVE_PATCHED_CINDER }}
+          FMC_LIVE_PATCHED_EMBER: ${{ vars.FMC_LIVE_PATCHED_EMBER }}
           FMC_DESCRIPTION: ${{ inputs.description }}
           FMC_NOTES: ${{ inputs.notes }}
           FMC_AUTO: ${{ github.event_name == 'push' && '1' || '' }}  # nothing new to release: skipped, not refused
@@ -132,17 +140,20 @@ jobs:
           has() { [[ " $models " == *" $1 "* ]]; }
           # the Watch 3 Pro records must exist before anything is uploaded (with `both`, a refusal after the wp2
           # drafts would leave those on FMC)
-          if [ "$MODEL" = cinder ] && [ "$WHAT" != firmware ]; then
-            echo "refused: Cinder releases its firmware only (the App Loader is the Watch Pro 2 one)" >&2; exit 1
+          if { [ "$MODEL" = cinder ] || [ "$MODEL" = ember ]; } && [ "$WHAT" != firmware ]; then
+            echo "refused: $MODEL releases its firmware only (the App Loader is the Watch Pro 2 one)" >&2; exit 1
           fi
-          if has cinder && [ "$WHAT" != loader ]; then
-            if [ -z "$FMC_LIVE_PATCHED_CINDER" ]; then
-              echo "refused: set the repository variable FMC_LIVE_PATCHED_CINDER (scripts/publish-fmc)" >&2; exit 1
+          for m in cinder ember; do
+            if has $m && [ "$WHAT" != loader ]; then
+              var=FMC_LIVE_PATCHED_${m^^}
+              if [ -z "${!var}" ]; then
+                echo "refused: set the repository variable $var (scripts/publish-fmc)" >&2; exit 1
+              fi
+              if [ -z "$FMC_NOTES" ] && [ -z "$(git tag --list "$m-*")" ]; then
+                echo "refused: the first $m release needs the notes input" >&2; exit 1
+              fi
             fi
-            if [ -z "$FMC_NOTES" ] && [ -z "$(git tag --list 'cinder-*')" ]; then
-              echo "refused: the first Cinder release needs the notes input" >&2; exit 1
-            fi
-          fi
+          done
           if has wp3; then
             if [ "$WHAT" != loader ] && [ -z "$FMC_LIVE_PATCHED_WP3" ]; then
               echo "refused: set the repository variable FMC_LIVE_PATCHED_WP3 (docs/ota.md)" >&2; exit 1
@@ -164,7 +175,7 @@ jobs:
               id=$(scripts/publish-fmc draft firmware "target/fw-$m.bin" "$m")
               [ -z "$id" ] || drafts+="$m firmware $id $(sha256sum "target/fw-$m.bin" | cut -d' ' -f1);"
             fi
-            if [ "$WHAT" != firmware ] && [ "$m" != cinder ]; then  # Cinder takes the wp2 App Loader
+            if [ "$WHAT" != firmware ] && [ "$m" != cinder ] && [ "$m" != ember ]; then  # those take the wp2 App Loader
               id=$(scripts/publish-fmc draft loader "$loader" "$m")
               [ -z "$id" ] || drafts+="$m loader $id $(sha256sum "$loader" | cut -d' ' -f1);"
             fi
@@ -190,6 +201,7 @@ jobs:
           FMC_LIVE_PATCHED_WP3: ${{ vars.FMC_LIVE_PATCHED_WP3 }}
           FMC_LIVE_LOADER_WP3: ${{ vars.FMC_LIVE_LOADER_WP3 }}
           FMC_LIVE_PATCHED_CINDER: ${{ vars.FMC_LIVE_PATCHED_CINDER }}
+          FMC_LIVE_PATCHED_EMBER: ${{ vars.FMC_LIVE_PATCHED_EMBER }}
           GH_TOKEN: ${{ github.token }}
           DRAFTS: ${{ needs.draft.outputs.drafts }}
         run: |
@@ -199,7 +211,7 @@ jobs:
           # commits since the previous tag of the same kind and model. The firmware's has no file (the image is the
           # vendor's: FMC only)
           release() {  # tag title notes-file [gh release create args: files, flags]
-            k=${1#wp3-}; pre=${1%"$k"}${k%%[0-9]*}  # stub-v, loader-, wp3-stub-v, wp3-loader-, cinder-stub-v
+            k=${1#wp3-}; pre=${1%"$k"}${k%%[0-9]*}  # stub-v, loader-, wp3-stub-v, wp3-loader-, cinder-stub-v, ember-stub-v
             prev=$(git tag --list "$pre*" --sort=-creatordate | grep -vx "$1" | head -1)
             gh release create "$1" "${@:4}" --title "$2" --notes-file "$3" --generate-notes \
               ${prev:+--notes-start-tag "$prev"}
@@ -210,7 +222,7 @@ jobs:
             [ -n "$id" ] || continue
             tag=$(scripts/publish-fmc promote "$id" "$sha" out "$m")
             git tag "$tag" "$GITHUB_SHA" && git push origin "$tag"
-            suffix=""; [ "$m" = wp3 ] && suffix=" (Watch 3 Pro)"; [ "$m" = cinder ] && suffix=" (Cinder)"
+            suffix=""; [ "$m" = wp3 ] && suffix=" (Watch 3 Pro)"; [ "$m" = cinder ] && suffix=" (Cinder)"; [ "$m" = ember ] && suffix=" (Ember)"
             if [ "$kind" = loader ]; then
               f=out/loader.wp2app; [ "$m" = wp3 ] && f=out/loader-wp3.wp2app
               release "$tag" "App Loader$suffix $tag" out/loader-notes.md "$f"

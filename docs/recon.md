@@ -1596,3 +1596,21 @@ is touched.
 
 The custom color (loader with setting version 2) adds no address either: it lives in the same setting file, read with the
 stock fs `read` the loader already uses.
+
+## Quick settings, font and accent (Ember, stub header 19)
+
+JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026-12-24).
+
+| Item | Value | Confidence |
+|---|---|---|
+| Control centre | view 1 `ctrl_center_view`, record `0x10000680`: proc 0, presenter `0x1006E45D`, attributes `0x101`. The presenter hands its descriptor `0x101ECE54` (scene `0x3384061C`, data `0x20C` B) to the common one, `0x100D587C`: layout `+0xC` `0x1006EE5D`, refresh `+0x10` `0x1006EC21`, load `+0x1C`, unload `+0x20` | high |
+| Our proc | the record's proc = `wp2_shade`, presenter 0. It returns `VIEW_LAYOUT(id)` at PRELOAD, builds at LAYOUT (3), refreshes at FOCUS (7) and PAINT (5), deletes its root at DELETE (4). Drag, focus and the view cache work as for the stock view; its scene and fonts are not loaded: `ResFbHeap` with it open 2,757,516 B free, 2,573,092 B on Cinder. The launcher lays it out at boot already | high (emulator) |
+| Stock tiles | click cb `0x1006E960`: do not disturb (get 9, set `0x1C`), power saving (`0x61`; on through view `0x98`, argument 10), raise to wake (`0x77`), brightness (`0x1A`: 0..4, bit 8 = automatic), settings (`0x44`), flashlight (`0x86`) | high |
+| Font open | `0x100DF9A0(lv_font_t *, path)`, 365 callers, opens with one `bl 0x10185C30` at `0x100DF9A6`; 11 other callers of `0x10185C30` go past it | high |
+| Baked font | `lv_font_get_glyph_dsc_fmt_txt` `0x101384F1`, `lv_font_get_bitmap_fmt_txt` `0x1013849D`; 8-byte glyph records, 4 bpp works, the cache pointer may be 0 | high (emulator) |
+| Stock accent | `movw #0xFA23` at 54 places, no literal word. They go to `lv_obj_set_style_{bg,text,line,…}_color` (tail `b.w 0x101C6F9A` at `0x101C7374`, `739E`, `73D2`, `7406`, `743A`, `748C`, `74C0`), `lv_style_set_text_color` (`b.w 0x1013B0A4` at `0x101CC77E`) and `lv_chart_add_series 0x10136128` (4 of its 22 calls) | high |
+| Pictures | `0x101878E4(res, item, mode)` decodes one into the list at `0x380437D8` (newest first; words: 4 width, 5 height, 6 bytes a pixel, 8 pixels, 15 next), then cleans the cache: `bl 0x101BEE00(pixels, size)` at `0x10187C54`. 95 or so icons and the voice animation of `bt_watch.res` have the accent | high (emulator) |
+| On and off pictures | by place in `bt_watch.res` from 1 (word 1 of the list's record): switch on 610, 1564, off 611, 1565; ticked circle 336, 593, 612, empty 594, 613. The on ones are one white with alpha, 3 bytes a pixel | high (emulator) |
+| Transitions | style property `0x67` = `{u16 *props (0 ends it), user_data, path_cb, time, delay}` works on states; `lv_obj_get_style_prop(obj, part, prop) 0x101C6E07`; clip corner is `0x17` and cuts children | high (emulator) |
+| Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
+| Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |

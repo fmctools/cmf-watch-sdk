@@ -189,6 +189,26 @@ The Watch Pro 2's Apps menu title ("Apps") draws in the effective accent. Its re
 danger, not the accent. The Watch 3 Pro shows apps as rows in the stock app list (stub 21), which draws no accent, so
 nothing else changes there.
 
+## Ember: the whole system
+
+In Ember (docs/firmwares.md) the stock UI follows the same setting: the accent of the Accent app, or the face's color.
+As in figOS, only its hue is used: `wp2_core::accent::soft` picks the nearest of figOS's soft schemes (a light color and
+a dark ink on it; a grey, white or black accent gives the neutral lavender). So Orange and Red end up close.
+
+The stock has one accent, the literal `0xFA23`; its danger red `0xD0C4` (delete, power off, hang up) is another color
+and stays. `fw/wp2-stub/src/accent.rs` swaps the accent where it passes:
+
+- the seven `lv_obj_set_style_*` setters that take a color, and `lv_style_set_text_color`: their last jump goes to us;
+- the four chart series drawn in it;
+- pictures: after the stock decodes one, `accent::repaint` redraws the accent's pixels, edges included, if the picture
+  has any of exactly `0xFA23`. White on a filled button becomes the ink;
+- switches and ticked circles that are on, white in the stock: `ON` in `accent.rs` lists their pictures, and
+  `accent::tint` keeps only their shape.
+
+The setting is read from NAND again after any message to the loader's view, so a color set in the Accent app shows on the
+next stock screen. Apps and the loader call `lv_obj_set_local_style_prop` itself: their colors are not changed. Watch
+faces are not either.
+
 ## For agents
 
 - Draw in the user's accent: `accent::accent_or_stock(api)`; it already falls back.

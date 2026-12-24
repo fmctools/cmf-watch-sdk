@@ -36,6 +36,7 @@ pub extern "C" fn wp2_view_proc(view_id: u32, msg: u32, data: *mut c_void) -> i3
     let ram = stub_ram();
     ram.trace[ram.trace_head as usize % ram.trace.len()] = (msg << 16) | view_id;
     ram.trace_head = ram.trace_head.wrapping_add(1);
+    ram.accent_read = 0; // an app may have set the accent (accent.rs)
     let owner = (ram.loader_state == 1).then_some(u32::from(ram.loader_view));
     let turn = turn(msg, view_id, owner, ram.face_app);
     match turn {

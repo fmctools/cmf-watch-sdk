@@ -311,6 +311,12 @@ pub struct StubRam {
     pub note_slot: u8,
     // stub 36: 1 = `launch` comes from a double press; the loader takes it and sends the app SHORTCUT
     pub shortcut: u8,
+    // Ember's quick settings (fw/wp2-stub/src/shade.rs): the root object while view 1 is laid out, 0 = it is not
+    pub shade: u32,
+    // Ember's accent (fw/wp2-stub/src/accent.rs): the saved setting, read again from NAND while accent_read is 0
+    pub accent_read: u8,
+    pub accent_choice: u8,
+    pub accent_custom: u16,
 }
 
 pub const NO_FACE: u8 = 0xFF;

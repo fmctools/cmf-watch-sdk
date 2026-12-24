@@ -118,6 +118,26 @@ Release: FMC and Cinder go through `.github/workflows/fmc-release.yml` and `scri
 offers only the newest `patched` record, so FMC users are never offered Cinder), its id in the repository variable
 `FMC_LIVE_PATCHED_CINDER`, tags `cinder-stub-vN`, a concurrency group of its own.
 
+## Ember
+
+A copy of Cinder (the same deleted stock apps, app rows, back swipe, open animation, page dots) with figOS's look on
+the stock LVGL, without figOS's own renderer. Three hooks of header version 19:
+
+- `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
+  pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
+  find my phone, always-on display, settings. A tap on the battery turns power saving on (the stock asks first) or off.
+  Taps move as in figOS, through LVGL's own transitions and animations: 100 ms down, 250 ms to the new state, for the
+  corners, the colors, the brightness level and the line of text. Only the tile that changes is drawn again.
+- `font_open: Some(font::wp2_font_open)`: Google Sans Flex (SIL OFL 1.1) for Latin letters wherever a stock view opens
+  `font24*`, `font28*`, `font32*` or `font36*`. Other scripts and the other fonts (numbers, notifications) stay the
+  stock's. `scripts/font-bake FIGOS` draws the font and the icons again from a figOS checkout.
+- `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, in figOS's soft tones (docs/accent-color.md
+  "Ember: the whole system").
+
+Release: as Cinder's, with the model `ember`, the variable `FMC_LIVE_PATCHED_EMBER` and tags `ember-stub-vN`, but by hand
+only: neither a push nor the model `all` drafts it. Findings: docs/recon.md "Quick
+settings"; e2e: tests/test_ember_e2e.py.
+
 ## Page dots (Cinder)
 
 While the face and its card pages move, and 2 s after, a dot per page shows at 6 o'clock over them (header version 16,

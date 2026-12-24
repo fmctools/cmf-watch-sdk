@@ -282,9 +282,160 @@ pub fn valid(op: u8, index: u16) -> bool {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Ember: the stock UI in the user's accent (fw/wp2-stub/src/accent.rs, docs/accent-color.md "Ember: the whole system").
+
+fn rgb888(c: u16) -> [i32; 3] {
+    let c = i32::from(c);
+    [(c >> 11) * 255 / 31, (c >> 5 & 63) * 255 / 63, (c & 31) * 255 / 31]
+}
+
+fn rgb565(c: [i32; 3]) -> u16 {
+    let [r, g, b] = c.map(|v| v.clamp(0, 255));
+    ((r * 31 + 127) / 255 << 11 | (g * 63 + 127) / 255 << 5 | (b * 31 + 127) / 255) as u16
+}
+
+/// figOS's soft schemes (components/figos/core/theme.c, VIVID): the hue of the seed, the color drawn and the one on it.
+const SOFT: [(i32, u32, u32); 9] = [
+    (15, 0xFFBFAC, 0x542313),  // orange
+    (42, 0xFDD186, 0x4C3400),  // amber
+    (46, 0xF4D889, 0x483800),  // yellow
+    (143, 0xB6F0C9, 0x0F492D), // green
+    (186, 0xA9EEF9, 0x00474F), // cyan
+    (216, 0xAAD6FE, 0x003756), // blue (figOS's seed is at 208; a face's pure blue, 236, is not violet)
+    (258, 0xD6C5FF, 0x372A58), // violet
+    (336, 0xFFBBD5, 0x512137), // pink
+    (354, 0xFFBEBC, 0x532021), // red
+];
+/// and its neutral one, for a grey, white or black accent
+const NEUTRAL: (u32, u32) = (0xE7DFF2, 0x423D4B);
+
+/// The accent as the system draws it, and what goes on a fill of it: as in figOS the user's color gives the hue only,
+/// and the scheme nearest to it the light, soft color and its dark ink.
+pub fn soft(rgb: u16) -> (u16, u16) {
+    let [r, g, b] = rgb888(rgb);
+    let (max, d) = (r.max(g).max(b), r.max(g).max(b) - r.min(g).min(b));
+    let (color, ink) = if d * 10 < max || d == 0 {
+        NEUTRAL
+    } else {
+        let hue = match max {
+            _ if max == r => 60 * (g - b) / d,
+            _ if max == g => 120 + 60 * (b - r) / d,
+            _ => 240 + 60 * (r - g) / d,
+        };
+        let far = |h: i32| {
+            let d = (hue - h).rem_euclid(360);
+            d.min(360 - d)
+        };
+        let s = SOFT.iter().min_by_key(|s| far(s.0)).unwrap();
+        (s.1, s.2)
+    };
+    let pack = |c: u32| rgb565([c >> 16, c >> 8 & 255, c & 255].map(|v| v as i32));
+    (pack(color), pack(ink))
+}
+
+/// Redraws a decoded stock picture (RGB565, or RGB565 + alpha with `bpp` 3) from the stock accent to `to`, a color and its ink ([`soft`]). A pixel
+/// that mixes the accent with white and black (an edge, a tick on a button) keeps its shares; any other color stays,
+/// the stock's danger red (0xD0C4) with them. A picture with no pixel of the exact accent is left as it is, and
+/// `to` not asked. On a
+/// filled button (more than half accent) white becomes the ink.
+pub fn repaint(px: &mut [u8], bpp: usize, to: impl FnOnce() -> (u16, u16)) {
+    if !(2..=3).contains(&bpp) {
+        return;
+    }
+    let at = |p: &[u8]| u16::from_le_bytes([p[0], p[1]]);
+    let exact = px.chunks_exact(bpp).filter(|p| at(p) == STOCK).count();
+    if exact == 0 {
+        return;
+    }
+    let to = to();
+    let white = if exact * 2 > px.len() / bpp { rgb888(to.1) } else { [255; 3] };
+    let (from, new) = (rgb888(STOCK), rgb888(to.0));
+    let mut last = (0, 0); // black stays black; runs of one color are most of a picture
+    for p in px.chunks_exact_mut(bpp) {
+        let c = at(p);
+        if c != last.0 {
+            let [r, g, b] = rgb888(c);
+            // c = a * accent + w * white, by red and blue; green tells whether that is what it is
+            let a = ((r - b) * 255 / (from[0] - from[2])).max(0);
+            let w = r - a * from[0] / 255;
+            let ours = b <= r + 16 && (g - a * from[1] / 255 - w).abs() <= 24;
+            last = (c, if ours { rgb565([0, 1, 2].map(|i| (a * new[i] + w * white[i]) / 255)) } else { c });
+        }
+        p[..2].copy_from_slice(&last.1.to_le_bytes());
+    }
+}
+
+/// Every pixel of a decoded RGB565 + alpha picture in one color, its shape (the alpha) kept.
+pub fn tint(px: &mut [u8], to: u16) {
+    for p in px.chunks_exact_mut(3) {
+        p[..2].copy_from_slice(&to.to_le_bytes());
+    }
+}
+
+/// `from` to `to` after `gone` of `time` ms, on a cubic that starts fast and lands softly.
+pub fn ease_out(from: i32, to: i32, gone: i32, time: i32) -> i32 {
+    let left = 256 - gone.clamp(0, time) * 256 / time.max(1);
+    to - (to - from) * (left * left * left >> 16) / 256
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ease_out_runs_from_end_to_end() {
+        let at = |t| ease_out(23, 116, t, 250);
+        assert_eq!((at(0), at(250), at(999)), (23, 116, 116));
+        assert!((0..250).all(|t| at(t) <= at(t + 1)) && at(80) > 80);
+        assert_eq!(ease_out(116, 23, 250, 250), 23);
+    }
+
+    #[test]
+    fn the_system_accent_is_soft() {
+        for c in (0..=0xFFFF).step_by(7) {
+            let (color, ink) = soft(c);
+            assert!(contrast_on_black(color) >= 11.0 && contrast_on_black(ink) <= 3.0, "{c:#x}");
+        }
+        // the palette's eight stay eight, and what has no hue is neutral
+        let mut colors: Vec<_> = COLORS.iter().map(|c| soft(c.1).0).collect();
+        colors.sort();
+        colors.dedup();
+        assert_eq!(colors.len(), COLORS.len());
+        assert_eq!((soft(0), soft(0x5ACB)), (soft(0xFFFF), soft(0xFFFF)));
+        assert_eq!(soft(FACE_WP2[1]).0, rgb565([0xAA, 0xD6, 0xFE]));
+        assert_eq!(soft(STOCK).0, rgb565([0xFF, 0xBF, 0xAC]));
+    }
+
+    #[test]
+    fn repaint_moves_the_accent_only() {
+        let teal = COLORS[4].1;
+        let run = |px: &[u16], to| {
+            let mut raw: Vec<u8> = px.iter().flat_map(|c| c.to_le_bytes()).collect();
+            repaint(&mut raw, 2, || (to, 0x0841));
+            raw.chunks(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>()
+        };
+        // white, black, grey, the danger red, a heart, a photo's blue stay
+        let other = [0xFFFF, 0, 0x2966, 0xD0C4, 0xF929, 0x2993];
+        let mut px = vec![STOCK];
+        px.extend(other);
+        let out = run(&px, teal);
+        assert_eq!(out[0], teal);
+        for (o, n) in other.iter().zip(&out[1..]) {
+            assert!(rgb888(*o).iter().zip(rgb888(*n)).all(|(a, b)| (a - b).abs() <= 9), "{o:#x} {n:#x}");
+        }
+        // no exact accent: not a stock accent picture
+        assert_eq!(run(&[0xF9E0, 0xFA24], teal), [0xF9E0, 0xFA24]);
+        // a button's white tick takes the ink, a white beside a small mark does not
+        assert_eq!(run(&[STOCK, STOCK, STOCK, 0xFFFF], 0xFFFF), [0xFFFF, 0xFFFF, 0xFFFF, 0x0841]);
+        assert_eq!(run(&[STOCK, 0, 0, 0xFFFF], 0xFFFF)[3], 0xFFFF);
+        // half accent on black: half teal; alpha is not touched
+        let mut raw = [0x23, 0xFA, 7, 0x01, 0x79, 9]; // 0x7901 is about STOCK / 2
+        repaint(&mut raw, 3, || (teal, 0));
+        assert_eq!((raw[2], raw[5]), (7, 9));
+        let [r, g, _] = rgb888(u16::from_le_bytes([raw[3], raw[4]]));
+        assert!(r < 40 && (85..125).contains(&g), "{r} {g}");
+    }
 
     fn para() -> Vec<u8> {
         let mut p = vec![0u8; PARA_SIZE];

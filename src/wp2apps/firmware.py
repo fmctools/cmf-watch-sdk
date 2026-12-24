@@ -17,7 +17,8 @@ STUB_RAM_SIZE = 0x1000
 APP_VBASE = 0x10000000
 NOR_APP_OFFSET = 0x24000
 NOR_APP_SIZE = 0x34B000
-STUB_MAX = 0xD000  # own budget, the NOR app partition has ~964 KiB after app.bin (docs/recon.md)
+# own budget, the NOR app partition has ~964 KiB after app.bin (docs/recon.md); Ember's font is 0x27000 of it
+STUB_MAX = 0x39000
 STUB_HEADER = struct.Struct("<4sIIIIIII")
 # header version 2 adds the watch face guard's hooks (fw/wp2-stub/src/wfguard.rs)
 STUB_HEADER_V2 = struct.Struct("<4sIIIIIII5I")
@@ -70,6 +71,19 @@ ANCS_REQ_ATTRS_CALL, STOCK_ANCS_WRITE_CP = 0x100536D6, 0x10053598
 ANCS_DS_NOTIFY_CALL, STOCK_ANCS_DS_NOTIFY = 0x100533D0, 0x10052A64
 # header version 18 adds the message popup's open and its buzz (fw/wp2-stub/src/notes.rs)
 STUB_HEADER_V18 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I")
+# header version 19 adds Ember's quick settings (shade.rs: the proc of the control centre's view) and its font (font.rs:
+# the one `bl lvgl_bitmap_font_open` in the wrapper every stock view opens its fonts with)
+STUB_HEADER_V19 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I3I")
+CTRL_VIEW, CTRL_PRESENTER = 1, 0x1006E45D
+FONT_OPEN_CALL, STOCK_FONT_OPEN = 0x100DF9A6, 0x10185C30
+# and the user's accent in the stock UI (accent.rs, a table of 4 hooks): the b.w at the end of the 7 lv_obj_set_style_*
+# setters that take a color, of lv_style_set_text_color, the 4 chart series drawn in the accent, and the cache clean
+# after a picture is decoded
+ACCENT_OBJ = tuple((at, 0x101C6F9A) for at in (0x101C7374, 0x101C739E, 0x101C73D2, 0x101C7406, 0x101C743A, 0x101C748C,
+                                               0x101C74C0))
+ACCENT_STYLE = ((0x101CC77E, 0x1013B0A4),)
+ACCENT_SERIES = tuple((at, 0x10136128) for at in (0x100707FE, 0x10081682, 0x100A1B34, 0x100A26EC))
+ACCENT_PICTURE = ((0x10187C54, 0x101BEE00),)
 NOTE_SITES = (
     (0x100D7496, 0x100E58D0),  # the popup's open
     (0x100E595A, 0x100E08B8),  # its vibration
@@ -502,24 +516,31 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               6: STUB_HEADER_V6, 7: STUB_HEADER_V7, 8: STUB_HEADER_V8, 9: STUB_HEADER_V9,
               10: STUB_HEADER_V10, 11: STUB_HEADER_V11, 12: STUB_HEADER_V12,
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
-              15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18}.get(version, STUB_HEADER)
+              15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
+              19: STUB_HEADER_V19}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
-        popup, buzz = (*rest[5:], *(0,) * 31)[:31]
+        popup, buzz, shade, font_open, accent = (*rest[5:], *(0,) * 34)[:34]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
-             msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz)
+             msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 19) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 20) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
+    if accent:
+        if accent % 4 or not base <= accent <= base + len(stub) - 16:
+            raise ValueError("bad stub accent table")
+        accent = struct.unpack_from("<4I", stub, accent - base)
+        if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in accent):
+            raise ValueError("bad stub accent table")
     if gesture:
         if gesture % 4 or not base <= gesture <= base + len(stub) - 12:
             raise ValueError("bad stub gesture table")
@@ -563,6 +584,10 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             if rec[2] != CLOCK_PRESENTER:
                 raise ValueError(f"clock view presenter {rec[2]:#x}, expected {CLOCK_PRESENTER:#x}")
             VIEW_RECORD.pack_into(out, at, rec[0], rec[1], face_presenter, *rec[3:])
+        elif shade and rec[4] == CTRL_VIEW:
+            if rec[2] != CTRL_PRESENTER:
+                raise ValueError(f"control centre presenter {rec[2]:#x}, expected {CTRL_PRESENTER:#x}")
+            VIEW_RECORD.pack_into(out, at, rec[0], shade, 0, *rec[3:])
         elif rec[4] in refused_ids:
             VIEW_RECORD.pack_into(out, at, rec[0], refuse, 0, 0, *rec[4:])
     for view_id in (VIEW_ID, *PAGE_VIEWS):
@@ -609,6 +634,13 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     for (at, stock), hook in zip(BLE_DISCONN_SITES + NOTE_SITES, (*ble_disconn, popup, buzz)):
         if hook:
             put(out, at, thumb_bl(at, stock), thumb_bl(at, hook & ~1))
+    if font_open:
+        put(out, FONT_OPEN_CALL, thumb_bl(FONT_OPEN_CALL, STOCK_FONT_OPEN), thumb_bl(FONT_OPEN_CALL, font_open & ~1))
+    if accent:
+        for sites, jump, hook in zip((ACCENT_OBJ, ACCENT_STYLE, ACCENT_SERIES, ACCENT_PICTURE),
+                                     (thumb_b_w, thumb_b_w, thumb_bl, thumb_bl), accent):
+            for at, stock in sites:
+                put(out, at, jump(at, stock), jump(at, hook & ~1))
     if msg_copy_title:
         put(out, *MSG_BODY_OFF_FIX)
         put(out, MSG_TITLE_COPY_CALL, thumb_bl(MSG_TITLE_COPY_CALL, STOCK_MEMCPY),
