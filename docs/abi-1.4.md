@@ -928,3 +928,7 @@ the call.
 
 Proof: `tests/test_models_e2e.py` (a Watch 3 Pro-only `hello` does not start on the Watch Pro 2 emulator),
 `tests/test_install.py`, `tests/test_package.py`, `wp2-core` `pkg::tests::model_record`.
+
+## Hour format
+
+See [Native hour format](hour-format.md) for the optional app query and fallback behaviour.

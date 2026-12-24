@@ -133,6 +133,18 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         return E_ARG;
     }
     let sl = unsafe { core::slice::from_raw_parts(buf, len) };
+    // Standalone read, before any LVGL work. Only this property is exposed.
+    if sl == [0x27, 0, 0, 0] {
+        let mut value = u32::MAX;
+        // The dispatcher returns a non-null scratch pointer on success, even with our own output.
+        let get = stock!(crate::plat::stock::UX2SYS_GET, fn(u32, *mut u32) -> u32);
+        let rc = get(crate::plat::PROP_12H, &mut value);
+        return match (rc != 0, value) {
+            (true, 0) => 24,
+            (true, 1) => 12,
+            _ => -95,
+        };
+    }
     if let Some(cmd) = crate::display::command(sl) {
         if cmd != crate::display::Command::Open {
             return crate::display::app_call(cmd, p as u32);
