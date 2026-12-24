@@ -15,6 +15,7 @@ pub mod msg;
 pub mod notes;
 pub mod nand2;
 pub mod open;
+pub mod scrollbar;
 pub mod settings;
 pub mod shade;
 pub mod swipe;
@@ -114,6 +115,8 @@ pub struct StubHeader {
     pub font_open: Option<extern "C" fn(*mut u8, *const u8, u32) -> i32>,
     /// version 19: the stock UI in the user's accent (accent.rs); None keeps the stock orange
     pub accent: Option<&'static accent::Hooks>,
+    /// version 20: the round scroll bar's look (scrollbar.rs); None keeps the stock's
+    pub scroll_bar: Option<&'static scrollbar::Hooks>,
 }
 
 /// Where link.ld puts `.header`.
@@ -129,7 +132,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 19,
+    version: 20,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -175,6 +178,7 @@ pub const HEADER: StubHeader = StubHeader {
     shade: None,
     font_open: None,
     accent: None,
+    scroll_bar: None,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.

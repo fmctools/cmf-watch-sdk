@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{accent, applist, card, dots, font, open, shade, swipe, view, StubHeader};
+use wp2_stub::{accent, applist, card, dots, font, open, scrollbar, shade, swipe, view, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 2 Heart Rate, 12 Music, 23 Find My Phone, 24 Settings
@@ -27,6 +27,8 @@ static HEADER: StubHeader = StubHeader {
     font_open: Some(font::wp2_font_open),
     // the stock's orange is the user's accent (docs/accent-color.md)
     accent: Some(&accent::HOOKS),
+    // figOS's scroll bar in every list
+    scroll_bar: Some(&scrollbar::HOOKS),
     ..wp2_stub::HEADER
 };
 

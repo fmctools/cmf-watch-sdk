@@ -86,6 +86,10 @@ ACCENT_SERIES = tuple((at, 0x10136128) for at in (0x100707FE, 0x10081682, 0x100A
 ACCENT_PICTURE = ((0x10187C54, 0x101BEE00),)
 # and the literal of 0x100DAC8C, the ten colors a face can have (the editor's dots and every face read them there)
 ACCENT_FACES = (0x100DAC9C, 0x101FF59C)
+# header version 20 adds the round scroll bar's look (scrollbar.rs, a table of 4 hooks): the event callback in the class
+# of jx_scroll_bar, its two scroll callbacks (down, sideways) and the callback of the timer that hides it
+STUB_HEADER_V20 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I4I")
+SCROLL_BAR = ((0x101F36CC, 0x100D9235), (0x100D94E4, 0x101B62B3), (0x100D94E8, 0x101B63A3), (0x100D92F8, 0x101B6291))
 NOTE_SITES = (
     (0x100D7496, 0x100E58D0),  # the popup's open
     (0x100E595A, 0x100E08B8),  # its vibration
@@ -550,13 +554,13 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               10: STUB_HEADER_V10, 11: STUB_HEADER_V11, 12: STUB_HEADER_V12,
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
-              19: STUB_HEADER_V19}.get(version, STUB_HEADER)
+              19: STUB_HEADER_V19, 20: STUB_HEADER_V20}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
-        popup, buzz, shade, font_open, accent = (*rest[5:], *(0,) * 34)[:34]
+        popup, buzz, shade, font_open, accent, scroll_bar = (*rest[5:], *(0,) * 35)[:35]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
@@ -565,7 +569,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 20) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 21) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -575,6 +579,12 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         if (not all(p & 1 and base <= p & ~1 < base + len(stub) for p in accent)
                 or faces % 2 or not base <= faces <= base + len(stub) - 20):
             raise ValueError("bad stub accent table")
+    if scroll_bar:
+        if scroll_bar % 4 or not base <= scroll_bar <= base + len(stub) - 16:
+            raise ValueError("bad stub scroll bar table")
+        scroll_bar = struct.unpack_from("<4I", stub, scroll_bar - base)
+        if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in scroll_bar):
+            raise ValueError("bad stub scroll bar table")
     if gesture:
         if gesture % 4 or not base <= gesture <= base + len(stub) - 12:
             raise ValueError("bad stub gesture table")
@@ -676,6 +686,9 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             for at, stock in sites:
                 put(out, at, jump(at, stock), jump(at, hook & ~1))
         put(out, ACCENT_FACES[0], struct.pack("<I", ACCENT_FACES[1]), struct.pack("<I", faces))
+    if scroll_bar:
+        for (at, stock), hook in zip(SCROLL_BAR, scroll_bar):
+            put(out, at, struct.pack("<I", stock), struct.pack("<I", hook))
     if msg_copy_title:
         put(out, *MSG_BODY_OFF_FIX)
         put(out, MSG_TITLE_COPY_CALL, thumb_bl(MSG_TITLE_COPY_CALL, STOCK_MEMCPY),

@@ -83,6 +83,45 @@ class EmberTest(unittest.TestCase):
             self.assertNotIn("FATAL", uart.upper())
             self.assertEqual(uart.count("*** Booting Zephyr"), 1, "guest rebooted")
 
+    def test_scroll_bar(self):
+        """figOS's scroll bar in a stock list: at 3 o'clock, its thumb from end to end, away a second after."""
+        OUT.mkdir(parents=True, exist_ok=True)
+        nor = firmware.stage_nor(harness.stock_nor(), (paths.ROOT / "target/ember/app-wp2.bin").read_bytes())
+        with harness.Emu("ember-scroll", nor=nor) as emu:
+            emu.wait_uart("launcher enter", 400)
+            harness.ready(emu)
+            emu.keep_awake()
+            emu.call(harness.OPEN_VIEW, SETTINGS_VIEW, 0)
+            emu.sleep(2)
+
+            def bar(name):
+                """The rows of the bar's column that its thumb and its track are on."""
+                w, h, px = harness.round_panel(*emu.frame())
+                save_png(OUT / f"scroll-{name}.png", w, h, px)
+                col = [(y, px[3 * (y * w + 455)]) for y in range(170, 297)]
+                return [y for y, r in col if r > 100], [y for y, r in col if 20 < r < 70]  # (the panel is dimmed)
+
+            self.assertEqual(bar("0-rest"), ([], []))
+            emu.send("t 1 200 300", "t 1 200 270", "t 1 200 240", "t 1 200 230", pause=1)  # held: it stays
+            top, track = bar("1-top")
+            self.assertTrue(top and track and top[0] < 200 and track[-1] > 260, (top, track))
+            emu.send("t 0 200 262", pause=3)
+            self.assertEqual(bar("2-gone"), ([], []))
+            for _ in range(12):
+                harness.swipe(emu, 200, 400, 200, 80, pause=0.3)
+            emu.sleep(2)
+            emu.send("t 1 200 300", "t 1 200 280", "t 1 200 200", "t 1 200 120", pause=0.5)
+            end, track = bar("3-pulled-past-the-end")
+            self.assertTrue(end and track and end[-1] > 265 and track[0] < 200, (end, track))
+            self.assertLess(len(end), len(top), "shorter past the end")
+            emu.send("t 0 200 120", pause=3)
+            self.assertEqual(bar("4-gone"), ([], []))
+            emu.send("r 80", "r 80", pause=0.3)
+            self.assertTrue(bar("5-crown")[0], "the crown shows it")
+            uart = emu.uart()
+            self.assertNotIn("FATAL", uart.upper())
+            self.assertEqual(uart.count("*** Booting Zephyr"), 1, "guest rebooted")
+
     def test_accent(self):
         """The Accent app's setting, or the face's color, in figOS's soft tones all over the stock UI."""
         OUT.mkdir(parents=True, exist_ok=True)

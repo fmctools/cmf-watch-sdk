@@ -112,6 +112,7 @@ const LV_STYLE_CLIP_CORNER: u32 = 0x17;
 const LV_OBJ_GET_STYLE_PROP: usize = 0x101C_6E07; // (object, part, property)
 const ANIM_INIT: usize = 0x1013_91E5;
 const ANIM_START: usize = 0x1013_927D;
+const ANIM_DEL: usize = 0x1013_9211; // (object, setter)
 // lv_anim_t, in words: object, setter, path, from, to, time, time gone (docs/recon-lvgl.md)
 const ANIM_OBJ: usize = 0;
 const ANIM_SET: usize = 1;
@@ -146,7 +147,8 @@ extern "C" fn ease_out(a: *const i32) -> i32 {
 }
 
 /// Runs `set` from one value to the other; an earlier run of it on `o` stops. Deleting `o` stops it too.
-fn animate(o: Obj, set: extern "C" fn(Obj, i32), from: i32, to: i32) {
+pub fn animate(o: Obj, set: extern "C" fn(Obj, i32), from: i32, to: i32) {
+    stock!(ANIM_DEL, fn(Obj, extern "C" fn(Obj, i32)) -> bool)(o, set);
     if from == to {
         return;
     }

@@ -140,7 +140,7 @@ offers only the newest `patched` record, so FMC users are never offered Cinder),
 ## Ember
 
 A copy of Cinder (the same deleted stock apps, app rows, back swipe, open animation, page dots) with figOS's look on
-the stock LVGL, without figOS's own renderer. Three hooks of header version 19:
+the stock LVGL, without figOS's own renderer. Three hooks of header version 19 and one of 20:
 
 - `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
   pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
@@ -156,6 +156,10 @@ the stock LVGL, without figOS's own renderer. Three hooks of header version 19:
   (`num*`) stay the stock's. `scripts/font-bake FIGOS GOOGLESANS` draws `fw/fonts` and the quick settings' own font and icons again.
 - `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, in figOS's soft tones (docs/accent-color.md
   "Ember: the whole system"). The App Loader answers apps in the same tones.
+- `scroll_bar: Some(&scrollbar::HOOKS)`: figOS's scroll bar at 3 o'clock (`fw/wp2-core/src/scrollbar.rs`) in place of
+  the look of the stock's `jx_scroll_bar`, so every list has it: the stock's, the App Loader's and the apps'. It fades in
+  and out, and the thumb gets shorter when a list is pulled past its end. The widget itself stays the stock's
+  (docs/recon-lvgl.md `jx_scroll_bar`).
 
 Release: as Cinder's, with the model `ember`, the variable `FMC_LIVE_PATCHED_EMBER` and tags `ember-stub-vN`, but by hand
 only: neither a push nor the model `all` drafts it. Findings: docs/recon.md "Quick
