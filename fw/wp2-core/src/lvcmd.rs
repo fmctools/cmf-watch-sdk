@@ -997,6 +997,12 @@ mod file_tests {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn hour_format_is_not_a_gui_command() {
+        // Older loaders send unknown requests here. A batch must never execute this as a GUI operation.
+        assert_eq!(validate(&[0x27, 0, 0, 0], &Table::new(), 0), Err(Error::Malformed));
+    }
+
+    #[test]
     fn app_records() {
         let mut b = [0u8; 4 + super::APP_WIDGET_LEN];
         (b[0], b[1], b[4]) = (0x25, super::APP_WIDGET_LEN as u8, 7);

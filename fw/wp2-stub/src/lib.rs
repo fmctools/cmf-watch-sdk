@@ -20,6 +20,7 @@ pub mod scrollbar;
 pub mod settings;
 pub mod shade;
 pub mod swipe;
+pub mod update;
 pub mod view;
 pub mod wfguard;
 pub mod wfimg;

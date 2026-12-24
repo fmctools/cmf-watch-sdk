@@ -81,8 +81,15 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      version 18; the Watch 3 Pro stub is unchanged
 // 37 = Ember's /NAND2: (res_e past its SDFS, fw/wp2-stub/src/nand2.rs), made at the first boot: the app slots' files move
 //      to /NAND2:/wp2apps (StubRam::volume, apps_dir), the App Loader comes with the firmware; INFO of VOLUME_SLOT
-pub const STUB_VERSION: u32 = 37;
-pub const STUB_NAND2: u32 = 37;
+// 38 = BEGIN into the loader or the app of a face or page in view is no longer BUSY: the stock's upgrade screen covers
+//      it until the install ends (fw/wp2-stub/src/update.rs); the Watch 3 Pro stub is unchanged
+// 39 = both: 37 was Ember's alone, 38 every other firmware's without `volume`
+pub const STUB_VERSION: u32 = 39;
+
+/// This stub has StubRam::volume (in 38 the byte is not cleared).
+pub fn has_volume(version: u32) -> bool {
+    version == 37 || version >= 39
+}
 // this build's stub takes every model's slot count
 const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSION >= crate::model::WP3.slots_stub);
 /// the Watch 3 Pro's first stub with widget cards and app pages (the loader's sheet offers them from this one on)
@@ -360,8 +367,10 @@ pub struct StubRam {
     pub accent_choice: u8,
     pub accent_custom: u16,
     // stub 37: nand2.rs State. VOLUME_MOUNTED: /NAND2: holds every app slot's files (DIR2); the loader reads it only
-    // from a stub at least STUB_NAND2 (an older one never cleared this byte)
+    // from a stub that has it (has_volume), here since 37
     pub volume: u8,
+    // stub 38 (fw/wp2-stub/src/update.rs): the upgrade screen is up; millis() | 1 of the host's last frame, 0 = closed
+    pub update_at: u32,
 }
 
 pub const NO_FACE: u8 = 0xFF;
@@ -438,6 +447,11 @@ mod tests {
         assert_eq!(offset_of!(StubRam, alarms), 0xC4C);
         // stub 33, read by tests/test_cinder_dots_e2e.py
         assert_eq!((offset_of!(StubRam, dots), offset_of!(StubRam, dots_block)), (0xD00, 0xD14));
+        // stub 38, read by tests/test_face_update_e2e.py
+        assert_eq!(offset_of!(StubRam, update_at), 0xD54);
+        // the loaders since stub 37 read it here
+        assert_eq!(offset_of!(StubRam, volume), 0xD50);
+        assert_eq!([36, 37, 38, 39].map(has_volume), [false, true, false, true]);
         assert!(size_of::<StubRam>() <= 0xE00);
     }
 

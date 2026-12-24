@@ -461,6 +461,12 @@ can't be read back. So the stub answers its own release:
   double press ("Double press" below). Stub header version 18 adds `popup` and `buzz`, the `bl` sites `0x100D7496` and
   `0x100E595A`. `StubRam` grows by `note_seen`, `note_slot` and `shortcut`. The Watch 3 Pro stub is unchanged. Order:
   the OTA, then the loader; each works with the other's old version.
+- Stub 38 (no ABI bump, no header change; 37 is Ember's): `BEGIN` into the loader slot, or the slot of the running app,
+  is no longer `BUSY` while the loader runs a watch face app or an app page in view. The stock's upgrade screen covers
+  it with the percent until `END`, a failed write or 15 s without a frame from the host; its close restarts the view
+  from the new files (`fw/wp2-stub/src/update.rs`). The Apps menu and an app opened from it stay `BUSY`, and so does
+  `DELETE`. `StubRam` grows by `update_at`. Same frames, same statuses: hosts change nothing. The Watch 3 Pro stub is
+  unchanged. Order: the OTA only.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 
@@ -644,8 +650,9 @@ Wire format: AUDIO `cmd` 6 MIC OPEN, 7 MIC READ `[ptr u32, len u32]`, 8 MIC CLOS
 
 ## Status bar (loader 7, no ABI bump)
 
-The loader draws a top line over every app, as the stock workouts do: the time (12-hour, once the phone set the
-clock) and, while the app holds the GPS, its strength in three bars. LVGL objects over the app's image or LVGL root
+On WP2 the loader draws a top line over apps once the phone sets the clock. It follows the watch's hour
+format, omits AM/PM and falls back to the original 12-hour display if the preference is unavailable.
+While the app holds the GPS the bar also shows signal strength. LVGL objects over the app's image or LVGL root
 (`fw/wp2-loader/src/status.rs`): the app's pixels are never touched and touches go through. It sits centred at
 y = 4, about 72 px wide; apps keep their titles clear of it. Refreshed every 500 ms.
 
@@ -928,3 +935,10 @@ the call.
 
 Proof: `tests/test_models_e2e.py` (a Watch 3 Pro-only `hello` does not start on the Watch Pro 2 emulator),
 `tests/test_install.py`, `tests/test_package.py`, `wp2-core` `pkg::tests::model_record`.
+
+## Hour format
+
+A standalone `lv_submit` record `[0x27, 0, 0, 0]` reads the current preference. It returns 12 or 24, or
+-95 for an unavailable or unknown preference. It cannot be combined with drawing records. The SDK maps
+all other responses to `None`. The time structure and the API table are unchanged.
+See [Native hour format](hour-format.md) for examples and compatibility.

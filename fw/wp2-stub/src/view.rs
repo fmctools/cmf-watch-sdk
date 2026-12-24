@@ -56,6 +56,9 @@ pub extern "C" fn wp2_view_proc(view_id: u32, msg: u32, data: *mut c_void) -> i3
     }
     if msg == FOCUS || msg == DEFOCUS {
         ram.loader_focus = (msg == FOCUS) as u8;
+        if msg == DEFOCUS && ram.update_at != 0 {
+            crate::update::watch(ram);
+        }
     }
     // the loader is another view's, or a new loader or page app arrived while this page was behind the face (ble.rs
     // `end`): drop the old instance and load one here as a PRELOAD does; its preload asks the stock for a fresh LAYOUT,

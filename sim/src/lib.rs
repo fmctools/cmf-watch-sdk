@@ -982,6 +982,10 @@ extern "C" fn lv_submit(buf: *const u8, len: usize) -> i32 {
     if buf.is_null() || len == 0 {
         return -95; // an empty batch: nothing LVGL to run
     }
+    // The SDK sends this read-only query from static memory. The simulator has no watch preference.
+    if len == 4 && unsafe { std::slice::from_raw_parts(buf, len) } == [0x27, 0, 0, 0] {
+        return -95;
+    }
     let rec = unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, len) };
     // storage inspection v1 (docs/storage-inspection.md), enough for a scan: the app's files as slot 0's
     if len == 132 && rec[..4] == [0x19, 128, 0, 0] {

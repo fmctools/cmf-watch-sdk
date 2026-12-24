@@ -5,6 +5,9 @@
 //! Stock facts with no Watch 3 Pro value (`None` in the model) are 0 here and every user checks `HAS_*` first.
 #![allow(dead_code)]
 
+// ux2sys getter for the one-byte time format, returned as a word (docs/hour-format.md).
+pub const PROP_12H: u32 = if cfg!(feature = "wp3") { 0x82 } else { 0x7C };
+
 #[cfg(not(feature = "wp3"))]
 pub use wp2_core::layout::stub_ram;
 #[cfg(not(feature = "wp3"))]

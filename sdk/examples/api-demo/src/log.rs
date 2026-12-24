@@ -74,7 +74,7 @@ mod tests {
         b.clear();
         let mut t = Table::new();
         let mut log = build(&mut b).unwrap();
-        b.text(log.status, "12:00:00  87%  count 3").unwrap();
+        b.text(log.status, "12:00:00 PM  100%+  #123").unwrap();
         assert_eq!(lvcmd::validate(b.bytes(), &t, 1 << stock::FONT), Ok(()));
         apply(&mut t, b.bytes());
         // far past the 192-object budget: only the ring's deletes keep it valid

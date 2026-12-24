@@ -33,6 +33,7 @@ mod media;
 mod memory;
 #[cfg(target_os = "none")]
 mod music;
+mod clock;
 mod menu;
 #[cfg(target_os = "none")]
 mod motion;
@@ -787,7 +788,7 @@ mod view {
     #[unsafe(no_mangle)]
     pub fn wp2_apps_nand2() -> bool {
         let ram = crate::plat::stub_ram();
-        !cfg!(feature = "wp3") && ram.version() >= wp2_core::layout::STUB_NAND2 && ram.volume == wp2_core::layout::VOLUME_MOUNTED
+        !cfg!(feature = "wp3") && wp2_core::layout::has_volume(ram.version()) && ram.volume == wp2_core::layout::VOLUME_MOUNTED
     }
 
     #[panic_handler]
