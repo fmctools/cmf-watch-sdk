@@ -4,9 +4,9 @@ use core::sync::atomic::Ordering;
 use wp2_core::fs::{self, File};
 use wp2_core::chan::{listening, session_word, MSG_MAX};
 use wp2_core::layout::{
-    blob_path, data_path, slot_path, widget_path, stub_ram, StubRam, APP_PAUSED, APP_SIZE, APP_V11,
+    blob_path, data_path, slot_path, slot_path_or_vis, widget_path, stub_ram, StubRam, APP_PAUSED, APP_SIZE, APP_V11,
     LOADER_ABI_MINOR, LOADER_SIZE,
-    LOADER_SLOT, SHELL_SIZE, SHELL_SLOT, STUB_VERSION, WASM_SLOT, FACE_PATH,
+    LOADER_SLOT, SHELL_SIZE, SHELL_SLOT, STUB_VERSION, VIS_DIR, VIS_SLOT, WASM_SLOT, FACE_PATH,
 };
 use wp2_core::pkg::{check_slot, crc32, file_size, parse_header, HEADER_SIZE, KIND_APP};
 use wp2_core::widget::{trailer_head, trailer_len, TRAILER_HEAD};
@@ -289,7 +289,13 @@ fn reply(ram: &mut StubRam, c2: u16, plain: &[u8]) -> bool {
 
 // the package of the loader or of the running app is in use (DELETE refuses then)
 fn busy(ram: &StubRam, slot: u8) -> bool {
-    if slot == LOADER_SLOT { ram.loader_active != 0 } else { slot == ram.running_slot }
+    if slot == VIS_SLOT {
+        crate::vis::vis_ram().ui_active != 0
+    } else if slot == LOADER_SLOT {
+        ram.loader_active != 0
+    } else {
+        slot == ram.running_slot
+    }
 }
 
 // Stub 6: the loader is held only by an app page or the face app. Its code and the app's run from RES heap copies,
@@ -338,13 +344,15 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
         }
         Ok(Request::Delete(slot)) => {
             // stub 7: a page's app behind the face goes with its page (forget), as "Remove page" + Delete on the watch
-            let s = if busy(ram, slot) && (slot == LOADER_SLOT || !behind_face(ram)) {
+            let s = if busy(ram, slot) && (slot == VIS_SLOT || slot == LOADER_SLOT || !behind_face(ram)) {
                 Status::Busy
-            } else if fs::unlink(&slot_path(slot, false)) < 0 {
+            } else if fs::unlink(&slot_path_or_vis(slot, false)) < 0 {
                 Status::Io
             } else {
-                cards::edit(&WP2, |f, c| cards::forget(f, c, slot));
-                drop_data(slot);
+                if slot < crate::SLOTS {
+                    cards::edit(&WP2, |f, c| cards::forget(f, c, slot));
+                    drop_data(slot);
+                }
                 Status::Ok
             };
             status(out, s)
@@ -465,7 +473,7 @@ fn drain(ram: &mut StubRam) {
 fn info(slot: u8, out: &mut [u8; MAX_REPLY]) -> usize {
     let mut file: File = [0; 0x2C];
     out[0] = Status::Ok as u8;
-    if fs::open(&mut file, &slot_path(slot, false), fs::READ) < 0 {
+    if fs::open(&mut file, &slot_path_or_vis(slot, false), fs::READ) < 0 {
         return 1;
     }
     let ok = fs::read_exact(&mut file, &mut out[1..]);
@@ -476,28 +484,29 @@ fn info(slot: u8, out: &mut [u8; MAX_REPLY]) -> usize {
 fn abort(ram: &mut StubRam) {
     if ram.xfer_state != 0 {
         fs::close(&mut ram.file);
-        fs::unlink(&slot_path(ram.xfer_slot, true));
+        fs::unlink(&slot_path_or_vis(ram.xfer_slot, true));
         ram.xfer_state = 0;
         update::close(ram);
     }
 }
 
 fn begin(ram: &mut StubRam, slot: u8, size: u32, crc: u32) -> Status {
+    let vis = slot == VIS_SLOT;
     let held = busy(ram, slot);
-    if held && !on_page(ram) {
+    if held && (vis || !on_page(ram)) {
         return Status::Busy;
     }
-    let cover = held && (ram.loader_focus != 0 || ram.update_at != 0); // before `abort` closes the last one
-    let limit = match slot { LOADER_SLOT => LOADER_SIZE, SHELL_SLOT => SHELL_SIZE, _ => APP_SIZE };
+    let cover = !vis && held && (ram.loader_focus != 0 || ram.update_at != 0); // before `abort` closes the last one
+    let limit = match slot { LOADER_SLOT | VIS_SLOT => LOADER_SIZE, SHELL_SLOT => SHELL_SIZE, _ => APP_SIZE };
     if (size as usize) < HEADER_SIZE || size > HEADER_SIZE as u32 + 2 * limit {
         return Status::BadRequest;
     }
     abort(ram);
-    let rc = fs::mkdir(wp2_core::layout::apps_dir(slot));
+    let rc = fs::mkdir(if vis { VIS_DIR } else { wp2_core::layout::apps_dir(slot) });
     if rc < 0 && rc != EEXIST {
         return Status::Io;
     }
-    let tmp = slot_path(slot, true);
+    let tmp = slot_path_or_vis(slot, true);
     fs::unlink(&tmp);
     if fs::open(&mut ram.file, &tmp, fs::WRITE | fs::CREATE) < 0 {
         return Status::Io;
@@ -538,14 +547,15 @@ fn end(ram: &mut StubRam) -> Status {
     }
     fs::close(&mut ram.file);
     let slot = ram.xfer_slot;
-    let tmp = slot_path(slot, true);
+    let tmp = slot_path_or_vis(slot, true);
+    let dst = slot_path_or_vis(slot, false);
     let s = match verify(ram, &tmp) {
         Status::Ok => {
-            if name(&slot_path(slot, false)) != name(&tmp) {
+            if slot < crate::SLOTS && name(&dst) != name(&tmp) {
                 drop_data(slot);
             }
-            fs::unlink(&slot_path(slot, false));
-            if fs::rename(&tmp, &slot_path(slot, false)) < 0 { Status::Io } else { Status::Ok }
+            fs::unlink(&dst);
+            if fs::rename(&tmp, &dst) < 0 { Status::Io } else { Status::Ok }
         }
         s => s,
     };
@@ -606,7 +616,8 @@ fn scan(ram: &mut StubRam) -> (Status, u32) {
         return (Status::Io, 0);
     }
     // checked first: file_size of an unchecked header may overflow
-    let h = parse_header(&raw).ok().filter(|h| check_slot(h, ram.xfer_slot).is_ok());
+    let check_as = if ram.xfer_slot == VIS_SLOT { LOADER_SLOT } else { ram.xfer_slot };
+    let h = parse_header(&raw).ok().filter(|h| check_slot(h, check_as).is_ok());
     // image + relocations; the rest is the trailer
     let body_len = h.as_ref().map_or(0, |h| file_size(h) as usize - HEADER_SIZE);
     let (mut all, mut body, mut tcrc) = (crc32(0, &raw), 0u32, 0u32);

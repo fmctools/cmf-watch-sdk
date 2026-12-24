@@ -1,5 +1,5 @@
 use crate::chan::MSG_MAX;
-use crate::layout::{LOADER_SLOT, SHELL_SLOT, STUB_SLOT, VOLUME_SLOT, WASM_SLOT};
+use crate::layout::{LOADER_SLOT, SHELL_SLOT, STUB_SLOT, VIS_SLOT, VOLUME_SLOT, WASM_SLOT};
 
 pub const MAX_DATA: usize = 128;
 pub const INFO: u16 = 0x90A0;
@@ -52,7 +52,11 @@ pub enum Request<'a> {
 }
 
 fn slot(raw: u8, slots: u8) -> Result<u8, Status> {
-    if raw < slots || raw == LOADER_SLOT { Ok(raw) } else { Err(Status::BadRequest) }
+    if raw < slots || raw == LOADER_SLOT || (!cfg!(feature = "figos") && raw == VIS_SLOT) {
+        Ok(raw)
+    } else {
+        Err(Status::BadRequest)
+    }
 }
 
 fn word(raw: &[u8], off: usize) -> u32 {
@@ -126,6 +130,10 @@ mod tests {
         // the reserved slots keep their meaning whatever the count
         assert_eq!(super::parse(INFO, &[STUB_SLOT], 24), Ok(Request::StubVersion));
         assert_eq!(super::parse(DELETE, &[LOADER_SLOT], 24), Ok(Request::Delete(LOADER_SLOT)));
+        if !cfg!(feature = "figos") {
+            assert_eq!(super::parse(INFO, &[VIS_SLOT], 24), Ok(Request::Info(VIS_SLOT)));
+            assert_eq!(super::parse(DELETE, &[VIS_SLOT], 24), Ok(Request::Delete(VIS_SLOT)));
+        }
     }
 
     #[test]

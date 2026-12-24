@@ -276,6 +276,62 @@ pub struct Battery {
     pub charger: bool,
 }
 
+#[doc(hidden)]
+pub const DIAG_LEN: usize = 20;
+
+/// Non-personal hardware GPS and link diagnostic snapshot returned by [`Api::diag`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Diag {
+    /// Stock `gps_service` state bytes (`[epo, requested, active, special, recovery, spare]`).
+    pub gps_state: [u8; 6],
+    /// Count of GSV SNR updates read by the stock parser.
+    pub gps_snr_cnt: u32,
+    /// Non-zero GSV SNR bins and peak SNR observed.
+    pub gps_snr_nz: u8,
+    pub gps_snr_max: u8,
+    /// GGA fix quality (`0` = none, `1` = GPS, `2` = DGPS), satellites in use, and TTFF in seconds.
+    pub gps_fix: u8,
+    pub gps_sats: u8,
+    pub gps_ttff_s: u16,
+    /// Bitmask: bit 0 = BLE connected, bit 1 = phone linked, bit 2 = host listening, bit 3 = GPS held.
+    pub flags: u8,
+    /// Non-zero flag of stock property `0x62` (GPS SNR query status).
+    pub p62_nonzero: u8,
+}
+
+impl Diag {
+    #[doc(hidden)]
+    pub fn from_bytes(b: &[u8; DIAG_LEN]) -> Self {
+        Self {
+            gps_state: b[..6].try_into().unwrap(),
+            gps_snr_cnt: u32::from_le_bytes(b[6..10].try_into().unwrap()),
+            gps_snr_nz: b[10],
+            gps_snr_max: b[11],
+            gps_fix: b[12],
+            gps_sats: b[13],
+            gps_ttff_s: u16::from_le_bytes(b[14..16].try_into().unwrap()),
+            flags: b[16],
+            p62_nonzero: b[17],
+        }
+    }
+
+    pub fn ble_connected(&self) -> bool {
+        self.flags & (1 << 0) != 0
+    }
+
+    pub fn phone_linked(&self) -> bool {
+        self.flags & (1 << 1) != 0
+    }
+
+    pub fn host_listening(&self) -> bool {
+        self.flags & (1 << 2) != 0
+    }
+
+    pub fn gps_held(&self) -> bool {
+        self.flags & (1 << 3) != 0
+    }
+}
+
 /// One bitmap asset carried in the app's package: `w * h` row-major RGB565 pixels (2 bytes per pixel), generated
 /// from `bitmaps/*.png` next to `Cargo.toml` by `python -m wp2apps.bitmaps` (`scripts/build-app` runs it) behind
 /// [`bitmaps!`]. Draw it with [`Api::pixels`] (canvas apps) or [`lv::Batch::set_image`] (LVGL apps); see
@@ -538,6 +594,22 @@ impl Api {
         let b = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(BUF)) };
         let u = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
         Some(Steps { today: u(4), goal: u(8) })
+    }
+
+    /// Non-personal hardware GPS state, GSV SNR summary, and BLE/phone-link flags (`lv_submit` op `0x28`).
+    /// Returns `None` on older loaders or Watch 3 Pro.
+    pub fn diag(&self) -> Option<Diag> {
+        if self.abi_minor < 2 {
+            return None;
+        }
+        static mut BUF: [u8; 4 + DIAG_LEN] = [0; 4 + DIAG_LEN];
+        let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+        buf[..4].copy_from_slice(&[0x28, DIAG_LEN as u8, 0, 0]);
+        if (self.lv_submit)(buf.as_ptr(), buf.len()) != 0 {
+            return None;
+        }
+        let b = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(BUF)) };
+        Some(Diag::from_bytes(b[4..].try_into().unwrap()))
     }
 
     /// Sets the app's one alarm `delay_ms` from now (at most 24 days), 0 = none; a new one replaces it. The watch wakes
@@ -1339,7 +1411,7 @@ mod tests {
 
     static RECTS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
     static CAP_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
-    static mut CAP: [u8; 16] = [0; 16];
+    static mut CAP: [u8; 32] = [0; 32];
 
     extern "C" fn count_rect(_: i16, _: i16, _: u16, _: u16, _: u16) {
         RECTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -1390,5 +1462,17 @@ mod tests {
         RECTS.store(0, Ordering::Relaxed);
         assert_eq!(api.pixels(&px, 0, 0, 4, 2), 0);
         assert_eq!(RECTS.load(Ordering::Relaxed), 6);
+    }
+
+    #[test]
+    fn diag_record() {
+        let mut api = table(ABI, ABI_MINOR);
+        api.lv_submit = capture;
+        let d = api.diag().unwrap();
+        assert_eq!(CAP_LEN.load(core::sync::atomic::Ordering::Relaxed), 4 + DIAG_LEN);
+        assert_eq!(unsafe { &CAP[..4] }, &[0x28, DIAG_LEN as u8, 0, 0]);
+        assert!(!d.ble_connected());
+        api.abi_minor = 1;
+        assert!(api.diag().is_none());
     }
 }
