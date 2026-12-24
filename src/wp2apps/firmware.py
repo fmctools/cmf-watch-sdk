@@ -162,7 +162,55 @@ WP3_STUB_HEADER_V3 = struct.Struct("<4sI11I")
 # version 4 adds the app widget's wgt_reg entry (firmwares/fmc/wp3-stub card.rs): a copy of the stock registry with it
 # as WP3_WGT_ID, and the app page views WP3_PAGE_VIEWS with the view proc
 WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
-WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4}
+# version 5 adds the goal buzz hooks: type 5's create, destroy and tap handler (firmwares/fmc/wp3-stub goal.rs)
+WP3_STUB_HEADER_V5 = struct.Struct("<4sI15I")
+# version 6 adds the full-size app widget's wgt_reg entry, id WP3_WGT_ID + 1 (card.rs WIDGET_FULL)
+WP3_STUB_HEADER_V6 = struct.Struct("<4sI16I")
+# version 7 adds the crown hook (firmwares/fmc/wp3-stub crown.rs)
+WP3_STUB_HEADER_V7 = struct.Struct("<4sI17I")
+# version 8 adds the notification hooks (stub 39, firmwares/fmc/wp3-stub notice.rs, docs/notifications.md): the ANCS
+# Notification Source and Data Source calls, the attribute request call and the message popup's proc word, then the
+# message list: the `bl FOCUS` ending its card builder and its detail page, the three `bl DELETE` and `bl CLEAR_ALL`
+WP3_STUB_HEADER_V8 = struct.Struct("<4sI26I")
+# version 9 adds the accent thunk table and the face editor's color hook (firmwares/fmc/wp3-stub accent.rs)
+WP3_STUB_HEADER_V9 = struct.Struct("<4sI28I")
+WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
+               5: WP3_STUB_HEADER_V5, 6: WP3_STUB_HEADER_V6, 7: WP3_STUB_HEADER_V7, 8: WP3_STUB_HEADER_V8,
+               9: WP3_STUB_HEADER_V9}
+# crown reversal (docs/recon.md, "Crown reversal after a finger scroll"): the indev proc 0x101375B8's vertical crown
+# branch stores vect.y and scroll_sum.x with `strd r2, r1, [r4, #0x34]` and leaves scroll_sum.y; the patcher puts a
+# `bl` to the stub's crown hook there, which also clears scroll_sum.y
+WP3_CROWN_CALL, WP3_STOCK_CROWN = 0x101378A6, bytes.fromhex("c4e90d21")
+# wp2-core notice.rs wp3: (site, stock target) of the three `bl`s, then the popup proc's registry word and its value
+WP3_NOTICE_CALLS = ((0x1003A83E, 0x100392D8), (0x1003B252, 0x1003AB2C), (0x1003A854, 0x10039398))
+WP3_NOTICE_PROC_WORD, WP3_NOTICE_PROC = 0x10001478, 0x10053FB5
+WP3_NOTICE_FOCUS = 0x10138C20
+WP3_NOTICE_LIST_CALL, WP3_NOTICE_DETAIL_CALL = 0x1005F72C, 0x100603B4
+WP3_NOTICE_DELETE, WP3_NOTICE_DELETE_CALLS = 0x101C977C, (0x1005F338, 0x1005FDDA, 0x1005FE64)
+WP3_NOTICE_CLEAR, WP3_NOTICE_CLEAR_CALL = 0x101C979E, 0x1005F3AA
+WP3_NOTICE_LIST_CLOSE_WORD, WP3_NOTICE_LIST_CLOSE = 0x10218374, 0x1005EF8D
+# one accent (docs/accent-color.md, "One setting"): every `movw rN, #0xFA23` (the stock accent orange) in the stock UI,
+# each in a function that pushed lr, gets a `bl` to the stub's thunk for rN, which loads the effective accent instead.
+# Seven of the 75 stay stock because the orange there is data, matched to fixed orange icons and legends: the calories
+# text (0x10075FC4) and chart series (0x10075B44), the nap bars of the sleep chart (0x10064568), the vitality bars
+# (0x1007EFA0), the pressure chart series (0x1009AC48) and one more chart series (0x1005CE58)
+WP3_STOCK_ACCENT = 0xFA23
+WP3_ACCENT_SITES = (
+    0x1002B340, 0x1002C312, 0x100416AE, 0x10048E6A, 0x100492C2, 0x1004930A, 0x10049846, 0x10049E74, 0x1004C20A,
+    0x1004C22E, 0x1004C2C4, 0x1004CDB4, 0x1004CDC2, 0x1004FEB6, 0x1005335A, 0x10053366, 0x1005584C, 0x100558A4,
+    0x10058D8E, 0x10058DDE, 0x1006276E, 0x10065908, 0x10066DCC, 0x10066DDC, 0x10067144, 0x100671E0, 0x10067280,
+    0x1006911C, 0x1006B464, 0x1006C47C, 0x10077B74, 0x10078344, 0x10078A1A, 0x1007A0E4, 0x1007B61A, 0x1007C9B4,
+    0x10082128, 0x10082144, 0x100821D4, 0x100832C2, 0x100832D0, 0x10084962, 0x100979FA, 0x10097D2C, 0x10097DB6,
+    0x1009D218, 0x1009DEE8, 0x1009DF3C, 0x1009F6B4, 0x1009F710, 0x100A01D2, 0x100A0232, 0x100A5EC0, 0x100A7D7E,
+    0x100A98D2, 0x100AAF70, 0x100AB2D8, 0x100AC49E, 0x100ADA18, 0x100AE030, 0x100B0BA4, 0x100B1238, 0x101C65C8,
+    0x101C7A46, 0x101CB002, 0x101CB09A, 0x101CB5D6, 0x101CB66E,
+)
+# the face editor's color scroller 0x101CF0EC calls set_color (0x100D5A94) here; the stub's hook makes the accent
+# setting follow the face when the user picks a color
+WP3_EDITOR_CALL, WP3_STOCK_SET_COLOR = 0x101CF128, 0x100D5A94
+# goal buzz (docs/recon.md, "Goal buzz"): entry 5 (type 5, Briqbot's clips) of the widget type table 0x1022082C,
+# its create and destroy words, and the create's literal of the tap handler (each the only reference to its value)
+WP3_GOAL_SITES = ((0x102208A8, 0x100D7F25), (0x102208AC, 0x101D5C4D), (0x100D7FAC, 0x101D5C1F))
 # model.rs wgt_reg, wgt_free_id, wgt_reg_literal, wgt_reg_bound: 24 stock entries, read only by the lookup
 # 0x1009498C (`cmp r0, #0x17` there, the table's literal at 0x1009499C), which only the card layout calls
 WP3_WGT_REG, WP3_WGT_COUNT = 0x1021BEA0, 24
@@ -673,10 +721,28 @@ def patch_wp3(app: bytes, stub: bytes, *, label: str | None = None) -> bytes:
     return bytes(out)
 
 
+def thumb_movw_reg(insn: bytes, imm: int) -> int | None:
+    """Rd of a Thumb-2 `movw Rd, #imm` (encoding T3) in these 4 bytes, else None."""
+    if len(insn) != 4:
+        return None
+    hw1, hw2 = struct.unpack("<HH", insn)
+    if hw1 & 0xFBF0 != 0xF240 or hw2 & 0x8000:
+        return None
+    value = (hw1 & 0xF) << 12 | (hw1 >> 10 & 1) << 11 | (hw2 >> 12 & 7) << 8 | hw2 & 0xFF
+    return hw2 >> 8 & 0xF if value == imm else None
+
+
 def add_stub_wp3(out: bytearray, stub: bytes) -> None:
     """Version 1: the guard only. Version 2: also the app-list update slots and the stub's view, whose record goes
     into a copy of the view table after the stub (the stock literals are repointed at the copy, as on WP2).
-    Version 3: also the boot hook with the ResFbHeap shrunk by StubRam, and the BLE default-branch hook."""
+    Version 3: also the boot hook with the ResFbHeap shrunk by StubRam, and the BLE default-branch hook.
+    Version 5: also the goal buzz: type 5's create/destroy table words and its tap handler literal (WP3_GOAL_SITES).
+    Version 6: also the full-size app widget, the registry entry after the app widget's.
+    Version 7: also the crown hook, a `bl` in place of the vertical crown branch's store (WP3_CROWN_CALL).
+    Version 8: also the notification hooks: three `bl`s of the ANCS client and the message popup's proc word.
+    Version 9: also one accent: a `bl` to the stub's thunk for rN in place of each `movw rN, #0xFA23` of
+    WP3_ACCENT_SITES (the thunk table holds one Thumb function per register r0..r11), and the face editor's
+    set_color call repointed at the stub's hook (WP3_EDITOR_CALL)."""
     if len(stub) < WP3_STUB_HEADER.size:
         raise ValueError("bad stub header")
     magic, version = struct.unpack_from("<4sI", stub)
@@ -684,6 +750,11 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
     widget = None
+    widgets = []
+    goal = ()
+    crown = None
+    notice = ()
+    thunks, editor = (), None
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -691,13 +762,31 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
         code += hooks
         if version >= 4:
             widget = fields[11]
+        if version >= 5:
+            goal = fields[12:15]
+            code += goal
+        widgets = [fields[11]] if version >= 4 else []
+        if version >= 6:
+            widgets.append(fields[15])
+        if version >= 7:
+            crown = fields[16]
+            code += (crown,)
+        if version >= 8:
+            notice = fields[17:26]
+            code += notice
     base = APP_VBASE + WP3_STUB_OFFSET
+    if version >= 9:
+        table, editor = fields[26], fields[27]
+        if table % 4 or not (base <= table and table - base + 48 <= len(stub)):
+            raise ValueError("bad stub header: accent thunk table outside the stub")
+        thunks = struct.unpack_from("<12I", stub, table - base)
+        code += thunks + (editor,)
     if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in code):
         raise ValueError("bad stub header")
     if view_name is not None and not base <= view_name < base + len(stub):
         raise ValueError("bad stub header")
-    if widget is not None:
-        check_wp3_widget(stub, base, widget)
+    for i, entry in enumerate(widgets):
+        check_wp3_widget(stub, base, entry, WP3_WGT_ID + i)
     if len(stub) > WP3_STUB_MAX:
         raise ValueError(f"stub takes {len(stub):#x} bytes; the limit is {WP3_STUB_MAX:#x}")
     if len(out) != WP3_STUB_OFFSET:
@@ -721,9 +810,10 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
         out += bytes(-len(out) % 4)
         registry = APP_VBASE + len(out)
         stock = out[WP3_WGT_REG - APP_VBASE:WP3_WGT_REG - APP_VBASE + 4 * WP3_WGT_COUNT]
-        out += stock + struct.pack("<I", widget)
+        out += stock + struct.pack(f"<{len(widgets)}I", *widgets)
         put(out, WP3_WGT_LITERAL, struct.pack("<I", WP3_WGT_REG), struct.pack("<I", registry))
-        put(out, WP3_WGT_BOUND, struct.pack("<H", 0x2800 | WP3_WGT_COUNT - 1), struct.pack("<H", 0x2800 | WP3_WGT_ID))
+        last = WP3_WGT_ID + len(widgets) - 1
+        put(out, WP3_WGT_BOUND, struct.pack("<H", 0x2800 | WP3_WGT_COUNT - 1), struct.pack("<H", 0x2800 | last))
     if len(out) - WP3_STUB_OFFSET > WP3_STUB_MAX:
         raise ValueError(f"stub and view table take {len(out) - WP3_STUB_OFFSET:#x} bytes; "
                          f"the limit is {WP3_STUB_MAX:#x}")
@@ -740,6 +830,30 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
             put(out, lit, struct.pack("<I", WP3_HEAP_OLD), struct.pack("<I", WP3_HEAP_NEW))
         put(out, WP3_BOOT_CALL, thumb_bl(WP3_BOOT_CALL, WP3_STOCK_HEAP_INIT), thumb_bl(WP3_BOOT_CALL, boot & ~1))
         put(out, WP3_BLE_CALL, thumb_bl(WP3_BLE_CALL, WP3_STOCK_BLE_READ), thumb_bl(WP3_BLE_CALL, ble & ~1))
+    for (site, stock), hook in zip(WP3_GOAL_SITES, goal):
+        put(out, site, struct.pack("<I", stock), struct.pack("<I", hook))
+    if crown is not None:
+        put(out, WP3_CROWN_CALL, WP3_STOCK_CROWN, thumb_bl(WP3_CROWN_CALL, crown & ~1))
+    if editor is not None:
+        for site in WP3_ACCENT_SITES:
+            insn = bytes(out[site - APP_VBASE:site - APP_VBASE + 4])
+            reg = thumb_movw_reg(insn, WP3_STOCK_ACCENT)
+            if reg is None or reg >= len(thunks):
+                raise ValueError(f"unexpected bytes at {site:#x}")
+            put(out, site, insn, thumb_bl(site, thunks[reg] & ~1))
+        put(out, WP3_EDITOR_CALL, thumb_bl(WP3_EDITOR_CALL, WP3_STOCK_SET_COLOR), thumb_bl(WP3_EDITOR_CALL, editor & ~1))
+
+    if notice:
+        ns, request, ds, proc, cards, page, delete, clear, list_close = notice
+        for (site, stock), hook in zip(WP3_NOTICE_CALLS, (ns, request, ds)):
+            put(out, site, thumb_bl(site, stock), thumb_bl(site, hook & ~1))
+        put(out, WP3_NOTICE_PROC_WORD, struct.pack("<I", WP3_NOTICE_PROC), struct.pack("<I", proc))
+        put(out, WP3_NOTICE_LIST_CLOSE_WORD, struct.pack("<I", WP3_NOTICE_LIST_CLOSE), struct.pack("<I", list_close))
+        bls = [(WP3_NOTICE_LIST_CALL, WP3_NOTICE_FOCUS, cards), (WP3_NOTICE_DETAIL_CALL, WP3_NOTICE_FOCUS, page),
+               *((site, WP3_NOTICE_DELETE, delete) for site in WP3_NOTICE_DELETE_CALLS),
+               (WP3_NOTICE_CLEAR_CALL, WP3_NOTICE_CLEAR, clear)]
+        for site, stock, hook in bls:
+            put(out, site, thumb_bl(site, stock), thumb_bl(site, hook & ~1))
 
 
 def add_emoji(out: bytearray, font: bytes) -> None:
@@ -754,13 +868,13 @@ def add_emoji(out: bytearray, font: bytes) -> None:
     out += bytes(-len(out) % 4)
 
 
-def check_wp3_widget(stub: bytes, base: int, widget: int) -> None:
-    """The header's wgt_reg entry: inside the stub, id WP3_WGT_ID, a size class the stock size table has (0..4), and
+def check_wp3_widget(stub: bytes, base: int, widget: int, want: int) -> None:
+    """A wgt_reg entry of the header: inside the stub, id `want`, a size class the stock size table has (0..4), and
     the tap action and the five callbacks Thumb functions inside the stub (card.rs WgtReg)."""
     if not (base <= widget and widget - base + 0x24 <= len(stub)) or widget % 4:
         raise ValueError("bad stub header: widget entry outside the stub")
     wid, size_class, _state, _scene, tap, *callbacks = struct.unpack_from("<BBHII5I", stub, widget - base)
-    if wid != WP3_WGT_ID or size_class > 4:
+    if wid != want or size_class > 4:
         raise ValueError(f"bad stub header: widget id {wid:#x} class {size_class}")
     if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in [tap, *callbacks]):
         raise ValueError("bad stub header: widget callback outside the stub")

@@ -6,12 +6,22 @@
 // and adds a view-table record for the view (src/wp2apps/firmware.py, GUARD_WP3, WP3_APPLIST, add_stub_wp3). Version 3 adds the boot hook
 // (StubRam in the top 4 KiB of the ResFbHeap, which the patch shrinks by that much) and the install channel (ble.rs).
 // Version 4 (stub 32) adds the app widget (card.rs): the patch puts it into a copy of the widget registry and adds the
-// app page views `page_view_base + slot` with the same view proc as the menu view.
+// app page views `page_view_base + slot` with the same view proc as the menu view. Version 7 clears the crown's
+// leftover vertical scroll sum, so a crown click back after a finger scroll is not lost (crown.rs).
+// Version 8 (stub 39) adds the notification hooks (notice.rs): the ANCS Notification Source and Data Source calls,
+// the attribute request and the message popup's proc word, then the message list's card builder and detail page
+// ends, its delete calls and Clear All.
+// Version 9 (stub 40) makes the accent one setting: the stock UI's orange draws in it, and the face editor's color
+// pick makes it follow the face (accent.rs).
+mod accent;
 mod applist;
 mod ble;
 mod card;
+mod crown;
 mod fs;
+mod goal;
 mod menu;
+mod notice;
 
 use core::ffi::c_void;
 use wp2_core::model;
@@ -41,6 +51,30 @@ pub struct Header {
     ble: unsafe extern "C" fn(),
     /// version 4: the app widget's registry entry, id `model::WP3.wgt_free_id` (card.rs)
     widget: &'static card::WgtReg,
+    /// version 5: goal buzz (goal.rs): type 5's create and destroy in the widget type table, and its tap handler
+    goal_create: extern "C" fn(*mut u8) -> i32,
+    goal_destroy: extern "C" fn(*mut u8) -> i32,
+    goal_click: extern "C" fn(*mut u8),
+    /// version 6: the full-size app widget's registry entry, the id after `widget`'s (card.rs)
+    widget_full: &'static card::WgtReg,
+    /// version 7: replaces `strd r2, r1, [r4, #0x34]` in the indev proc's vertical crown branch (crown.rs)
+    crown: unsafe extern "C" fn(),
+    /// version 8 (stub 39, notice.rs): the Notification Source and Data Source calls, the attribute request and the
+    /// message popup's proc
+    notice_ns: extern "C" fn(u32, *const u8) -> u32,
+    notice_request: extern "C" fn(u32, u32),
+    notice_ds: extern "C" fn(u32, *const u8, u32) -> u32,
+    notice_proc: extern "C" fn(u32, u32, u32, *mut u8) -> i32,
+    /// the message list's cards and detail page, delete and Clear All (stage 2)
+    notice_list: extern "C" fn(*mut u8),
+    notice_detail: extern "C" fn(*mut u8),
+    notice_delete: extern "C" fn(u32),
+    notice_clear: extern "C" fn(),
+    notice_list_close: extern "C" fn(*mut u8),
+    /// version 9 (stub 40): the accent thunk per destination register (accent.rs THUNKS), each in place of `movw rN, #0xFA23`
+    accent_thunks: &'static [unsafe extern "C" fn(); 12],
+    /// version 9: replaces `bl set_color` in the face editor's color scroller (accent.rs)
+    editor_color: extern "C" fn(u32, u32) -> i32,
 }
 
 unsafe impl Sync for Header {}
@@ -49,7 +83,7 @@ unsafe impl Sync for Header {}
 #[unsafe(link_section = ".header")]
 pub static HEADER: Header = Header {
     magic: *b"WP3S",
-    version: 4,
+    version: 9,
     wf_boot: wp3_wf_boot,
     wf_saved: wp3_wf_saved,
     power_down: wp3_power_down,
@@ -62,6 +96,22 @@ pub static HEADER: Header = Header {
     boot: wp3_boot,
     ble: ble::wp3_ble_default,
     widget: &card::WIDGET,
+    goal_create: goal::wp3_goal_create,
+    goal_destroy: goal::wp3_goal_destroy,
+    goal_click: goal::wp3_goal_click,
+    widget_full: &card::WIDGET_FULL,
+    crown: crown::wp3_crown_vertical,
+    notice_ns: notice::wp3_notice_ns,
+    notice_request: notice::wp3_notice_request,
+    notice_ds: notice::wp3_notice_ds,
+    notice_proc: notice::wp3_notice_proc,
+    notice_list: notice::wp3_notice_list,
+    notice_detail: notice::wp3_notice_detail,
+    notice_delete: notice::wp3_notice_delete,
+    notice_clear: notice::wp3_notice_clear_all,
+    notice_list_close: notice::wp3_notice_list_close,
+    accent_thunks: &accent::THUNKS,
+    editor_color: accent::wp3_editor_color,
 };
 
 const HEAP_INIT_LO: u32 = model::WP3.stock_heap_init & 0xFFFF;
@@ -114,7 +164,9 @@ pub(crate) fn free(block: *mut u8) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn wp3_wf_boot(para: *mut u8) -> i32 {
-    unsafe { wfguard::boot(&WP3, para, TIMERS) }
+    let rc = unsafe { wfguard::boot(&WP3, para, TIMERS) };
+    accent::load();
+    rc
 }
 
 pub extern "C" fn wp3_wf_saved() -> i32 {
