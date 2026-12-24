@@ -1,6 +1,7 @@
 """bitfont: LVGL's packed glyphs and binary fonts, and Ember's fonts made of the stock's."""
 
 import random
+import re
 import struct
 import unittest
 
@@ -46,6 +47,12 @@ class BitfontTest(unittest.TestCase):
         for path in sorted((paths.ROOT / "fw/fonts").glob("*.font")):
             f = bitfont.parse(path.read_bytes())
             self.assertLessEqual({*range(0x20, 0x7F), *range(0x410, 0x450), 0x401, 0x451, 0x3A9, 0x5D0, 0xE01}, f.glyphs.keys())
+
+    def test_the_apps_clock_fits_on_one_line(self):
+        glyphs = bitfont.parse((paths.ROOT / "fw/fonts/font24.font").read_bytes()).glyphs
+        width = int(re.search(r"LABEL_W: i32 = (\d+)", (paths.ROOT / "fw/wp2-loader/src/status.rs").read_text())[1])
+        times = (f"{h}:{m:02}" for h in range(1, 13) for m in range(60))
+        self.assertLessEqual(max(sum(glyphs[ord(c)].adv for c in t) for t in times), width)
 
     def test_stock_fonts_with_our_letters(self):
         try:

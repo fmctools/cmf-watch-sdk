@@ -19,7 +19,8 @@ const TEXT_ALIGN_CENTER: u32 = 2;
 
 /// Where it sits: centred at the very top of the round panel (the chord there is ~120 px), over every app's title.
 const Y: i32 = 4;
-const LABEL_W: i32 = 72;
+/// the widest time in the stock's font24M is 61 px, in Ember's 77 (tests/test_bitfont.py)
+const LABEL_W: i32 = 80;
 const BAR_W: i32 = 3;
 const BAR_H: i32 = 17;
 const BAR_GAP: i32 = 3;
