@@ -10,11 +10,20 @@ fn use_twelve_hours(api: &Api) -> bool {
 }
 ```
 
-The result affects display only. Timestamps, time zones and elapsed durations are unchanged. The WP2 loader status bar still uses its own formatting.
+The result affects display only. Keep using raw hours (0–23) for calculations and protocol messages.
+The WP2 status bar follows the same preference on its existing half-second refresh. It shows 6:05 or
+18:05 and keeps 12-hour formatting if the preference is unavailable. WP3 has no loader status bar.
+
+The [face-clock](../sdk/examples/face-clock/src/main.rs) and [API demo](../sdk/examples/api-demo/src/main.rs)
+examples check on redraw. They include AM/PM in 12-hour mode and keep their original 24-hour display on
+older loaders. The API demo's `!time` reply always uses raw time. A phone setting change is visible only
+after it reaches the watch. There is no change event or phone request in this API.
 
 ## Compatibility
 
-A standalone lv_submit record [0x27, 0, 0, 0] returns 12 or 24. The loader validates the app buffer before reading the property. No payload, new table entry, ABI bump, phone RPC or firmware stub change is required. Older loaders can reject the record. The SDK returns None for every other result and skips the call below ABI 1.2. Existing apps do not issue this query.
+The [standalone query](abi-1.4.md#hour-format) uses the existing `lv_submit` entry from ABI 1.2.
+The SDK skips the query on older ABIs and returns `None` when a loader rejects it. Existing apps
+do not issue this query. The loader update requires no firmware or stub change.
 
 ## Firmware evidence
 
@@ -29,4 +38,9 @@ Nothing X for Android uses AppConfigProvider.init24Hour (cached preference or Nt
 
 ## Emulator verification
 
-With each model booted in an isolated QEMU instance, load the corresponding relocated release loader in scratch RAM, set a disposable app block and call lv::submit with the standalone record. Change the emulated settings byte through 0, 1, 2, 0. Expected and observed results on both models were 24, 12, -95, 24. This exercises the compiled request handler and native getter. It does not exercise BLE delivery, persistence or a full app launch.
+With each model booted in an isolated QEMU instance, load the corresponding relocated release loader in scratch RAM, set a disposable app block and call lv::submit with the standalone record. Change the emulated settings byte through 0, 1, 2, 0. Expected and observed results on both models were 24, 12, -95, 24. This exercises the compiled request handler and native getter. This check alone does not exercise BLE delivery, persistence or a full app launch.
+
+For a WP2 UI check, install the API demo and face-clock in a disposable emulator. With the demo visible,
+change the emulated settings byte from 0 to 1 and back within a minute. The status bar and the demo
+should both change on their next refresh. A value of 2 should restore the respective fallbacks.
+Run both examples on a loader predating the query to check the same fallback behaviour.

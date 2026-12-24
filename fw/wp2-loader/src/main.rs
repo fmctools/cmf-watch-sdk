@@ -33,6 +33,7 @@ mod media;
 mod memory;
 #[cfg(target_os = "none")]
 mod music;
+mod clock;
 mod menu;
 #[cfg(target_os = "none")]
 mod motion;
