@@ -118,7 +118,7 @@ pub const E_NOMEM: i32 = -12;
 
 // /NAND:A..K are read-only mounts; /NAND: is the writable FAT (docs/recon.md)
 pub const DIR: &[u8] = b"/NAND:/wp2apps\0";
-// the app slots' files on Ember once /NAND2: is mounted; the loader, shell and settings stay in DIR
+// the app slots' files on Ember and Cinder once /NAND2: is mounted; the loader, shell and settings stay in DIR
 pub const DIR2: &[u8] = b"/NAND2:/wp2apps\0";
 /// StubRam::volume: /NAND2: is mounted and no app slot's file is left on /NAND:
 pub const VOLUME_MOUNTED: u8 = 2;

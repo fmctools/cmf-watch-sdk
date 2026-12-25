@@ -2,8 +2,9 @@
 NAND carries the stock res_e (the Exercise videos): the stub must leave it alone. With a res_e as Ember's OTA writes it
 (here only the App Loader in it) the next boot makes the volume, moves the installed apps there and replaces the older
 loader; new installs follow and the apps start from it. Needs target/ember/app-wp2.bin and target/loader.wp2app
-(scripts/build-fw ember), target/hello.wp2app and target/vibration-lab.wp2app (scripts/build-app)."""
+(scripts/build-fw ember; WP2_NAND2_FW=cinder runs it on Cinder), target/hello.wp2app and target/vibration-lab.wp2app (scripts/build-app)."""
 import json
+import os
 import struct
 import unittest
 from contextlib import contextmanager
@@ -23,6 +24,7 @@ FS_UNLINK = 0x1010764D
 S_SD = 0x1022D2EB  # "SD": a disk name no disk takes on the WP2
 UI = b"ui_s"
 TARGET = paths.ROOT / "target"
+FW = os.environ.get("WP2_NAND2_FW", "ember")
 
 
 def volume(port) -> str:
@@ -75,7 +77,7 @@ def reset(emu):
 def with_apps(name, apps):
     """Ember on the stock res_e with an App Loader of version 1 and `apps`, then res_e as its OTA leaves it (before the
     reset that makes the volume); yields (emu, hci port)."""
-    nor = firmware.stage_nor(paired_nor(), (TARGET / "ember/app-wp2.bin").read_bytes())
+    nor = firmware.stage_nor(paired_nor(), (TARGET / FW / "app-wp2.bin").read_bytes())
     with netsim() as port, harness.Emu(name, nor=nor, hci_port=port) as emu:
         emu.wait_uart("launcher enter", 60)
         emu.keep_awake()
@@ -94,7 +96,7 @@ def with_apps(name, apps):
 
 def cut(emu, *stop):
     """Resets, lets the boot get into the move's first copy, then to the breakpoint `stop` sets, and resets there."""
-    copy = harness.symbol(paths.ROOT / "fw/target/thumbv7em-none-eabi/release/ember-wp2-stub", "nand2::copy")
+    copy = harness.symbol(paths.ROOT / "fw/target/thumbv7em-none-eabi/release" / f"{FW}-wp2-stub", "nand2::copy")
     out = emu.gdb("monitor system_reset", f"tbreak *{copy:#x}", "continue", *stop, "continue", 'printf "cut at %x\\n", $pc',
                   "monitor system_reset")
     assert "cut at 10107" in out, out

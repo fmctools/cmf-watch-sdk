@@ -106,10 +106,8 @@ jobs:
           stub=$(grep -oP 'STUB_VERSION: u32 = \K\d+' fw/wp2-core/src/layout.rs)
           uv run --locked wp2apps ota-image --app target/app-wp2.bin --output target/fw-wp2.bin --version-code $((0x10000 + stub))
           if [ "$MODEL" = cinder ] || [ "$MODEL" = all ]; then
-            scripts/build-fw cinder
-            # --empty-res-e: firmwares/cinder/firmware.toml empty_res_e (the Exercise videos go)
-            uv run --locked wp2apps ota-image --app target/cinder/app-wp2.bin --output target/fw-cinder.bin \
-              --version-code $((0x10000 + stub)) --empty-res-e
+            scripts/build-fw cinder --ota --version-code $((0x10000 + stub))  # with its own res_e: the App Loader
+            mv target/cinder/fw-wp2.bin target/fw-cinder.bin
           fi
           if [ "$MODEL" = ember ]; then
             scripts/build-fw ember --ota --version-code $((0x10000 + stub))  # with its own res_e: the fonts
