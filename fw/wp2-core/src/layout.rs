@@ -85,7 +85,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      it until the install ends (fw/wp2-stub/src/update.rs); the Watch 3 Pro stub is unchanged
 // 39 = both: 37 was Ember's alone, 38 every other firmware's without `volume`
 // 40 = Cinder and Ember: Blood Oxygen, Active Score, Sleep and Stress are back
-pub const STUB_VERSION: u32 = 40;
+// 41 = Ember on the Watch 3 Pro (firmwares/ember/wp3-stub, header version 0x10); the other stubs are as in 40
+pub const STUB_VERSION: u32 = 41;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {
@@ -448,11 +449,13 @@ mod tests {
         assert_eq!(offset_of!(StubRam, alarms), 0xC4C);
         // stub 33, read by tests/test_cinder_dots_e2e.py
         assert_eq!((offset_of!(StubRam, dots), offset_of!(StubRam, dots_block)), (0xD00, 0xD14));
+        // read by tests/test_ember_wp3_e2e.py
+        assert_eq!(offset_of!(StubRam, accent_choice), 0xD4D);
         // stub 38, read by tests/test_face_update_e2e.py
         assert_eq!(offset_of!(StubRam, update_at), 0xD54);
         // the loaders since stub 37 read it here
         assert_eq!(offset_of!(StubRam, volume), 0xD50);
-        assert_eq!([36, 37, 38, 39, 40].map(has_volume), [false, true, false, true, true]);
+        assert_eq!([36, 37, 38, 39, 41].map(has_volume), [false, true, false, true, true]);
         assert!(size_of::<StubRam>() <= 0xE00);
     }
 

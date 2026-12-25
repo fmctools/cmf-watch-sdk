@@ -49,3 +49,8 @@ fonts = "fw/fonts"
 res_e = { "L.pkg" = "target/loader.wp2app" }
 # the rest of res_e, past 16 MB, is /NAND2:, a 48 MB FAT volume for the apps. The stub makes it at the first boot
 nand2 = true
+
+# The Watch 3 Pro: the same quick settings, scroll bar, page dots and accent on the FMC stub. Its stock apps, fonts and
+# resources stay (docs/firmwares.md "Ember").
+[wp3]
+stub = "ember-wp3-stub"  # firmwares/ember/wp3-stub

@@ -1651,3 +1651,32 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 | Transitions | style property `0x67` = `{u16 *props (0 ends it), user_data, path_cb, time, delay}` works on states; `lv_obj_get_style_prop(obj, part, prop) 0x101C6E07`; clip corner is `0x17` and cuts children | high (emulator) |
 | Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
 | Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |
+
+## Watch 3 Pro: Ember (jx402_08 1.0.1.77, stub header 0x10)
+
+The same four features as on the Watch Pro 2, re-derived by matching functions and proven in the emulator
+(tests/test_ember_wp3_e2e.py). Every address the shared code uses is in `firmwares/ember/wp3-stub/src/stock.rs`, every
+patched site in `src/wp2apps/firmware.py` (`WP3_POST_CALLS`, `WP3_GESTURE_SCROLL`, `WP3_SCROLL_BAR`, `WP3_ACCENT_*`).
+
+- Control centre: view 1, presenter `0x1005A471`, descriptor `0x10217E30`, tile callback `0x1005A70D`; the presenter all
+  views share is `0x100CFDB8`. View ids 0x43, 0x44, 0x86 and 0x98 are the Watch Pro 2's.
+- Properties: do not disturb 9, battery 0x0A, brightness 0x1A, phone link 0x34, always-on display 0x74, raise to wake 0x7E,
+  power saving 0x68 (setter `0x100DBB2D`, getter `0x100DBB91`; its question is view 0x98 with argument 10, the stock's
+  switch `0x101CFFB0`; while on, view 169 is all there is). 0xC4 is the sleep mode (0xD0 by hand, 0xD2 by schedule,
+  question argument 0x13, `0x101C9148`), not power saving.
+- A focused view draws nothing until its first update message: 0xB, `0x101F8A0A(view)`. The stock's views send it
+  themselves; ours has to.
+- Pages are dragged on `displayworkq` (gesture table `0x10232E8C`: begin `0x1019D185`, scroll `0x101F93F7`, end
+  `0x1019CFD5`), where `gui_malloc` asserts. So the dots' timer cannot be made there: the scroll hook sends view 1 a message
+  (`0x101959F8(view, msg, data, 0)`; the dispatcher `0x101A132C` hands any message to the view's proc), and it is made on
+  `ui_service`.
+- Structures: LVGL object fields from 0x14 on are 4 further than on the Watch Pro 2. Scroll bar: timer 0x58, list 0x5C,
+  page 0x60, total 0x64, width 0x70, flags 0x78. Layer 0x20 bytes; graphic buffer 0x24 `{pixels 0, format 4, w 8, h 0xA,
+  stride 0xC, bpp 0xE, usage 0xF, refs 0x1C}`. View manager `0x3805CFB4` (focused +0x44, flags +0x62, mutex +0x6C), view
+  flags +0x14, dirty +0x15. View cache `0x3805CE4C`. Pictures list `0x3805CC94`.
+- Layers are posted from `0x101A299A`, `0x101A37A8` and `0x101A389E`.
+- `bt_watch.res`: switch on 626 and 995, off 627, empty circle 934; the ticked circle 933 is orange in the stock already.
+- Orange that does not pass the hooked setters and stays: `0x100CF89C` (four), `0x101C6C50` (two), `0x1006AB46`,
+  `0x1014492C`, `0x10040A88`.
+- Stacks at their lowest in the emulator: `displayworkq` 272 bytes free, the same as without Ember; `lvglworkq` 452
+  (580 without).

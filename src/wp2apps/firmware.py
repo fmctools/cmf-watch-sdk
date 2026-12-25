@@ -176,7 +176,7 @@ WP3_STUB_OFFSET = 0x2BD280
 # stub, the copied view table and the copied widget registry (firmwares/fmc/wp3-stub/link.ld). The 3 Pro's fw0_sys
 # partition is 0x34B000 bytes as on the Watch Pro 2 (cmf.arnv.dev's NOR table: 0x24000..0x36F000, then a reserved
 # 0x64000), so 0x8DD80 bytes follow the stock app.bin; check_acth checks the whole image against NOR_APP_SIZE
-WP3_STUB_MAX = 0x10000
+WP3_STUB_MAX = 0x20000
 WP3_STUB_HEADER = struct.Struct("<4sI5I")
 # header version 2 (firmwares/fmc/wp3-stub): the guard's hooks, the app list's List and Grid update handlers, the view proc
 # and the view name of the stub's view WP3_VIEW_ID
@@ -186,7 +186,22 @@ WP3_STUB_HEADER_V3 = struct.Struct("<4sI11I")
 # version 4 adds the app widget's wgt_reg entry (firmwares/fmc/wp3-stub card.rs): a copy of the stock registry with it
 # as WP3_WGT_ID, and the app page views WP3_PAGE_VIEWS with the view proc
 WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
-WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4}
+# version 0x10 is Ember's (firmwares/ember/wp3-stub main.rs): version 4, then its own five: view 1's proc, the
+# composer's post, the gesture table's scroll callback, the scroll bar's table (4) and the accent's (4 and the face colors)
+WP3_STUB_HEADER_EMBER = struct.Struct("<4sI17I")
+WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
+               0x10: WP3_STUB_HEADER_EMBER}
+# Ember's sites (docs/recon.md "Watch 3 Pro: Ember"), as CTRL_*, POST_CALL, SCROLL_BAR and ACCENT_* on the Watch Pro 2
+WP3_CTRL_VIEW, WP3_CTRL_PRESENTER = 1, 0x1005A471
+WP3_POST_CALLS, WP3_STOCK_POST = (0x101A299A, 0x101A37A8, 0x101A389E), 0x1010689C
+WP3_GESTURE_SCROLL = (0x10232E90, 0x101F93F7)
+WP3_SCROLL_BAR = ((0x10220098, 0x100D1721), (0x100D1864, 0x101D1EBB), (0x100D1868, 0x101D1FD9), (0x100D17E8, 0x101D1E17))
+WP3_ACCENT_OBJ = tuple((at, 0x101E609C) for at in (0x101E64C0, 0x101E64EA, 0x101E6514, 0x101E6548, 0x101E6586,
+                                                   0x101E65BA, 0x101E6616, 0x101E664A))
+WP3_ACCENT_STYLE = ((0x101EBC90, 0x10148E04),)
+WP3_ACCENT_SERIES = tuple((at, 0x10144748) for at in (0x1005D188, 0x10075DD0, 0x1009AF12))
+WP3_ACCENT_PICTURE = ((0x1019BE4E, 0x101DC6DC),)
+WP3_ACCENT_FACES = (0x100D2C84, 0x10235316)
 # model.rs wgt_reg, wgt_free_id, wgt_reg_literal, wgt_reg_bound: 24 stock entries, read only by the lookup
 # 0x1009498C (`cmp r0, #0x17` there, the table's literal at 0x1009499C), which only the card layout calls
 WP3_WGT_REG, WP3_WGT_COUNT = 0x1021BEA0, 24
@@ -771,7 +786,7 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
     if magic != b"WP3S" or version not in WP3_HEADERS or len(stub) < WP3_HEADERS[version].size:
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
-    widget = None
+    widget, ember = None, ()
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -780,6 +795,16 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
         if version >= 4:
             widget = fields[11]
     base = APP_VBASE + WP3_STUB_OFFSET
+    if version == 0x10:
+        ember = fields[12:]
+        for at, size in zip(ember[3:], (16, 20)):
+            if at % 4 or not base <= at <= base + len(stub) - size:
+                raise ValueError("bad stub header")
+        scroll_bar = struct.unpack_from("<4I", stub, ember[3] - base)
+        *accent, faces = struct.unpack_from("<5I", stub, ember[4] - base)
+        if faces % 2 or not base <= faces <= base + len(stub) - 14:
+            raise ValueError("bad stub header")
+        code += (*ember[:3], *scroll_bar, *accent)
     if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in code):
         raise ValueError("bad stub header")
     if view_name is not None and not base <= view_name < base + len(stub):
@@ -828,6 +853,20 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
             put(out, lit, struct.pack("<I", WP3_HEAP_OLD), struct.pack("<I", WP3_HEAP_NEW))
         put(out, WP3_BOOT_CALL, thumb_bl(WP3_BOOT_CALL, WP3_STOCK_HEAP_INIT), thumb_bl(WP3_BOOT_CALL, boot & ~1))
         put(out, WP3_BLE_CALL, thumb_bl(WP3_BLE_CALL, WP3_STOCK_BLE_READ), thumb_bl(WP3_BLE_CALL, ble & ~1))
+    if ember:
+        shade, post, scroll = ember[:3]
+        at = next(at for at in range(table, view_end, WP3_VIEW_RECORD.size)
+                  if WP3_VIEW_RECORD.unpack_from(out, at - APP_VBASE)[3] == WP3_CTRL_VIEW)
+        put(out, at + 4, struct.pack("<2I", 0, WP3_CTRL_PRESENTER), struct.pack("<2I", shade, 0))
+        for at in WP3_POST_CALLS:
+            put(out, at, thumb_bl(at, WP3_STOCK_POST), thumb_bl(at, post & ~1))
+        for (at, stock), hook in zip((WP3_GESTURE_SCROLL, *WP3_SCROLL_BAR, WP3_ACCENT_FACES),
+                                     (scroll, *scroll_bar, faces)):
+            put(out, at, struct.pack("<I", stock), struct.pack("<I", hook))
+        for sites, jump, hook in zip((WP3_ACCENT_OBJ, WP3_ACCENT_STYLE, WP3_ACCENT_SERIES, WP3_ACCENT_PICTURE),
+                                     (thumb_b_w, thumb_b_w, thumb_bl, thumb_bl), accent):
+            for at, stock in sites:
+                put(out, at, jump(at, stock), jump(at, hook & ~1))
 
 
 def add_emoji(out: bytearray, font: bytes) -> None:

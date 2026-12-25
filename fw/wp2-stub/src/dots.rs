@@ -11,49 +11,15 @@
 use core::ffi::c_void;
 use core::mem::transmute;
 use wp2_core::dots::{self, Px, MAX, W};
-use wp2_core::heap::{self, RES};
-use wp2_core::layout::{stub_ram, StubRam};
-use wp2_core::load::sync_psram;
-use wp2_core::stock::{LV_TIMER_CREATE, LV_TIMER_DEL, SYS_CLOCK_TICK_GET};
+use wp2_core::layout::StubRam;
 
-/// ui_layer_t of this build; areas are x1, y1, x2, y2, both ends in.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Layer {
-    /// graphic_buffer_t, 0 = `color`
-    buf: u32,
-    color: u32,
-    crop: [i16; 4],
-    frame: [i16; 4],
-    blending: u8,
-    _pad: [u8; 2],
-    /// 0: the composer holds a reference to `buf` until the frame is out
-    resident: u8,
-    cleanup: u32,
-    data: u32,
-}
-const _: () = assert!(core::mem::size_of::<Layer>() == 0x24);
+use crate::stock::*;
 
-const NONE: Layer =
-    Layer { buf: 0, color: 0, crop: [0; 4], frame: [0; 4], blending: 0, _pad: [0; 2], resident: 0, cleanup: 0, data: 0 };
 const LAYERS: usize = 3;
-
-const POST: usize = 0x1010_184D; // display_composer_post(layers, count, flags)
-const BUF_INIT: usize = 0x101D_78FD; // graphic_buffer_init(buf, w, h, format, usage, stride px, pixels)
-const LOCK: usize = 0x101B_E219; // os_mutex_lock(mutex, ms)
-const UNLOCK: usize = 0x1019_9DF5;
-const JOIN: usize = 0x101B_EC29; // ui_region_merge(to, a, b)
-/// view_cache: +0 its descriptor (0: none is up), which has u8 pages at +2 and their view ids (u16) at +4
-const CACHE: u32 = 0x3804_398C;
-/// the view manager: +0 list head (drawn on top), +0x10 the dirty area, +0x44 the focused view, +0x5E bit 0 = post,
-/// +0x64 its mutex
-const VIEWS: u32 = 0x3804_39B4;
 const CLOCK_VIEW: u16 = 0x10;
 
 const RGB565: u32 = 0x20;
 const USAGE: u32 = 0x1F; // as the stock's own graphic_buffer_create calls
-const BUF_SIZE: usize = 0x20;
-const REFS: usize = 0x1C;
 /// the block: two graphic buffers, their pixels, the mask
 const HEAD: usize = 2 * BUF_SIZE;
 const TICK_MS: u32 = 33;
@@ -87,8 +53,8 @@ fn pages() -> Option<(i32, i32)> {
         let area: [i16; 4] = rd(v + 8);
         let (x, y) = (i32::from(area[0]), i32::from(area[1]));
         // not hidden, paused or on its way out, and on the screen
-        if rd::<u8>(v + 0x10) & 0x85 == 0 && x.abs() < W && y.abs() < W {
-            let id: u16 = rd(rd::<u32>(v + 4) + 0x10);
+        if rd::<u8>(v + VIEW_FLAGS) & 0x85 == 0 && x.abs() < W && y.abs() < W {
+            let id: u16 = rd(rd::<u32>(v + 4) + VIEW_ID);
             let i = (0..n).find(|&i| rd::<u16>(ids + 2 * i as u32) == id)?;
             return Some((n, (i * W - x).rem_euclid(n * W)));
         }
@@ -97,7 +63,7 @@ fn pages() -> Option<(i32, i32)> {
     None
 }
 
-/// Replaces `bl display_composer_post` at 0x1018D0BE. Nothing of ours but this frame is on the stack below the stock's.
+/// Replaces `bl display_composer_post` (docs/recon.md "Page dots"). Nothing of ours but this frame is on the stack below the stock's.
 pub extern "C" fn wp2_post(layers: *mut Layer, count: u32, flags: u32) -> i32 {
     let more = u32::from(with_dots(layers, count));
     // the stock fills its array of 3 from the end, so there is room before `layers`
@@ -156,7 +122,7 @@ pub fn prepare() {
     if ram.dots_block != 0 && i32::from(ram.dots_n) != n && !release(ram) {
         return; // the card list changed while they showed: the composer still has the old ones
     }
-    if ram.dots_timer == 0 {
+    if ram.dots_timer <= ASKED {
         ram.dots_timer = stock!(LV_TIMER_CREATE, fn(extern "C" fn(*mut u8), u32, *mut c_void) -> *mut u8)(
             tick,
             TICK_MS,
@@ -169,7 +135,7 @@ pub fn prepare() {
     if ram.dots_block == 0 {
         let (_, _, w, h) = dots::area(n);
         let len = (w * h) as usize;
-        let block = heap::alloc(RES, (HEAD + len * (2 * 2 + 2)) as u32, 0x40);
+        let block = alloc((HEAD + len * (2 * 2 + 2)) as u32);
         if block.is_null() {
             return;
         }
@@ -190,6 +156,29 @@ pub fn prepare() {
     }
 }
 
+/// `dots_timer` from `ask` until `prepare` ran
+const ASKED: u32 = 1;
+
+/// `prepare` for a stock that moves the pages on its display thread, where LVGL and the heaps are out of bounds (the
+/// Watch 3 Pro): `send` has it called on ui_service, once per show.
+pub fn ask(send: fn() -> bool) {
+    let ram = stub_ram();
+    if ram.dots_timer == 0 && pages().is_some_and(|p| p.1 % W != 0) {
+        ram.dots_timer = ASKED; // first: `send` may let ui_service run
+        if !send() {
+            ram.dots_timer = 0;
+        }
+    }
+}
+
+/// What `send` sent will not arrive.
+pub fn unask() {
+    let ram = stub_ram();
+    if ram.dots_timer == ASKED {
+        ram.dots_timer = 0;
+    }
+}
+
 /// Only our own reference is left on buffer `i`: no frame of the composer's queue shows it.
 fn idle(ram: &StubRam, i: u32) -> bool {
     rd::<u32>(ram.dots_block + i * BUF_SIZE as u32 + REFS as u32) == 1
@@ -201,15 +190,15 @@ fn release(ram: &mut StubRam) -> bool {
         // a post may take a buffer between the look and the 0
         unsafe { core::arch::asm!("cpsid i") };
         let block = ram.dots_block;
-        let free = idle(ram, 0) && idle(ram, 1);
-        if free {
+        let idle = idle(ram, 0) && idle(ram, 1);
+        if idle {
             ram.dots_block = 0;
         }
         unsafe { core::arch::asm!("cpsie i") };
-        if !free {
+        if !idle {
             return false;
         }
-        unsafe { heap::free(RES, block as *mut u8) };
+        free(block as *mut u8);
     }
     true
 }
@@ -234,10 +223,10 @@ fn draw(ram: &mut StubRam, under: &[Layer], pos: i32) -> Option<Layer> {
         if l.buf == 0 {
             continue; // the stock's black behind a view
         }
-        if l.blending != 0 || rd::<u8>(l.buf + 6) != 16 {
+        if l.blending != 0 || rd::<u8>(l.buf + BUF_BPP) != 16 {
             return None; // a see-through view (a popup): not over it
         }
-        let (stride, src) = (i32::from(rd::<u16>(l.buf + 4)), rd::<u32>(l.buf + 0xC));
+        let (stride, src) = (i32::from(rd::<u16>(l.buf + BUF_STRIDE)), rd::<u32>(l.buf + BUF_PIXELS));
         let (f, c) = (l.frame.map(i32::from), l.crop.map(i32::from));
         let (a, z) = (f[0].max(clip[0]), f[2].min(clip[2]));
         if a > z {
@@ -261,21 +250,21 @@ fn draw(ram: &mut StubRam, under: &[Layer], pos: i32) -> Option<Layer> {
     })
 }
 
-/// Asks the view manager for a frame of the dots' area, as view_set_drag_pos (0x1018BB04) asks for a moved view's.
+/// Asks the view manager for a frame of the dots' area, as view_set_drag_pos asks for a moved view's.
 fn repaint(n: u8) {
     let view: u32 = rd(VIEWS + 0x44);
     // laid out, not hidden or paused
-    if view == 0 || rd::<u8>(view + 0x10) & 0xD != 8 {
+    if view == 0 || rd::<u8>(view + VIEW_FLAGS) & 0xD != 8 {
         return;
     }
     let (x, y, w, h) = dots::area(i32::from(n));
     let area = [x as i16, y as i16, (x + w - 1) as i16, (y + h - 1) as i16];
     let or1 = |a: u32| unsafe { (a as *mut u8).write_volatile(rd::<u8>(a) | 1) };
-    stock!(LOCK, fn(u32, i32) -> i32)(VIEWS + 0x64, -1);
+    stock!(LOCK, fn(u32, i32) -> i32)(VIEWS + VIEWS_LOCK, -1);
     stock!(JOIN, fn(u32, u32, *const i16) -> ())(VIEWS + 0x10, VIEWS + 0x10, area.as_ptr());
-    or1(view + 0x11);
-    or1(VIEWS + 0x5E);
-    stock!(UNLOCK, fn(u32) -> i32)(VIEWS + 0x64);
+    or1(view + VIEW_FLAGS + 1);
+    or1(VIEWS + VIEWS_POST);
+    stock!(UNLOCK, fn(u32) -> i32)(VIEWS + VIEWS_LOCK);
 }
 
 /// The fade's frames, then everything goes.

@@ -6,21 +6,8 @@
 
 use core::mem::transmute;
 use wp2_core::accent::{self, Effective, Face, Saved};
-use wp2_core::fs;
-use wp2_core::layout::stub_ram;
-use wp2_core::stock::LV_OBJ_SET_LOCAL_STYLE_PROP;
 
-const STYLE_SET_PROP: usize = 0x1013_B0A5; // lv_style_set_prop_internal(style, prop, value)
-const CHART_ADD_SERIES: usize = 0x1013_6129; // lv_chart_add_series(chart, color, axis)
-const CACHE_CLEAN: usize = 0x101B_EE01; // (address, size)
-/// WfmPara, the face list (wp2_core::wfguard WP2)
-const FACES: usize = 0x3801_AE50;
-/// the decoded pictures, newest first: words 1 its place in the file, 6 bytes a pixel, 8 the pixels, 15 the next one (0x101878E4)
-const PICTURES: usize = 0x3804_37D8;
-
-/// what is on in a stock list, all white: the switch (two copies) and the ticked circle (three), by their place in
-/// bt_watch.res from 1
-const ON: [u32; 5] = [610, 1564, 336, 593, 612];
+use crate::stock::*;
 
 /// The four hooks and the face colors, in the order src/wp2apps/firmware.py reads them.
 #[repr(C)]
@@ -29,23 +16,18 @@ pub struct Hooks {
     style: extern "C" fn(*mut u8, u32, u32),
     series: extern "C" fn(*mut u8, u32, u32) -> *mut u8,
     picture: extern "C" fn(*mut u8, u32),
-    /// in place of the stock's table of the ten face colors
-    faces: &'static [u16; 10],
+    /// in place of the stock's table of the face colors
+    faces: &'static [u16; FACE_COLORS],
 }
-static FACES_SOFT: [u16; 10] = accent::FACE_SOFT;
+static FACES_SOFT: [u16; FACE_COLORS] = SOFT_FACES;
 pub static HOOKS: Hooks = Hooks { obj, style, series, picture, faces: &FACES_SOFT };
 
 /// Reads the setting from NAND. On ui_service only: the hooks also run on the thread that loads pictures, whose 1256
 /// bytes of stack have no room for a file.
 pub fn load() {
     let ram = stub_ram();
-    let mut f: fs::File = [0; 0x2C];
     let mut raw = [0u8; accent::SETTING_BYTES + 1];
-    let mut n = 0;
-    if fs::open(&mut f, accent::SETTING_PATH, fs::READ) >= 0 {
-        n = fs::read(&mut f, &mut raw).max(0) as usize;
-        fs::close(&mut f);
-    }
+    let n = read_file(accent::SETTING_PATH, &mut raw);
     let saved = accent::decode_setting(&raw[..n]);
     ram.accent_choice = saved.choice;
     ram.accent_custom = saved.custom.unwrap_or(0);
@@ -57,7 +39,7 @@ pub fn system() -> (u16, u16) {
     let ram = stub_ram();
     let face = Face::parse(unsafe { core::slice::from_raw_parts(FACES as *const u8, accent::PARA_SIZE) });
     let saved = Saved { choice: ram.accent_choice, custom: Some(ram.accent_custom) };
-    accent::soft(Effective::new(saved, 0, face.as_ref()).rgb)
+    accent::soft(Effective::new(saved, MODEL, face.as_ref()).rgb)
 }
 
 fn ours(color: u32) -> u32 {

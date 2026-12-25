@@ -169,8 +169,14 @@ the stock LVGL, without figOS's own renderer. Three hooks of header version 19, 
   accent in place of the face's own red frame, a circle or a rectangle as that frame is (`fw/wp2-core/src/dashes.rs`,
   docs/recon.md "Face slots").
 
+On the Watch 3 Pro (`wp3-stub`, stub header 0x10) it is FMC's Watch 3 Pro stub plus the quick settings, the accent, the
+scroll bar and the page dots, out of the same sources as on the Watch Pro 2: `fw/wp2-stub/src/{shade,accent,scrollbar,dots}.rs`
+take everything that differs between the watches from the stub's own `stock.rs`. It keeps the stock's fonts, apps, open
+animation and resource partitions. Findings: docs/recon.md "Watch 3 Pro: Ember"; e2e: tests/test_ember_wp3_e2e.py.
+
 Release: as Cinder's, with the model `ember`, the variable `FMC_LIVE_PATCHED_EMBER` and tags `ember-stub-vN`, but by hand
-only: neither a push nor the model `all` drafts it. Findings: docs/recon.md "Quick
+only: neither a push nor the model `all` drafts it. The Watch 3 Pro's is the model `ember-wp3`
+(`FMC_LIVE_PATCHED_EMBER_WP3`, `ember-wp3-stub-vN`; the App Loader is the wp3 one). Findings: docs/recon.md "Quick
 settings"; e2e: tests/test_ember_e2e.py.
 
 ## Page dots (Cinder)

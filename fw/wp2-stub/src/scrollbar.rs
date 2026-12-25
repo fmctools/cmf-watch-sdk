@@ -4,24 +4,12 @@
 //! points its class's event callback, its two scroll callbacks and that timer's here.
 
 use core::mem::transmute;
-use wp2_core::heap::{self, RES};
-use wp2_core::load::sync_psram;
 use wp2_core::scrollbar::{self, Pieces, BYTES, H, LEFT, TOP, W};
-use wp2_core::stock::*;
 
 use crate::shade::animate;
+use crate::stock::*;
 
 type Obj = *mut u8;
-
-const EVENT: usize = 0x100D_9235; // the class's event callback: lv_arc's
-const SCROLL_V: usize = 0x101B_62B3; // the bar as the callback of its list's SCROLL_BEGIN, SCROLL_END and SCROLL
-const SCROLL_H: usize = 0x101B_63A3;
-const HIDE: usize = 0x101B_6291; // the timer's: adds HIDDEN
-const EVENT_DRAW_CTX: usize = 0x1012_5DA9;
-const GET_SCROLL_DIR: usize = 0x101C_64DD;
-const GET_SCROLL_X: usize = 0x1012_AF4D;
-const IMG_DSC_INIT: usize = 0x101C_7B97;
-const DRAW_IMG: usize = 0x1012_DA91; // (ctx, dsc, area, lv_img_dsc_t)
 
 const SCROLL_BEGIN: u32 = 9;
 const DRAW_MAIN: u32 = 0x15;
@@ -30,11 +18,11 @@ const HIDDEN: u32 = 1;
 const VERTICAL: u32 = 0xC;
 
 // the widget, in words: its list, the list's height, that of all it holds (both from SCROLL_BEGIN on); the stock leaves
-// word 0x64 alone, our `State` is there
-const LIST: usize = 0x58 / 4;
-const PAGE: usize = 0x5C / 4;
-const TOTAL: usize = 0x60 / 4;
-const STATE: usize = 0x64 / 4;
+// the next word alone, our `State` is there
+const LIST: usize = BAR_LIST / 4;
+const PAGE: usize = LIST + 1;
+const TOTAL: usize = LIST + 2;
+const STATE: usize = LIST + 3;
 
 // figOS's neutral scheme: track, timeText
 const TRACK: u16 = 0x3186; // #303030
@@ -85,7 +73,7 @@ fn get(bar: Obj, word: usize) -> i32 {
 
 /// The middle of the bar: the screen's, the stock centres it.
 fn middle(bar: Obj) -> [i32; 2] {
-    let c = |i: usize| get(bar, 0x14 / 4 + i);
+    let c = |i: usize| get(bar, OBJ_COORDS / 4 + i);
     [(c(0) + c(2) + 1) / 2, (c(1) + c(3) + 1) / 2]
 }
 
@@ -106,10 +94,10 @@ extern "C" fn event(class: *const u8, e: *mut u8) {
         }
         return;
     }
-    stock!(EVENT, fn(*const u8, *mut u8))(class, e);
+    stock!(BAR_EVENT, fn(*const u8, *mut u8))(class, e);
     if code == DELETE {
         let s = unsafe { (bar as *mut *mut u8).add(STATE).replace(core::ptr::null_mut()) };
-        unsafe { heap::free(RES, s) };
+        free(s);
     }
 }
 
@@ -149,7 +137,7 @@ fn area(bar: Obj) -> [i32; 4] {
 /// The bar's pictures, None without the memory: it does not show then.
 fn prepare(bar: Obj) -> Option<&'static mut State> {
     if state(bar).is_none() {
-        let s = heap::alloc(RES, size_of::<State>() as u32, 64) as *mut State;
+        let s = alloc(size_of::<State>() as u32) as *mut State;
         if s.is_null() {
             return None;
         }
@@ -169,11 +157,11 @@ fn prepare(bar: Obj) -> Option<&'static mut State> {
 }
 
 extern "C" fn scroll_v(e: *mut u8) {
-    scrolled(e, SCROLL_V)
+    scrolled(e, BAR_SCROLL_V)
 }
 
 extern "C" fn scroll_h(e: *mut u8) {
-    scrolled(e, SCROLL_H)
+    scrolled(e, BAR_SCROLL_H)
 }
 
 fn scrolled(e: *mut u8, then: usize) {
@@ -190,7 +178,7 @@ fn scrolled(e: *mut u8, then: usize) {
 extern "C" fn hide(timer: *const u32) {
     let bar = unsafe { *timer.add(3) } as Obj;
     if bar.is_null() || opa(bar) == 0 {
-        return stock!(HIDE, fn(*const u32))(timer);
+        return stock!(BAR_HIDE, fn(*const u32))(timer);
     }
     animate(bar, set_opa, opa(bar), 0);
 }

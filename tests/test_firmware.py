@@ -919,6 +919,41 @@ class FirmwareTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected bytes"):
             firmware.add_stub_wp3(stale, stub)
 
+    @skipUnless(STOCK_WP3 is not None, "needs the stock jx402_08 1.0.1.77 app.bin (or WP3_STOCK_APP)")
+    def test_wp3_ember_sites(self):
+        base, v4 = 0x102BD280, wp3_stub_v4(size=0x200)
+        widget = bytearray(v4)
+        hook = lambda i: 0x102BD2E1 + 2 * i  # shade, post, scroll; the bar's four; the accent's four
+        tables = 0x180  # {scroll bar} {accent, faces} colors
+        stub = bytearray(widget)
+        struct.pack_into("<I", stub, 4, 0x10)
+        entry = struct.unpack_from("<13I", v4, 8)[11]
+        stub[0x140:0x180] = v4[entry - base:entry - base + 0x40]
+        struct.pack_into("<I", stub, 8 + 4 * 11, base + 0x140)
+        struct.pack_into("<5I", stub, 8 + 4 * 12, hook(0), hook(1), hook(2), base + tables, base + tables + 16)
+        struct.pack_into("<9I", stub, tables, *map(hook, range(3, 11)), base + tables + 36)
+        out = firmware.patch_wp3(STOCK_WP3, bytes(stub))
+        plain = firmware.patch_wp3(STOCK_WP3, bytes(v4))
+        word = lambda at: struct.unpack_from("<I", out, at - 0x10000000)[0]
+        self.assertEqual(word(firmware.WP3_GESTURE_SCROLL[0]), hook(2))
+        self.assertEqual([word(at) for at, _ in firmware.WP3_SCROLL_BAR], [hook(i) for i in range(3, 7)])
+        self.assertEqual(word(firmware.WP3_ACCENT_FACES[0]), base + tables + 36)
+        for at in firmware.WP3_POST_CALLS:
+            self.assertEqual(out[at - 0x10000000:][:4], firmware.thumb_bl(at, hook(1) & ~1))
+        table = word(firmware.WP3_VIEW_START_LITERALS[0])
+        views = [firmware.WP3_VIEW_RECORD.unpack_from(out, table - 0x10000000 + 20 * i) for i in range(200)]
+        self.assertEqual(next(v for v in views if v[3] == 1)[1:3], (hook(0), 0))
+        # in the stock's own code and data nothing else than on the plain stub
+        sites = {at for at, _ in (firmware.WP3_GESTURE_SCROLL, *firmware.WP3_SCROLL_BAR, firmware.WP3_ACCENT_FACES,
+                                  *firmware.WP3_ACCENT_OBJ, *firmware.WP3_ACCENT_STYLE, *firmware.WP3_ACCENT_SERIES,
+                                  *firmware.WP3_ACCENT_PICTURE)} | set(firmware.WP3_POST_CALLS)
+        end = len(STOCK_WP3)
+        for a, b in firmware.changed_ranges(plain[0x200:end], out[0x200:end], gap=1):  # past the ACTH header
+            self.assertTrue(any(s <= 0x10000200 + a < s + 4 for s in sites), hex(a + 0x200))
+        struct.pack_into("<I", stub, 8 + 4 * 12, hook(0) & ~1)
+        with self.assertRaisesRegex(ValueError, "stub"):
+            firmware.patch_wp3(STOCK_WP3, bytes(stub))
+
     def test_wp3_v4_constants_match_the_model(self):
         m = MODEL_WP3
         self.assertEqual((hexes(m["wgt_reg"]), hexes(m["wgt_free_id"])), (firmware.WP3_WGT_REG, firmware.WP3_WGT_ID))

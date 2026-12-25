@@ -1,0 +1,15 @@
+[package]
+name = "ember-wp3-stub"
+description = "Ember's stub for the Watch 3 Pro: FMC's hooks, our quick settings, scroll bar, page dots and the user's accent"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+wp2-core = { path = "../../../fw/wp2-core" }
+fmc-wp3-stub = { path = "../../fmc/wp3-stub" }
+
+[[bin]]
+name = "ember-wp3-stub"
+test = false
+bench = false

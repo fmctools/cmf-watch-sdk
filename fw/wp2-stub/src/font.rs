@@ -12,8 +12,8 @@ mod tables {
 }
 use tables::*;
 
-const FMT_DSC: usize = 0x1013_84F1; // lv_font_get_glyph_dsc_fmt_txt(font, out, letter, next) -> bool
-const FMT_BITMAP: usize = 0x1013_849D; // lv_font_get_bitmap_fmt_txt(font, letter)
+use crate::stock::{FMT_BITMAP, FMT_DSC};
+
 
 /// lv_font_t of this build
 #[repr(C)]

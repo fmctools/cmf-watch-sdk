@@ -59,6 +59,11 @@ class PublishFmcModels(unittest.TestCase):
         self.assertEqual(mod.BOARD["ember"], mod.BOARD["wp2"])
         self.assertEqual(mod.tag_of({"kind": "custom", "stub": 36}, "ember"), "ember-stub-v36")
         self.assertIn("firmwares/ember/wp2-stub", mod.PATHS["ember"]["patched"])
+        mod = load({"FMC_LIVE_PATCHED_EMBER_WP3": ""})
+        self.assertEqual(mod.BOARD["ember-wp3"], mod.BOARD["wp3"])
+        self.assertEqual(mod.tag_of({"kind": "custom", "stub": 41}, "ember-wp3"), "ember-wp3-stub-v41")
+        with self.assertRaisesRegex(SystemExit, "FMC_LIVE_PATCHED_EMBER_WP3"):
+            mod.live_id("ember-wp3", "patched")
         ours = {m: mod.ours("Ember: quick settings", m) for m in ("wp2", "wp3", "cinder", "ember")}
         self.assertEqual(ours, {"wp2": False, "wp3": False, "cinder": False, "ember": True})
         self.assertTrue(mod.ours("Remember the last page", "wp2"))

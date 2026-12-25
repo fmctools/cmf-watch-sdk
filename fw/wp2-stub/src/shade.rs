@@ -9,32 +9,25 @@
 use core::ffi::c_void;
 use core::mem::transmute;
 use wp2_core::cards::{FOCUS, PRELOAD};
-use wp2_core::layout::stub_ram;
-use wp2_core::stock::*;
 
+use crate::stock::*;
 use crate::font::{Font, ICONS36, ICONS44, TEXT24, TEXT28, TEXT32};
 
 type Obj = *mut u8;
 
 const LAYOUT: u32 = 3;
-const DELETE: u32 = 4;
-const PAINT: u32 = 5;
+pub const DELETE: u32 = 4;
+pub const PAINT: u32 = 5;
 
-const OPEN_VIEW: usize = 0x1018_98BD;
 const FLASHLIGHT_VIEW: u32 = 0x86;
 const FIND_PHONE_VIEW: u32 = 0x43;
 const SETTINGS_VIEW: u32 = 0x44;
-/// the stock's "turn on?" view; its argument 10 asks for power saving (0x1006E790)
+/// the stock's "turn on?" view; its argument ASK_ECO asks for power saving
 const ASK_VIEW: u32 = 0x98;
-const ASK_ECO: u32 = 10;
 
 const PROP_BATTERY: u32 = 0x0A; // u8 percent, u8 charging
-const PROP_CONNECTED: u32 = 0x0C;
 const PROP_BRIGHTNESS: u32 = 0x1A; // 0..=4, bit 8 = automatic
 const PROP_DND_NOW: u32 = 0x09;
-const PROP_DND: u32 = 0x1C;
-const PROP_ECO: u32 = 0x61;
-const PROP_AOD: u32 = 0x6D; // 0 off, 1 its hours, 2 while worn
 const AUTO: u32 = 0x100;
 const LEVELS: u32 = 5;
 
@@ -109,10 +102,6 @@ fn set_text(o: Obj, text: &[u8]) {
 
 const LV_STYLE_TRANSITION: u32 = 0x67;
 const LV_STYLE_CLIP_CORNER: u32 = 0x17;
-const LV_OBJ_GET_STYLE_PROP: usize = 0x101C_6E07; // (object, part, property)
-const ANIM_INIT: usize = 0x1013_91E5;
-const ANIM_START: usize = 0x1013_927D;
-const ANIM_DEL: usize = 0x1013_9211; // (object, setter)
 // lv_anim_t, in words: object, setter, path, from, to, time, time gone (docs/recon-lvgl.md)
 const ANIM_OBJ: usize = 0;
 const ANIM_SET: usize = 1;
@@ -218,7 +207,12 @@ pub extern "C" fn wp2_shade(view_id: u32, msg: u32, data: *mut c_void) -> i32 {
             ram.shade = root as u32;
             refresh(root);
         }
-        FOCUS | PAINT if ram.shade != 0 => refresh(ram.shade as Obj),
+        FOCUS | PAINT if ram.shade != 0 => {
+            refresh(ram.shade as Obj);
+            if msg == FOCUS {
+                ask_frame(view_id);
+            }
+        }
         DELETE if ram.shade != 0 => {
             stock!(LV_OBJ_DEL, fn(Obj))(ram.shade as Obj);
             ram.shade = 0;
@@ -284,7 +278,7 @@ fn digits(v: u8) -> [u8; 2] {
 fn refresh(root: Obj) {
     states(root);
     let mut t = [0u8; 16];
-    stock!(RTC_GET_TIME, fn(*mut u8))(t.as_mut_ptr());
+    stock!(LOCAL_TIME, fn(*mut u8))(t.as_mut_ptr());
     let (h, m) = (digits(t[2]), digits(t[1]));
     set_text(child(root, TIME), &[h[0], h[1], b':', m[0], m[1], 0]);
     set_text(child(root, LINE), if prop(PROP_CONNECTED) & 0xFF != 0 { b"Phone connected\0" } else { b"Phone not connected\0" });
