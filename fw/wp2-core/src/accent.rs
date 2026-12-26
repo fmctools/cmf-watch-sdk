@@ -148,9 +148,11 @@ pub const COUNT: u8 = COLORS.len() as u8;
 /// The Watch Pro 2's face colors, the stock's one table for every face and the editor's dots (0x101FF59C, read by
 /// 0x100DAC8C). Index 1..=10 at `i - 1`.
 pub const FACE_WP2: [u16; 10] = [0xFA23, 0x429E, 0x5AEC, 0xFFFF, 0xD0C4, 0xFE20, 0x1D8B, 0x351E, 0x621C, 0xEA4F];
-/// The Watch 3 Pro's Duskscape face (id [`DUSKSCAPE`]), sampled from its editor's color dots (docs/accent-color.md).
-pub const FACE_WP3: [u16; 7] = [0xF202, 0x52CB, 0xC8A3, 0xF5E0, 0x154A, 0xEED8, 0xCEF9];
-pub const DUSKSCAPE: u32 = 0x112;
+/// The Watch 3 Pro's, the stock's one table too (0x10235316, read by 0x100D2C74; found by rolontloss, PR #105). Only
+/// the faces with a Colour page ([`ATT_COLOUR`]) have a color.
+pub const FACE_WP3: [u16; 7] = [0xFA23, 0x5AEC, 0xD0C4, 0xFE20, 0x1D8B, 0xF719, 0xD73A];
+/// Bit of a Watch 3 Pro face list entry's attributes when the face has a Colour page.
+pub const ATT_COLOUR: u8 = 0x02;
 
 /// Where the source of the effective accent is the user's setting, the face's color, or the stock accent (the
 /// face's color is not known: a face nobody sampled, or none set).
@@ -159,11 +161,11 @@ pub const SOURCE_FACE: u8 = 2;
 pub const SOURCE_STOCK: u8 = 3;
 
 /// RGB565 of the face's color, when its palette is known: every Watch Pro 2 face (the SDK reads them all with
-/// [`PALETTE`]), the Watch 3 Pro's Duskscape. `model` 0 Watch Pro 2, 1 Watch 3 Pro.
+/// [`PALETTE`]), the Watch 3 Pro's with a Colour page. `model` 0 Watch Pro 2, 1 Watch 3 Pro.
 pub fn face_rgb(model: u8, face: &Face) -> Option<u16> {
-    let palette: &[u16] = match (model, face.id) {
-        (0, _) => &FACE_WP2,
-        (1, DUSKSCAPE) => &FACE_WP3,
+    let palette: &[u16] = match model {
+        0 => &FACE_WP2,
+        1 if face.att & ATT_COLOUR != 0 => &FACE_WP3,
         _ => return None,
     };
     palette.get(usize::from(face.color).checked_sub(1)?).copied()
@@ -320,12 +322,14 @@ const SOFT: [(i32, u32, u32); 10] = [
 const NEUTRAL: (u32, u32) = (0xE7DFF2, 0x423D4B);
 const GREY: (u32, u32) = (0xB5AFBD, 0x322E39);
 
-/// The Watch Pro 2's pointer to the ten face colors and the stock's value of it.
-pub const FACE_TABLE: (usize, u32) = (0x100D_AC9C, 0x101F_F59C);
+/// Each model's pointer to its face colors and the stock's value of it.
+pub const FACE_TABLE: [(usize, u32); 2] = [(0x100D_AC9C, 0x101F_F59C), (0x100D_2C84, 0x1023_5316)];
 
 /// [`FACE_WP2`] as Ember has it: each color [`soft`], so the editor's dot, the face and the system are one color.
-/// Its table goes into [`FACE_TABLE`] (`ACCENT_FACES` of src/wp2apps/firmware.py).
+/// Its table goes into [`FACE_TABLE`] (`ACCENT_FACES`, `WP3_ACCENT_FACES` of src/wp2apps/firmware.py).
 pub const FACE_SOFT: [u16; 10] = [0xFDB0, 0xB63F, 0xB577, 0xE6FD, 0xFD54, 0xF6B1, 0xB778, 0xAEBF, 0xD63F, 0xFDDA];
+/// [`FACE_WP3`] the same way.
+pub const FACE_SOFT_WP3: [u16; 7] = [0xFDB0, 0xB577, 0xFD54, 0xF6B1, 0xB778, 0xFE90, 0xE6FD];
 
 /// The accent as the system draws it, and what goes on a fill of it: as in figOS the user's color gives the hue only,
 /// and the scheme nearest to it the light, soft color and its dark ink.
@@ -383,9 +387,9 @@ pub fn repaint(px: &mut [u8], bpp: usize, to: impl FnOnce() -> (u16, u16)) {
     }
 }
 
-/// Every pixel of a decoded RGB565 + alpha picture in one color, its shape (the alpha) kept.
+/// The white of a decoded RGB565 + alpha picture in one color; its shape (the alpha) and what is dark stay.
 pub fn tint(px: &mut [u8], to: u16) {
-    for p in px.chunks_exact_mut(3) {
+    for p in px.chunks_exact_mut(3).filter(|p| p[1] >= 0x80) {
         p[..2].copy_from_slice(&to.to_le_bytes());
     }
 }
@@ -426,6 +430,18 @@ mod tests {
         faces.sort();
         faces.dedup();
         assert!(faces.len() == 10 && !faces.contains(&STOCK));
+        assert_eq!(FACE_SOFT_WP3.map(|c| format!("{c:#06X}")), FACE_WP3.map(|c| format!("{:#06X}", soft(c).0)));
+        let mut faces = FACE_SOFT_WP3.to_vec();
+        faces.sort();
+        faces.dedup();
+        assert!(faces.len() == 7 && !faces.contains(&STOCK));
+    }
+
+    #[test]
+    fn tint_keeps_the_knob() {
+        let mut px = [0xFF, 0xFF, 9, 0x9E, 0xF7, 255, 0, 0, 255, 0xA6, 0x31, 8];
+        tint(&mut px, 0x267C);
+        assert_eq!(px, [0x7C, 0x26, 9, 0x7C, 0x26, 255, 0, 0, 255, 0xA6, 0x31, 8]);
     }
 
     #[test]
@@ -613,11 +629,11 @@ mod tests {
         assert_eq!((e.source, e.rgb, e.face_color, e.face_rgb), (SOURCE_FACE, FACE_WP2[0], 1, FACE_WP2[0]));
         let e = Effective::new(saved(5), 0, Some(&f));
         assert_eq!((e.choice, e.source, e.rgb, e.face_rgb), (5, SOURCE_USER, COLORS[4].1, FACE_WP2[0]));
-        // a Watch 3 Pro face nobody sampled: stock
-        let e = Effective::new(saved(FOLLOW_FACE), 1, Some(&f));
+        // a Watch 3 Pro face with no Colour page: stock
+        let e = Effective::new(saved(FOLLOW_FACE), 1, Some(&Face { att: 0, ..f }));
         assert_eq!((e.source, e.rgb, e.face_rgb), (SOURCE_STOCK, STOCK, 0));
         let mut dusk = f;
-        dusk.id = DUSKSCAPE;
+        dusk.att = ATT_COLOUR;
         dusk.color = 4;
         assert_eq!(Effective::new(saved(FOLLOW_FACE), 1, Some(&dusk)).rgb, FACE_WP3[3]);
         // no face list yet, color 0, or an index past the palette

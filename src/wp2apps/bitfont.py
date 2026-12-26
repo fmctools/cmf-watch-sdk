@@ -144,13 +144,24 @@ def merge(stock: bytes, ours: bytes) -> bytes:
     return write(Font(a.head, a.glyphs | b.glyphs))
 
 
-OURS = re.compile(r"(font(?:18|24|28|30|32|34|36|44|48)|sans32)[a-z]?\.font", re.I)  # fs.rs own_font opens the same; SDFS names are lower case
+OURS = re.compile(r"(font(?:18|24|28|30|32|34|36|44|48)|sans3[26])[a-z]?\.font", re.I)  # fs.rs own_font opens the same; SDFS names are lower case
 
 
 def merged(stock: dict[str, bytes], folder: Path) -> dict[str, bytes]:
-    """The stock's text fonts we have letters for, by name, with them: `folder` has one file a size (scripts/font-bake)."""
-    return {name: merge(body, (folder / f"{m[1].lower()}.font").read_bytes())
-            for name, body in stock.items() if (m := OURS.fullmatch(name))}
+    """The stock's text fonts we have letters for, by name, with them: `folder` has one file a size (scripts/font-bake).
+    The Watch 3 Pro's message font, sans36, is 2 bits a pixel: font36's letters at that."""
+    def ours(size: str) -> bytes:
+        return quarter((folder / "font36.font").read_bytes()) if size == "sans36" else (folder / f"{size}.font").read_bytes()
+    return {name: merge(body, ours(m[1].lower())) for name, body in stock.items() if (m := OURS.fullmatch(name))}
+
+
+def quarter(font: bytes) -> bytes:
+    """A font of 4 bits a pixel at 2."""
+    f = parse(font)
+    head = bytearray(f.head)
+    head[0x25] = 2
+    return write(Font(bytes(head), {code: glyph(g.adv, g.x, g.y, [[(v + 2) // 5 for v in row] for row in unpack(g, 4)], 2)
+                                    for code, g in f.glyphs.items()}))
 
 
 def glyph(adv: int, x: int, y: int, rows: list[list[int]], bpp: int) -> Glyph:

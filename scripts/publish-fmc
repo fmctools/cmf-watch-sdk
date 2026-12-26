@@ -8,6 +8,7 @@
   publish-fmc draft firmware target/fw-cinder.bin cinder   Cinder (firmwares/cinder), a Watch Pro 2 firmware of its
                                                  own: one record of kind `custom`; it takes the wp2 App Loader
   publish-fmc draft firmware target/fw-ember.bin ember   Ember (firmwares/ember), the same way as Cinder
+  publish-fmc draft firmware target/fw-ember-wp3.bin ember-wp3   Ember for the Watch 3 Pro; it takes the wp3 App Loader
   publish-fmc draft firmware fw-figos.bin figos  figOS, run by the fmctools/figOS repository's own release workflow
                                                  (this repository is its submodule): the same way as Cinder, but
                                                  new means another image than the live one or the draft's, not a
@@ -20,12 +21,13 @@
 Env: FMC_PUBLISHER_EMAIL, FMC_PUBLISHER_PASSWORD (a `publishers` account), FMC_URL (default prod),
 FMC_DESCRIPTION (markdown; empty keeps the live record's), FMC_NOTES (markdown; empty: generated), GITHUB_SHA,
 FMC_AUTO (a push to main: nothing new to release, no STUB_VERSION above the live one, the live loader or no commits
-since the live tag, prints nothing and exits 0 instead of refusing).
+since the live tag, prints nothing and exits 0 instead of refusing; so does a draft with a newer stub, a branch's).
 Watch 3 Pro: FMC_LIVE_PATCHED_WP3, FMC_LIVE_LOADER_WP3, the ids of its two live records (created once in the FMC
 admin UI, with a version such as 1.0.1.77-wp3.0 and stub 0); without them a wp3 draft is refused.
 Cinder: FMC_LIVE_PATCHED_CINDER, its live record (kind `custom`, so FMC Companion, which offers the newest `patched`
 record of the watch's device, never offers it to FMC users; version 1.0.0.73-cinder.0, stub 0).
-Ember: FMC_LIVE_PATCHED_EMBER, the same kind of record (version 1.0.0.73-ember.0, stub 0).
+Ember: FMC_LIVE_PATCHED_EMBER, the same kind of record (version 1.0.0.73-ember.0, stub 0); for the Watch 3 Pro
+FMC_LIVE_PATCHED_EMBER_WP3 (version 1.0.1.77-ember.0, stub 0).
 figOS: FMC_LIVE_PATCHED_FIGOS, the same kind of record (version 1.0.0.73-figos.0, stub 0); FMC_SOURCE, the figOS
 checkout whose commits make the generated notes (default: this repository); FMC_STUB, the stub its image carries
 (default: this repository's STUB_VERSION). Its tags are figos-vN, N the version's last number.
@@ -54,13 +56,14 @@ LIVE = {  # the records the store shows, per model
     "wp3": {"patched": os.environ.get("FMC_LIVE_PATCHED_WP3", ""), "loader": os.environ.get("FMC_LIVE_LOADER_WP3", "")},
     "cinder": {"patched": os.environ.get("FMC_LIVE_PATCHED_CINDER", ""), "loader": ""},  # loader: wp2's
     "ember": {"patched": os.environ.get("FMC_LIVE_PATCHED_EMBER", ""), "loader": ""},  # loader: wp2's
+    "ember-wp3": {"patched": os.environ.get("FMC_LIVE_PATCHED_EMBER_WP3", ""), "loader": ""},  # loader: wp3's
     "figos": {"patched": os.environ.get("FMC_LIVE_PATCHED_FIGOS", ""), "loader": ""},  # loader: in its image
 }
 KIND = {"firmware": "patched", "loader": "loader"}
 SOURCE = {"patched": "https://github.com/cmf-tech-community/cmf-watch-sdk",
           "loader": "https://github.com/cmf-tech-community/cmf-watch-sdk/tree/main/fw/wp2-loader"}
 BOARD = {"wp2": "jx402_01_3089c", "wp3": "jx402_08", "cinder": "jx402_01_3089c", "ember": "jx402_01_3089c",
-         "figos": "jx402_01_3089c"}  # fmc_frontend ota-image.ts reads it at 0x60
+         "ember-wp3": "jx402_08", "figos": "jx402_01_3089c"}  # fmc_frontend ota-image.ts reads it at 0x60
 LOADER_MODEL = {"wp2": 0, "wp3": 2}  # package header byte 0x38 (wp2apps pack --model)
 RECORDS = "/api/collections/firmwares/records"
 PATHS = {"wp2": {"patched": ["fw/wp2-stub", "fw/wp2-core", "firmwares/fmc/wp2-stub", "firmwares/fmc/firmware.toml"],
@@ -70,12 +73,15 @@ PATHS = {"wp2": {"patched": ["fw/wp2-stub", "fw/wp2-core", "firmwares/fmc/wp2-st
          "cinder": {"patched": ["fw/wp2-stub", "fw/wp2-core", "fw/wp2-loader", "firmwares/cinder/wp2-stub", "firmwares/cinder/firmware.toml"]},
          "ember": {"patched": ["fw/wp2-stub", "fw/wp2-core", "fw/wp2-loader", "firmwares/ember/wp2-stub", "firmwares/ember/firmware.toml",
                               "fw/fonts"]},
+         "ember-wp3": {"patched": ["firmwares/ember/wp3-stub", "firmwares/fmc/wp3-stub", "fw/wp2-stub", "fw/wp2-core",
+                                   "firmwares/ember/firmware.toml"]},
          "figos": {"patched": ["."]}}  # every commit of the figOS checkout (FMC_SOURCE)
 # release notes leave out commits that name another firmware in their subject (they changed shared code: fw/wp2-stub,
 # fw/wp2-core) and commits users cannot see (refactor, test, ci, chore, docs)
 INTERNAL = r"^(refactor|test|tests|ci|chore|docs|build|style)\b"
 OTHERS = {"wp2": r"figos|\bwp3\b|watch 3 pro|cinder|\bember\b", "cinder": r"figos|\bwp3\b|watch 3 pro|\bember\b",
           "ember": r"figos|\bwp3\b|watch 3 pro",  # a copy of Cinder: Cinder's changes are its own too
+          "ember-wp3": r"figos|cinder|watch pro 2",
           "wp3": r"figos|cinder|\bember\b|watch pro 2", "figos": r"$^"}
 FIRMWARE_KINDS = ("patched", "custom")  # a firmware image's record kinds; Cinder's, Ember's and figOS's are custom
 
@@ -135,7 +141,7 @@ def stub_version():
 
 def live_id(model, kind):
     need(model in LIVE, f"unknown model {model!r}")
-    need(LIVE[model][kind], f"no live {kind} record for {model}: set FMC_LIVE_{kind.upper()}_{model.upper()}")
+    need(LIVE[model][kind], f"no live {kind} record for {model}: set FMC_LIVE_{kind.upper()}_{model.upper().replace('-', '_')}")
     return LIVE[model][kind]
 
 
@@ -191,6 +197,9 @@ def draft(what, path, model="wp2"):
         else:
             stub = stub_version()
             new(stub > live["stub"], f"STUB_VERSION {stub} is not above the live record's stub {live['stub']}")
+            # a push doesn't take away a branch's draft that waits for its watch test
+            new(not os.environ.get("FMC_AUTO") or not old or stub >= old["stub"],
+                f"the draft {old and old['id']} has a newer stub than {stub}")
         board = data[0x60:0x60 + 28].split(b"\0")[0].decode(errors="replace")
         need(board == BOARD[model], f"the image is for board {board!r}, not {BOARD[model]}")
         verify = subprocess.run(["uv", "run", "--locked", "fwkit", "verify", path], cwd=ROOT, capture_output=True, text=True)
@@ -209,14 +218,16 @@ def draft(what, path, model="wp2"):
         new(not live["image"] or crc != int.from_bytes(file_of(live, token)[0x30:0x34], "little"),
             "the live App Loader is this same build")
         version = f"{datetime.date.today()}-{sha7}"
-    notes = os.environ.get("FMC_NOTES") or notes_since(kind, tag_of(live, model), model)
+    # before a firmware's first release there is no tag to count from: its draft's texts stay
+    first = old if kind == "patched" and not live["stub"] else None
+    notes = os.environ.get("FMC_NOTES") or (first and first["changelog"][0]["notes"]) or notes_since(kind, tag_of(live, model), model)
     new(notes, f"no release notes: no commits under {' '.join(PATHS[model][kind])} since {tag_of(live, model)}; "
                "set FMC_NOTES")
     print(f"release notes:\n{notes}", file=sys.stderr)
     rec = call("PATCH" if old else "POST", f"{RECORDS}/{old['id']}" if old else RECORDS, token, {
         "changelog": json.dumps(changelog(base if kind == "patched" else live, version, stub, notes), ensure_ascii=False),
         "name": f"{live['name']} (draft {sha7})", "summary": live["summary"],
-        "description": os.environ.get("FMC_DESCRIPTION") or live["description"],
+        "description": os.environ.get("FMC_DESCRIPTION") or (first or live)["description"],
         "version": version, "device": live["device"], "author": live["author"], "source": SOURCE[kind],
         "kind": live["kind"], "base": live["base"], "stub": stub, "published": "false", "tested": "emulator",
     }, (Path(path).name, data))

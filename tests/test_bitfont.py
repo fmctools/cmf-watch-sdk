@@ -40,6 +40,7 @@ class BitfontTest(unittest.TestCase):
         self.assertEqual(bitfont.unpack(out.glyphs[0x411], 4), [[9] * 3] * 4)
         with self.assertRaises(ValueError):
             bitfont.merge(stock, font(32, {0x20: dot(8, 1)}, bpp=2))
+        self.assertEqual(bitfont.unpack(bitfont.parse(bitfont.quarter(stock)).glyphs[0x41], 2), [[1] * 3] * 4)  # 5 of 15
         with self.assertRaises(ValueError):
             font(24, {0x41: dot(8, 1)})  # the first glyph stands in for a missing one: it has to be the space
 
@@ -55,13 +56,17 @@ class BitfontTest(unittest.TestCase):
         self.assertLessEqual(max(sum(glyphs[ord(c)].adv for c in t) for t in times), width)
 
     def test_stock_fonts_with_our_letters(self):
+        for image, names, count in ((paths.FIRMWARE, ("res", "fonts"), 20), (paths.FIRMWARE_WP3, ("res", "fonts", "res_b"), 22)):
+            with self.subTest(image.name):
+                self.stock_fonts(image, names, count)
+
+    def stock_fonts(self, image, names, count):
         try:
-            res, fonts = paths.stock_resources("res", "fonts")
+            stock = {n: b for r in paths.stock_resources(*names, image=image) for n, b in firmware.sdfs_files(r).items()}
         except FileNotFoundError as error:
             self.skipTest(str(error))
-        stock = firmware.sdfs_files(res) | firmware.sdfs_files(fonts)
         ours = bitfont.merged(stock, paths.ROOT / "fw/fonts")
-        self.assertEqual(len(ours), 20)
+        self.assertEqual(len(ours), count, sorted(ours))
         for name, body in ours.items():
             a, b = bitfont.parse(stock[name]), bitfont.parse(body)
             self.assertLessEqual(a.glyphs.keys(), b.glyphs.keys())

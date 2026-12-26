@@ -22,8 +22,11 @@ shade may read darker than on the watch).
 
 The same entry layout on 1.0.1.77, with the list at `0x38026CAC` (`wfguard::WP3`). Turning the crown in the
 Duskscape editor writes 1 to 7 to `+7`: orange, grey, red, yellow, green, cream, mint
-(`cmf_wp2_app::accent::PALETTE_WP3`, sampled from the editor's color dots in the emulator). The other faces' colors are
-not sampled.
+(`cmf_wp2_app::accent::PALETTE_WP3`, sampled from the editor's color dots in the emulator).
+
+The stock has them in one table here too: 7 colors at `0x10235316`, read by `0x100D2C74` (found by rolontloss, PR #105;
+`wp2_core::accent::FACE_WP3`). A face has a color when its list entry's `att` has bit 0x02 (`ATT_COLOUR`): the editor then
+shows a Colour page. The SDK's own palette still knows Duskscape only.
 
 ## The call
 
@@ -131,10 +134,10 @@ loader for the palette (op 3), so a later loader can add colors without an app u
 ### What Follow face draws
 
 The face's color as RGB565 when its palette is known (`wp2_core::accent::face_rgb`): every Watch Pro 2 face, read
-with the Activity Mood palette (as the SDK's `Face::color` does), and the Watch 3 Pro's Duskscape face. The Watch Pro 2
+with the Activity Mood palette (as the SDK's `Face::color` does), and the Watch 3 Pro's with a Colour page. The Watch Pro 2
 values are the stock's own table (`FACE_WP2`: 10 colors at `0x101FF59C`, one table for every face; docs/recon.md "Quick
-settings, font and accent"); the Watch 3 Pro samples reach full
-scale and are used as sampled. Any other face, or none set: the stock accent, reported as source 3.
+settings, font and accent"), and so are the Watch 3 Pro's (`FACE_WP3`). Any other face, or none set: the stock accent,
+reported as source 3.
 
 ### Ops 1 to 4
 
@@ -208,7 +211,10 @@ and stays. `fw/wp2-stub/src/accent.rs` swaps the accent where it passes:
 - pictures: after the stock decodes one, `accent::repaint` redraws the accent's pixels, edges included, if the picture
   has any of exactly `0xFA23`. White on a filled button becomes the ink;
 - switches and ticked circles that are on, white in the stock: `ON` in `accent.rs` lists their pictures, and
-  `accent::tint` keeps only their shape.
+  `accent::tint` keeps only their shape, and a dark knob as it is (the Watch 3 Pro's switches).
+
+The Watch 3 Pro's Ember does the same with that watch's addresses, pictures (`ON` in its `stock.rs`) and seven face colors
+(`FACE_SOFT_WP3`). A few orange uses there do not pass the setters and stay orange (docs/recon.md "Watch 3 Pro: Ember").
 
 The setting is read from NAND at boot and at any message to the loader's view, so a color set in the Accent app shows on
 the next stock screen. It is read on `ui_service` only: the picture hook runs on the thread that loads pictures, and a file

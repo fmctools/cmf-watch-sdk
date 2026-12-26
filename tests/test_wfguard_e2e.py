@@ -211,14 +211,14 @@ WP3_ELF = paths.ROOT / "fw/target/thumbv7em-none-eabi/release/fmc-wp3-stub"
 WP3_APP = paths.ROOT / "target/app-wp3.bin"
 
 
-def wp3_preview(run: Path) -> tuple[Path, Path]:
-    """app-wp3.bin and the compatibility ROM with cmf-watch-utils' watch face preview (skips the setup screens)."""
+def wp3_preview(run: Path, source: Path = WP3_APP) -> tuple[Path, Path]:
+    """`source` (app-wp3.bin) and the compatibility ROM with cmf-watch-utils' watch face preview (skips the setup screens)."""
     app, rom = run / "app-preview.bin", run / "compat-preview.bin"
     subprocess.run(["uv", "run", "--locked", "python", "-c",
                     "import sys; from cmf_watch_utils.emu.preview import watch_face_preview as p; "
                     "rom = bytearray(open('runtime/p10/compat.bin', 'rb').read()); "
                     "open(sys.argv[2], 'wb').write(p(open(sys.argv[1], 'rb').read(), rom)); "
-                    "open(sys.argv[3], 'wb').write(rom)", str(WP3_APP), str(app), str(rom)],
+                    "open(sys.argv[3], 'wb').write(rom)", str(source), str(app), str(rom)],
                    cwd=paths.cmf_watch_utils(), check=True)
     return app, rom
 

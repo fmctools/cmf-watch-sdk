@@ -23,6 +23,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ember-wp3-stub"
+version = "0.1.0"
+dependencies = [
+ "fmc-wp3-stub",
+ "wp2-core",
+]
+
+[[package]]
 name = "fmc-wp2-stub"
 version = "0.1.0"
 dependencies = [

@@ -19,6 +19,7 @@ pub mod open;
 pub mod scrollbar;
 pub mod settings;
 pub mod shade;
+pub mod stock;
 pub mod swipe;
 pub mod update;
 pub mod view;
@@ -100,7 +101,7 @@ pub struct StubHeader {
     pub ble_disconn_3: Option<unsafe extern "C" fn()>,
     /// version 16: replaces the view manager's `bl` of the composer's post (0x1018D0BE, dots.rs): the page dots; None
     /// keeps the stock's
-    pub post: Option<extern "C" fn(*mut dots::Layer, u32, u32) -> i32>,
+    pub post: Option<extern "C" fn(*mut stock::Layer, u32, u32) -> i32>,
     /// version 17: UTF-8 safe notification copy and iOS ANCS fixes (msg.rs); None keeps the stock calls
     pub msg_copy_title: Option<extern "C" fn(*mut u8, *const u8, usize) -> *mut u8>,
     pub msg_copy_body: Option<extern "C" fn(*mut u8, *const u8, usize) -> *mut u8>,
