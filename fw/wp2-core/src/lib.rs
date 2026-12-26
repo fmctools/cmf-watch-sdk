@@ -14,6 +14,7 @@ pub mod font8x8;
 #[cfg(any(target_os = "none", test))]
 pub mod fs;
 pub mod gfx;
+pub mod goal;
 pub mod gps;
 pub mod heart;
 pub mod heap;
