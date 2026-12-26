@@ -29,7 +29,7 @@ mod hr;
 mod lv;
 #[cfg(target_os = "none")]
 mod media;
-#[cfg(all(target_os = "none", not(feature = "wp3")))]
+#[cfg(target_os = "none")]
 mod memory;
 #[cfg(target_os = "none")]
 mod music;

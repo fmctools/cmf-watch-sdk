@@ -640,6 +640,10 @@ Wire format: `[0x18, n, 0, 0, cmd, …]`, alone in a batch: 1 OPEN `[rate_khz]`,
 4 VOLUME `[percent]`, 5 STATE → bytes still queued. The simulator (64-bit) sends WRITE/READ pointers as `u64`
 (`n` = 13).
 
+- Watch 3 Pro: the same `audio_track` calls at that model's addresses (`wp2_core::model::WP3`). The stock volume
+  table of the loader's stream type is flat there, so `audio_volume` scales the samples in the loader (a square law:
+  50 % is -12 dB). Heard on a real watch (`sdk/examples/tone-probe`, 2026-12-23).
+
 ## Mic (loader 6, no ABI bump)
 
 The mic, as the stock factory mic test drives it (`audio_record`, addresses in `wp2_core::stock`). Same AUDIO record.
@@ -652,6 +656,9 @@ whether the stream is 1 or 2 channels, downsamples to 8 kHz, automatic gain: the
   ~3,500-4,500, noise ~50 RMS): `mic::Voice` keeps channel 0 and applies a gain (target peak 22,000, at most x12). `mic_read` returns
   the bytes taken (0: none yet) or `-12` when the mic could not be opened. `pcm` must be a `static`.
 - A pause stops it, `RESUME` starts it again; exit, crash and force stop end it. While it records the panel stays lit.
+- Watch 3 Pro: the same calls at that model's addresses (`wp2_core::model::WP3`, `rec_*`), which its factory mic
+  test makes in the same order. Proven in the emulator (`sdk/examples/mic-probe`: about 31,100 B/s, mono, silence) and
+  heard on a real watch through the same example (2026-12-23); its level and channel count there are not measured yet.
 - Privacy: an app records only while the user asked it to (a held button, a dictation screen) and sends audio only to
   its own host.
 
@@ -665,7 +672,7 @@ While the app holds the GPS the bar also shows signal strength. LVGL objects ove
 (`fw/wp2-loader/src/status.rs`): the app's pixels are never touched and touches go through. It sits centred at
 y = 4, about 72 px wide; apps keep their titles clear of it. Refreshed every 500 ms.
 
-## Memory service v1 (Watch Pro 2 loader)
+## Memory service v1
 
 The loader grants one zeroed, 64-byte-aligned arena per running app from the shared RES/FB
 heap. It remains valid through pause and resume. Release or app unload returns it to the
@@ -677,8 +684,8 @@ the audio ring, the media buffer, a storage scan and a few menu thumbnails. If t
 list cannot be walked, those loader allocations fall back to the plain checked allocator.
 The loader accounts for JHeap's search order, then checks the actual free blocks after a
 split and rolls back a grant that violates the reserve.
-These thresholds are loader policy. The Watch 3 Pro loader answers `-95` while its
-memory reserve is unverified.
+These thresholds are loader policy. Both models use the same reserve policy. Probe the service at runtime and handle
+allocation failure even after a successful stats query. Older Watch 3 Pro loaders return `-95`.
 
 A standalone `lv_submit` record in the writable app image is 24 bytes. Its first eight bytes
 are `[0x1D, 20, 0, 0, op, 1, 0, 0]`, followed by four little-endian `u32` words.
@@ -907,10 +914,11 @@ for it and leaves the feature off its screen.
 | `steps` | yes | `-95` |
 | `alarm`, `notify` | yes | `-95` |
 | `Class::Music` (the music tile) | yes | `-95` |
-| AUDIO, MIC | yes | `-95` |
-| FILE (`file_read`, `file_write`, `file_delete`, `emoji_read`) | yes | `-95` |
-| Memory arena | yes | `-95` (`MemoryError::Unsupported`) |
-| Direct display | yes | `DisplayError::Unsupported` |
+| AUDIO, MIC | yes | yes |
+| FILE (`file_read`, `file_write`, `file_delete`) | yes | yes |
+| `emoji_read` | yes | `-95` |
+| Memory arena | yes | yes |
+| Direct display | yes | RGB565 frame leases only. `present_rgb` is unsupported |
 | Widget card, page, status bar | yes | no-op (nothing shows) |
 | `time().millis` | yes | always 0 |
 

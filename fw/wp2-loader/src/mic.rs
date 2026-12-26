@@ -1,5 +1,5 @@
 // The mic for apps (docs/abi-1.4.md, "Mic"): 16 kHz 16-bit PCM from the stock audio_record, as the factory mic
-// test records (wp2_core::stock, REC_*). Passed on as the recorder makes it: the emulator gives 32000 B/s (mono);
+// test records (wp2_core::stock, REC_*; the Watch 3 Pro's values in wp2_core::model). Passed on as the recorder makes it: the emulator gives 32000 B/s (mono);
 // the factory test splits it as two channels, so an app tells them apart by the rate.
 //
 // Same safety model as audio.rs: every stock call runs on the UI tick; the app thread only copies out of PCM. The
@@ -7,13 +7,19 @@
 // buffer from the media heap holds the stock's ring stream and PCM; it is freed only once the app thread is gone
 // (`stop`), so a read can never meet a freed buffer.
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-use wp2_core::layout::stub_ram;
+use crate::plat::stub_ram;
 use wp2_core::lvcmd::AudioCmd;
-use wp2_core::stock::*;
+use crate::plat::stock::*;
 
 const E_ARG: i32 = -22;
 const E_NOMEM: i32 = -12;
+#[cfg(not(feature = "wp3"))]
 const WAKE_ID: u32 = 0xF2;
+#[cfg(feature = "wp3")]
+const WAKE_ID: u32 = match wp2_core::model::WP3.mic_wake_id {
+    Some(id) => id,
+    None => panic!("WP3 model value missing"),
+};
 /// The stock's ring and ours (256 ms of mono, 128 ms of stereo).
 const STREAM_SIZE: u32 = 4096;
 const PCM_SIZE: u32 = 8192;
@@ -30,7 +36,7 @@ static REC: AtomicU32 = AtomicU32::new(0);
 static STREAM: AtomicU32 = AtomicU32::new(0);
 
 // app thread
-pub fn request(cmd: AudioCmd) -> i32 { #[cfg(feature = "wp3")] return crate::plat::E_NOTSUP; // not ported to the Watch 3 Pro
+pub fn request(cmd: AudioCmd) -> i32 {
     match cmd {
         AudioCmd::MicOpen => {
             ERROR.store(0, Ordering::Relaxed);
@@ -106,7 +112,7 @@ fn open() {
 }
 
 // UI tick
-pub fn tick(running: bool, paused: bool) { #[cfg(feature = "wp3")] return;
+pub fn tick(running: bool, paused: bool) {
     let want = WANT.load(Ordering::Acquire);
     if !running || paused || !want {
         close();
@@ -142,7 +148,7 @@ pub fn tick(running: bool, paused: bool) { #[cfg(feature = "wp3")] return;
 }
 
 // UI thread, app thread aborted
-pub fn stop() { #[cfg(feature = "wp3")] return;
+pub fn stop() {
     WANT.store(false, Ordering::Release);
     close();
     ERROR.store(0, Ordering::Relaxed);

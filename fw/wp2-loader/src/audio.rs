@@ -1,5 +1,5 @@
 // The speaker for apps (docs/abi-1.4.md, "Audio"): 16-bit mono PCM through the stock audio_track, as the factory
-// speaker test plays it (wp2_core::stock, AUDIO_TRACK_*).
+// speaker test plays it (wp2_core::stock, AUDIO_TRACK_*; the Watch 3 Pro's values in wp2_core::model).
 //
 // Safety model. Every stock audio call runs on the UI thread (the UI tick): the app thread only copies samples into
 // RING, so a force stop or crash, which aborts the app thread wherever it is, can never leave a stock audio lock
@@ -14,14 +14,20 @@
 use core::ptr::{addr_of_mut, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU8, Ordering};
 use crate::plat::heap::{self, RES};
-use wp2_core::layout::stub_ram;
+use crate::plat::stub_ram;
 use wp2_core::lvcmd::{audio_level, AudioCmd};
-use wp2_core::stock::*;
+use crate::plat::stock::*;
 
 const E_ARG: i32 = -22;
 const E_NOMEM: i32 = -12;
 const E_NOTCONN: i32 = -107;
+#[cfg(not(feature = "wp3"))]
 const WAKE_ID: u32 = 0xF1;
+#[cfg(feature = "wp3")]
+const WAKE_ID: u32 = match wp2_core::model::WP3.audio_wake_id {
+    Some(id) => id,
+    None => panic!("WP3 model value missing"),
+};
 const VOLUME_UNSET: u8 = 0xFF;
 const MAX_LEVEL_DEFAULT: u8 = 16;
 
@@ -71,7 +77,7 @@ fn take_ring() -> bool {
 }
 
 // app thread (lv_submit). `p`..`p + len` checked against the app block here.
-pub fn request(cmd: AudioCmd) -> i32 { #[cfg(feature = "wp3")] return crate::plat::E_NOTSUP; // not ported to the Watch 3 Pro
+pub fn request(cmd: AudioCmd) -> i32 {
     match cmd {
         AudioCmd::Open { rate_khz } => {
             // no room for the ring: as a track that could not be made (STATE and WRITE answer -12)
@@ -165,7 +171,7 @@ fn drop_queued() {
 }
 
 // UI tick
-pub fn tick(running: bool, paused: bool) { #[cfg(feature = "wp3")] return;
+pub fn tick(running: bool, paused: bool) {
     let t = track();
     let khz = WANT_KHZ.load(Ordering::Acquire);
     let want = WANT_GEN.load(Ordering::Acquire);
@@ -208,7 +214,10 @@ fn feed(t: &Track) {
     let Some(r) = ring() else { return };
     while n > 0 {
         let chunk = n.min(RING_SIZE - at);
+        #[cfg(not(feature = "wp3"))]
         let wrote = stock!(AUDIO_TRACK_WRITE, fn(u32, *const u8, u32) -> i32)(t.handle, r[at..].as_ptr(), chunk as u32);
+        #[cfg(feature = "wp3")]
+        let wrote = track_write(t, &r[at..at + chunk]);
         if wrote <= 0 {
             break;
         }
@@ -221,8 +230,42 @@ fn feed(t: &Track) {
     }
 }
 
+// Watch 3 Pro: the stock volume table of stream type 5 is flat there (16 entries of -375 at config +0x1C, read in
+// the emulator; a real watch sounded the same at every level), so AUDIO_TRACK_SET_VOLUME changes nothing and the
+// loader scales the samples on their way to the track. Bytes written, as the stock call; an even count.
+#[cfg(feature = "wp3")]
+fn track_write(t: &Track, pcm: &[u8]) -> i32 {
+    use wp2_core::lvcmd::{audio_gain, audio_scale};
+    let write = stock!(AUDIO_TRACK_WRITE, fn(u32, *const u8, u32) -> i32);
+    let percent = VOLUME.load(Ordering::Relaxed);
+    if percent == VOLUME_UNSET || percent >= 100 {
+        return write(t.handle, pcm.as_ptr(), pcm.len() as u32);
+    }
+    let gain = audio_gain(percent);
+    let mut scaled = [0u8; 256];
+    let mut done = 0;
+    while done < pcm.len() {
+        let n = (pcm.len() - done).min(scaled.len()) & !1;
+        if n == 0 {
+            break;
+        }
+        for (out, s) in scaled[..n].chunks_exact_mut(2).zip(pcm[done..done + n].chunks_exact(2)) {
+            out.copy_from_slice(&audio_scale(i16::from_le_bytes([s[0], s[1]]), gain).to_le_bytes());
+        }
+        let wrote = write(t.handle, scaled.as_ptr(), n as u32);
+        if wrote <= 0 {
+            return if done > 0 { done as i32 } else { wrote };
+        }
+        done += wrote as usize;
+        if wrote as usize != n {
+            break;
+        }
+    }
+    done as i32
+}
+
 // UI thread, app thread aborted
-pub fn stop() { #[cfg(feature = "wp3")] return;
+pub fn stop() {
     WANT_KHZ.store(0, Ordering::Release);
     VOLUME.store(VOLUME_UNSET, Ordering::Relaxed);
     VOLUME_DIRTY.store(false, Ordering::Relaxed);
