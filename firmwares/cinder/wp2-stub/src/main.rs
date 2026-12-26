@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{applist, card, dots, open, swipe, view, StubHeader};
+use wp2_stub::{applist, card, dots, open, settings, swipe, view, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 2 Heart Rate, 3 Blood Oxygen, 4 Active Score, 5 Activity, 6 Sleep, 7 Stress, 12 Music, 23 Find My Phone, 24 Settings
@@ -12,6 +12,8 @@ const KEEP: [u8; 9] = [2, 3, 4, 5, 6, 7, 12, 23, 24];
 static HEADER: StubHeader = StubHeader {
     applist_layout: layout,
     applist_grid_layout: grid,
+    // "Hidden apps" in the stock Settings: the stock apps a long press in the list hid (wp2_core::hidden)
+    settings_layout: Some(settings::wp2_settings_layout_hidden),
     // the cards drop the widgets and views of the deleted stock apps (firmware.toml drop_views, keep_widgets)
     cards_read: Some(card::wp2_cards_read),
     gone_view: Some(view::wp2_gone_view),

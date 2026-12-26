@@ -19,6 +19,12 @@ pub const LAUNCH_SHEET: u8 = 0x40;
 pub const LAUNCH_SHELL: u8 = 0x3F;
 // StubRam.launch: the "Double press" row in the stock Settings (stub 25): the loader shows its app picker
 pub const LAUNCH_PICK: u8 = 0x3E;
+// StubRam.launch: the "Hidden apps" row in the stock Settings (stub 43): the loader lists the hidden stock apps
+pub const LAUNCH_HIDDEN: u8 = 0x3D;
+// StubRam.launch (stub 43): LAUNCH_STOCK + i stands for stock app i (0..24) where an app has its slot + 1; only with
+// LAUNCH_BACK | LAUNCH_SHEET, a long press on its row. Past every slot + 1, before the codes above
+pub const LAUNCH_STOCK: u8 = 0x20;
+const _: () = assert!(LAUNCH_STOCK > SLOTS_MAX && LAUNCH_STOCK + crate::hidden::ROWS <= LAUNCH_HIDDEN);
 pub const LOADER_ABI_MINOR: u16 = 3;
 // the stub's own release, bumped with every stub change that goes out by OTA. A host reads it with INFO for
 // STUB_SLOT (docs/abi-1.4.md, "Stub version"): the watch reports 1.0.0.73 whatever app.bin it runs, so this is the
@@ -86,7 +92,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 39 = both: 37 was Ember's alone, 38 every other firmware's without `volume`
 // 40 = Cinder and Ember: Blood Oxygen, Active Score, Sleep and Stress are back
 // 41 = Ember on the Watch 3 Pro (firmwares/ember/wp3-stub, header version 0x10); the other stubs are as in 40
-pub const STUB_VERSION: u32 = 41;
+// 42 is left to an open change (Cinder and Ember: screens slide on the composer)
+// 43 = Cinder and Ember: a long press on a stock app hides it from the app list (hidden.rs), "Hidden apps" in the stock
+//      Settings brings it back; no new hook
+pub const STUB_VERSION: u32 = 43;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {

@@ -15,6 +15,16 @@ pub struct Entry {
     pub features: u8,
 }
 
+// a stock app's Entry (stub 43, `lv::stock_apps`): this + its row in the stock list in place of a slot, so slot + 1 is the
+// stub's launch code as for an app
+const STOCK_SLOT: u8 = wp2_core::layout::LAUNCH_STOCK - 1;
+
+impl Entry {
+    pub fn stock_row(&self) -> Option<u8> {
+        self.slot.checked_sub(STOCK_SLOT).filter(|&i| i < wp2_core::hidden::ROWS)
+    }
+}
+
 pub fn entry(slot: u8, raw: &[u8; HEADER_SIZE]) -> Option<Entry> {
     let h = parse_header(raw).ok()?;
     check_slot(&h, slot).ok()?;
@@ -123,11 +133,32 @@ pub fn scan() -> [Option<Entry>; ROWS] {
 pub const CRASHED: i32 = -1000;
 
 // Label texts, NUL-terminated for lv_label_set_text.
-pub type Text = [u8; 26];
+pub type Text = [u8; 50];
+
+// the shown names of `lv::stock_apps`, by stock row: longer than Entry::name in some languages
+#[cfg(target_os = "none")]
+fn stock_names() -> &'static mut [Text; wp2_core::hidden::ROWS as usize] {
+    static mut NAMES: [Text; wp2_core::hidden::ROWS as usize] = [[0; 50]; wp2_core::hidden::ROWS as usize];
+    unsafe { &mut *core::ptr::addr_of_mut!(NAMES) }
+}
+
+/// `s` into `t`, cut at a character's end, NUL-terminated (`t` is zeros).
+#[cfg_attr(feature = "wp3", allow(dead_code))]
+pub fn copy_text(t: &mut Text, s: &[u8]) {
+    let mut n = s.len().min(t.len() - 1);
+    while n < s.len() && n > 0 && s[n] & 0xC0 == 0x80 {
+        n -= 1;
+    }
+    t[..n].copy_from_slice(&s[..n]);
+}
 
 // "word-guess" shows as "Word Guess" (wp2_core::order::title).
 pub fn name_text(e: &Entry) -> Text {
-    let mut t = [0; 26];
+    #[cfg(target_os = "none")]
+    if let Some(i) = e.stock_row() {
+        return stock_names()[usize::from(i)];
+    }
+    let mut t = [0; 50];
     t[..usize::from(e.len)].copy_from_slice(&e.name[..usize::from(e.len)]);
     wp2_core::order::title(&mut t[..usize::from(e.len)]);
     t
@@ -135,7 +166,7 @@ pub fn name_text(e: &Entry) -> Text {
 
 // first character of the name (ASCII upper-cased) for the row icon
 pub fn initial(e: &Entry) -> Text {
-    let mut t = [0; 26];
+    let mut t = [0; 50];
     let n = e.name[1..usize::from(e.len).max(1)].iter().take_while(|&&b| b & 0xC0 == 0x80).count() + 1;
     t[..n].copy_from_slice(&e.name[..n]);
     t[0] = t[0].to_ascii_uppercase();
@@ -144,7 +175,7 @@ pub fn initial(e: &Entry) -> Text {
 
 pub fn error_text(code: i32) -> Text {
     if code == CRASHED {
-        let mut t = [0; 26];
+        let mut t = [0; 50];
         t[..7].copy_from_slice(b"Crashed");
         return t;
     }
@@ -161,7 +192,7 @@ pub fn version_text(v: u32) -> Text {
 }
 
 fn num(prefix: &[u8], neg: bool, mut v: u32) -> Text {
-    let mut t = [0; 26];
+    let mut t = [0; 50];
     t[..prefix.len()].copy_from_slice(prefix);
     let mut n = prefix.len();
     if neg {
@@ -197,6 +228,8 @@ pub const ICON_X: i32 = (ROW_H - ICON) / 2;
 pub const TEXT_X: i32 = ICON_X + ICON + 20;
 pub const PAD_R: i32 = 28;
 pub const VER_W: i32 = 64;
+#[cfg(target_os = "none")]
+const PLUS: i32 = 26;
 pub const NAME_W: i32 = COL_W - TEXT_X - PAD_R - VER_W - 8;
 pub const PAD_BOTTOM: i32 = 466 - TITLE_Y - ROW_H;
 
@@ -225,6 +258,7 @@ pub enum Glyph {
     Page,
     Face,
     Delete,
+    Hide,
     /// a plain centred button (Cancel)
     None,
 }
@@ -364,12 +398,17 @@ pub mod lv {
         if !icon_ok(desc, image_size) {
             return null_mut();
         }
+        icon_block(|px| fs::read_exact(file, px))
+    }
+
+    // an icon's block, its pixels by `fill`; NULL without memory or when `fill` fails
+    fn icon_block(fill: impl FnOnce(&mut [u8]) -> bool) -> *mut u8 {
         let block = heap::alloc(RES, BLOCK, 0x40);
         if block.is_null() {
             return block;
         }
         let px = unsafe { block.add(HEAD) };
-        if !fs::read_exact(file, unsafe { core::slice::from_raw_parts_mut(px, ICON_BYTES as usize) }) {
+        if !fill(unsafe { core::slice::from_raw_parts_mut(px, ICON_BYTES as usize) }) {
             unsafe { heap::free(RES, block) };
             return null_mut();
         }
@@ -378,6 +417,50 @@ pub mod lv {
         (head[2], head[4], head[5], head[6], head[8]) = (BLOCK, ICON_SIDE, ICON_SIDE, 3, px as u32);
         sync_psram(block, BLOCK);
         block
+    }
+
+    /// The stock apps in `mask` (a bit per stock row) as list rows, with their icons and names in the watch's language from
+    /// the stock list's own resources (docs/recon.md "Stock app list"). Rows of the list as `scan` packs them.
+    #[cfg(not(feature = "wp3"))]
+    pub fn stock_apps(mask: u32) -> [Option<Entry>; ROWS] {
+        let mut out = [None; ROWS];
+        let mut scene = [0u32; 3];
+        let lang = stock!(SCENE_LANG, fn() -> u32)();
+        let open = stock!(SCENE_OPEN, fn(u32, *mut u32, u32, u32, u32) -> i32)(APPLIST_SCENE, scene.as_mut_ptr(), SCENE_STY,
+                                                                              SCENE_RES, lang) >= 0;
+        for (row, i) in (0..wp2_core::hidden::ROWS).filter(|i| mask & 1 << i != 0).take(ROWS).enumerate() {
+            // {icon id, label id, target}
+            let ids = APPLIST_TABLE + 12 * u32::from(i);
+            let (mut img, mut name) = ([0u32; 3], [0u32; 2]);
+            let mut icon = null_mut();
+            if open && stock!(SCENE_IMGS, fn(*mut u32, u32, *mut u32, u32, u32) -> i32)(scene.as_mut_ptr(), ids, img.as_mut_ptr(), 0, 1) >= 0 {
+                if img[0] == CF_TRUE_COLOR_ALPHA | ICON_SIDE << 10 | ICON_SIDE << 21 && img[2] != 0 {
+                    icon = icon_block(|px| {
+                        unsafe { core::ptr::copy_nonoverlapping(img[2] as *const u8, px.as_mut_ptr(), px.len()) };
+                        true
+                    });
+                }
+                stock!(SCENE_IMGS_FREE, fn(*mut u32, u32))(img.as_mut_ptr(), 1);
+            }
+            let text = &mut stock_names()[usize::from(i)];
+            *text = [0; 50];
+            if open && stock!(SCENE_TEXTS, fn(*mut u32, u32, *mut u32, u32) -> i32)(scene.as_mut_ptr(), ids + 4, name.as_mut_ptr(), 1) >= 0 {
+                if name[0] != 0 {
+                    copy_text(text, unsafe { core::ffi::CStr::from_ptr(name[0] as *const _) }.to_bytes());
+                }
+                stock!(SCENE_TEXTS_FREE, fn(*mut u32, u32))(name.as_mut_ptr(), 1);
+            }
+            let slot = STOCK_SLOT + i;
+            // the letter of a row without its icon; no version, no size
+            let mut first = [0; 24];
+            first.copy_from_slice(&text[..24]);
+            out[row] = Some(Entry { slot, name: first, len: 24, version: u32::MAX, size: 0, features: 0 });
+            set_icon(row, slot, icon);
+        }
+        if open {
+            stock!(SCENE_CLOSE, fn(*mut u32))(scene.as_mut_ptr());
+        }
+        out
     }
 
     pub fn set_icon(row: usize, slot: u8, block: *mut u8) {
@@ -468,7 +551,7 @@ pub mod lv {
     }
 
     fn text(s: &[u8]) -> Text {
-        let mut t = [0; 26];
+        let mut t = [0; 50];
         t[..s.len()].copy_from_slice(s);
         t
     }
@@ -476,7 +559,8 @@ pub mod lv {
     // UI thread (view msg 3). `click` gets CLICKED with the row index as user data.
     // `long` gets LONG_PRESSED likewise (a CLICKED still follows on release).
     // `pick`: the double press picker (stub 25), Some(the picked slot): "Off" first (PICK_OFF), the picked row's name red
-    pub fn build(scr: Obj, entries: &[Option<Entry>; ROWS], click: Cb, long: Cb, pick: Option<Option<u8>>) {
+    // `hidden`: the hidden stock apps (stub 43), a plus on each: a tap shows it again
+    pub fn build(scr: Obj, entries: &[Option<Entry>; ROWS], click: Cb, long: Cb, pick: Option<Option<u8>>, hidden: bool) {
         let u = ui();
         u.font_open = stock!(LVGL_BITMAP_FONT_OPEN, fn(*mut u32, *const u8) -> i32)(u.font.as_mut_ptr(), FONT_PATH.as_ptr()) == 0;
         let font = if u.font_open { u.font.as_ptr() as u32 } else { LV_FONT_DEFAULT };
@@ -486,7 +570,11 @@ pub mod lv {
         style(cont, LV_STYLE_PAD_BOTTOM, PAD_BOTTOM as u32, 0);
         style(cont, LV_STYLE_TEXT_FONT, font, 0);
         style(cont, LV_STYLE_TEXT_COLOR, WHITE, 0);
-        let title = label(cont, 0, TITLE_Y, 466, lh, &text(if pick.is_some() { b"Double press" } else { b"Apps" }));
+        let title = label(cont, 0, TITLE_Y, 466, lh, &text(match (pick, hidden) {
+            (Some(_), _) => b"Double press",
+            (_, true) => b"Hidden apps",
+            _ => b"Apps",
+        }));
         style(title, LV_STYLE_TEXT_ALIGN, ALIGN_CENTER, 0);
         // the user's accent (docs/accent-color.md, "Setting"); the red Delete button stays red: it means danger
         let accent = u32::from(crate::accent::effective().rgb);
@@ -541,8 +629,13 @@ pub mod lv {
             };
             stock!(LV_OBJ_CLEAR_FLAG, fn(Obj, u32))(icon, FLAG_CLICKABLE);
             let shown = version_fits(e.version);
-            let name_w = if shown { NAME_W } else { NAME_W + 8 + VER_W };
+            let name_w = if shown { NAME_W } else if hidden { NAME_W + 8 + VER_W - PLUS - 12 } else { NAME_W + 8 + VER_W };
             u.names[i] = label(row, TEXT_X, ty, name_w, lh, &name_text(e));
+            if hidden {
+                let (x, y) = (COL_W - PAD_R - PLUS, (ROW_H - PLUS) / 2);
+                bar(row, x, y + (PLUS - 4) / 2, PLUS, 4, accent, 2);
+                bar(row, x + (PLUS - 4) / 2, y, 4, PLUS, accent, 2);
+            }
             if pick == Some(Some(e.slot)) {
                 style(u.names[i], LV_STYLE_TEXT_COLOR, accent, 0);
             }
@@ -554,7 +647,8 @@ pub mod lv {
             rows += 1;
         }
         if rows == 0 {
-            label(cont, COL_X + TEXT_X, TOP + PITCH * off + ty, NAME_W, lh, &text(b"No apps"));
+            label(cont, COL_X + TEXT_X, TOP + PITCH * off + ty, NAME_W + 8 + VER_W, lh,
+                  &text(if hidden { b"No hidden apps" } else { b"No apps" }));
         }
         // as the stock app list (0x1005EFA6); the bar also gives the list the knob flag
         let bar = stock!(JX_SCROLL_BAR_CREATE, fn(Obj) -> Obj)(scr);
@@ -601,7 +695,7 @@ pub mod lv {
         stock!(LV_OBJ_CLEAR_FLAG, fn(Obj, u32))(icon, FLAG_CLICKABLE);
         let t = label(c, COL_X, SHEET_NAME_Y, COL_W, lh, &name_text(entry));
         style(t, LV_STYLE_TEXT_ALIGN, ALIGN_CENTER, 0);
-        let t = label(c, COL_X, SHEET_SIZE_Y, COL_W, sh, &size_text(entry.size));
+        let t = label(c, COL_X, SHEET_SIZE_Y, COL_W, sh, &if entry.stock_row().is_some() { text(b"Stock app") } else { size_text(entry.size) });
         style(t, LV_STYLE_TEXT_ALIGN, ALIGN_CENTER, 0);
         style(t, LV_STYLE_TEXT_FONT, small, 0);
         style(t, LV_STYLE_TEXT_COLOR, GREY, 0);
@@ -716,6 +810,18 @@ pub mod lv {
                 bar(p, x + 8, y + 14, 28, 29, RED, 5);
                 bar(p, x + 16, y + 19, 3, 18, ROW_BG, 1);
                 bar(p, x + 25, y + 19, 3, 18, ROW_BG, 1);
+            }
+            // an eye crossed out
+            Glyph::Hide => {
+                bar(p, x, y + 9, 44, 26, WHITE, 13);
+                bar(p, x + 4, y + 13, 36, 18, ROW_BG, 9);
+                disc(p, x + 16, y + 16, 12, WHITE);
+                for i in 0..17 {
+                    bar(p, x + 5 + 2 * i, y + 2 + 2 * i, 7, 5, ROW_BG, 1);
+                }
+                for i in 0..18 {
+                    bar(p, x + 3 + 2 * i, y + 4 + 2 * i, 4, 4, WHITE, 2);
+                }
             }
             Glyph::None => {}
         }
@@ -881,6 +987,20 @@ mod tests {
     fn names_show_as_titles() {
         // the rule itself: wp2_core::order tests
         assert_eq!(cstr(&name_text(&entry(0, &header(b"word-guess", 0)).unwrap())), b"Word Guess");
+    }
+
+    #[test]
+    fn stock_entries_and_names() {
+        let mut e = entry(0, &header(b"hello", 0)).unwrap();
+        assert_eq!(e.stock_row(), None);
+        e.slot = wp2_core::layout::SLOTS_MAX - 1;
+        assert_eq!(e.stock_row(), None);
+        e.slot = STOCK_SLOT + 12;
+        assert_eq!((e.stock_row(), e.slot + 1), (Some(12), wp2_core::layout::LAUNCH_STOCK + 12));
+        let cut = |s: &str| { let mut t = [0; 50]; copy_text(&mut t, s.as_bytes()); cstr(&t).to_vec() };
+        assert_eq!(cut("Blood Oxygen"), b"Blood Oxygen");
+        assert_eq!(cut(&"я".repeat(30)), "я".repeat(24).as_bytes());
+        assert_eq!(cut(&format!("a{}", "я".repeat(30))), format!("a{}", "я".repeat(24)).as_bytes());
     }
 
     #[test]

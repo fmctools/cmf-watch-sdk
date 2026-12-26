@@ -16,6 +16,7 @@ pub mod fs;
 pub mod gfx;
 pub mod gps;
 pub mod heart;
+pub mod hidden;
 pub mod heap;
 pub mod memory;
 pub mod motion;

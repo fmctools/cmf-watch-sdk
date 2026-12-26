@@ -103,6 +103,9 @@ mod view {
         // opened from the "Double press" row of the stock Settings (StubRam.launch LAUNCH_PICK, stub 25): the rows pick
         // the app, then the view pops back there
         pick: bool,
+        // opened from the "Hidden apps" row of the stock Settings (LAUNCH_HIDDEN, stub 43): the rows are the hidden stock
+        // apps, a tap shows one again
+        hidden: bool,
         // the face app is in its always-on display (AOD sent with delta 1)
         ambient: bool,
     }
@@ -111,6 +114,10 @@ mod view {
     const ASK_WIDGET: u8 = 3;
     const ASK_PAGE: u8 = 4;
     const ASK_FACE: u8 = 5;
+    #[cfg(not(feature = "wp3"))]
+    const ASK_HIDE: u8 = 6;
+    #[cfg(not(feature = "wp3"))]
+    const ASK_SHOW: u8 = 7;
 
     // Lives in the loader block: zero again on every open of the view.
     static mut MENU: Menu = Menu {
@@ -130,6 +137,7 @@ mod view {
         sheet_back: false,
         ready_told: false,
         pick: false,
+        hidden: false,
         ambient: false,
     };
 
@@ -161,9 +169,11 @@ mod view {
                 crate::display::set_view(view_id);
                 let m = st();
                 m.scr = scr;
-                m.entries = menu::scan();
-                m.pick = crate::plat::stub_ram().launch == wp2_core::layout::LAUNCH_PICK;
-                menu::lv::build(scr, &m.entries, row_cb, long_cb, m.pick.then(double_slot));
+                let launch = crate::plat::stub_ram().launch;
+                m.pick = launch == wp2_core::layout::LAUNCH_PICK;
+                m.hidden = !cfg!(feature = "wp3") && launch == wp2_core::layout::LAUNCH_HIDDEN;
+                m.entries = entries(launch);
+                menu::lv::build(scr, &m.entries, row_cb, long_cb, m.pick.then(double_slot), m.hidden);
                 m.page = crate::plat::view::page_slot(view_id);
                 app::ON_PAGE.store(m.page.is_some(), Ordering::Release);
                 match m.page {
@@ -233,6 +243,23 @@ mod view {
             }
             _ => 0,
         }
+    }
+
+    // the list's rows: the hidden stock apps, the stock app whose sheet opens over it (stub 43), else the installed apps
+    fn entries(launch: u8) -> [Option<menu::Entry>; menu::ROWS] {
+        #[cfg(not(feature = "wp3"))]
+        {
+            use wp2_core::{hidden, layout::{LAUNCH_BACK, LAUNCH_HIDDEN, LAUNCH_SHEET, LAUNCH_STOCK}};
+            if launch == LAUNCH_HIDDEN {
+                return menu::lv::stock_apps(hidden::read());
+            }
+            let row = (launch & !(LAUNCH_BACK | LAUNCH_SHEET)).wrapping_sub(LAUNCH_STOCK);
+            if launch & LAUNCH_SHEET != 0 && hidden::can_hide(row) {
+                return menu::lv::stock_apps(1 << row);
+            }
+        }
+        let _ = launch;
+        menu::scan()
     }
 
     fn show_app(on: bool) {
@@ -400,6 +427,12 @@ mod view {
         if app::running() || menu::lv::confirm_open() {
             return;
         }
+        #[cfg(not(feature = "wp3"))]
+        if m.hidden {
+            // done by the timer: it deletes the row this event is on
+            (m.answer, m.asked) = (ASK_SHOW, row);
+            return;
+        }
         if m.pick {
             // ponytail: pops on every tap, a second tap before the pop writes again
             use wp2_core::layout::{DOUBLE_ACTION, DOUBLE_ACTIONS};
@@ -509,7 +542,7 @@ mod view {
     // LONG_PRESSED on a menu row: what the app declared (widget, page) on or off, delete, cancel
     extern "C" fn long_cb(e: *mut c_void) {
         let row = menu::lv::row_of(e);
-        if app::running() || st().pick {
+        if app::running() || st().pick || st().hidden {
             return;
         }
         sheet(st(), row);
@@ -518,10 +551,16 @@ mod view {
     fn sheet(m: &mut Menu, row: usize) {
         use menu::{Glyph, SheetRow};
         let Some(entry) = m.entries.get(row).copied().flatten() else { return };
-        let at = |ask: u8| usize::from(ask) << 4 | row;
+        let at = |ask: u8| usize::from(ask) << 8 | row;
         let r = |glyph, title, state, on, ask| SheetRow { glyph, title, state, on, data: at(ask) };
         let mut b = [r(Glyph::None, b"", b"", false, 0); 5];
         let mut n = 0;
+        #[cfg(not(feature = "wp3"))]
+        if entry.stock_row().is_some() {
+            b[0] = r(Glyph::Hide, b"Hide", b"Settings > Hidden apps", false, ASK_HIDE);
+            b[1] = r(Glyph::None, b"Cancel", b"", false, ASK_CLOSE);
+            return menu::lv::confirm(m.scr, row, &entry, &b[..2], sheet_cb);
+        }
         if cards_here() {
             use wp2_core::cards::{fmt, has_page, has_widget, stored};
             let (f, c) = (fmt(crate::plat::HEAP_MODEL), stored(crate::plat::HEAP_MODEL));
@@ -549,7 +588,7 @@ mod view {
     extern "C" fn sheet_cb(e: *mut c_void) {
         let m = st();
         let data = menu::lv::row_of(e);
-        (m.answer, m.asked) = ((data >> 4) as u8, data & 0xF);
+        (m.answer, m.asked) = ((data >> 8) as u8, data & 0xFF);
     }
 
     // the face app's view at SUSPEND with the AOD setting on (the stub's face presenter set StubRam aod, stub 27)
@@ -626,6 +665,15 @@ mod view {
                 fs::unlink(crate::crash::guard::path(true));
                 return set_face((face_slot() != Some(entry.slot)).then_some(entry.slot));
             }
+            #[cfg(not(feature = "wp3"))] ASK_HIDE | ASK_SHOW => {
+                use wp2_core::hidden;
+                let Some(row) = entry.stock_row() else { return };
+                hidden::write(hidden::with(hidden::read(), row, answer == ASK_HIDE));
+                if m.hidden {
+                    rebuild(m, layout::LAUNCH_HIDDEN);
+                }
+                return;
+            }
             ASK_DELETE => {}
             _ => return,
         }
@@ -648,9 +696,13 @@ mod view {
             set_face(None);
         }
         m.failed = None;
+        rebuild(m, 0);
+    }
+
+    fn rebuild(m: &mut Menu, launch: u8) {
         menu::lv::delete();
-        m.entries = menu::scan();
-        menu::lv::build(m.scr, &m.entries, row_cb, long_cb, None);
+        m.entries = entries(launch);
+        menu::lv::build(m.scr, &m.entries, row_cb, long_cb, None, m.hidden);
     }
 
     // the app a double press of the crown starts: layout::DOUBLE_PATH, its slot, then its name for the Settings row

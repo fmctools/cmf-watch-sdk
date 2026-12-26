@@ -5,7 +5,8 @@ use core::mem::transmute;
 use wp2_core::fs::{self, File};
 use wp2_core::heap::{self, RES};
 use crate::SLOTS;
-use wp2_core::layout::{slot_path, stub_ram, LAUNCH_BACK, LAUNCH_SHEET};
+use wp2_core::hidden;
+use wp2_core::layout::{slot_path, stub_ram, LAUNCH_BACK, LAUNCH_SHEET, LAUNCH_STOCK};
 use wp2_core::load::sync_psram;
 use wp2_core::pkg::{check_slot, icon_ok, parse_header, HEADER_SIZE, ICON_DESC};
 
@@ -160,7 +161,8 @@ fn chain(cont: Obj, first: Obj, hidden: &[u8]) {
 
 /// A row per installed app at the top of the list (its package icon, else the Custom Apps one, and its name; a tap
 /// starts it, its end comes back here), then the stock rows whose index is in `keep` (stock order, docs/firmwares.md
-/// lists them). Apps in slot order. Without the stock rows built, the list stays stock.
+/// lists them) and the user did not hide (wp2_core::hidden; a long press on one offers it). Apps in slot order.
+/// Without the stock rows built, the list stays stock.
 pub fn app_rows(data: *mut u8, keep: &[u8]) {
     let cont = container(data);
     if cont.is_null() {
@@ -174,14 +176,20 @@ pub fn app_rows(data: *mut u8, keep: &[u8]) {
     }
     let mut hidden = [0u8; ROWS as usize];
     let mut n = 0;
-    for i in (0..ROWS).filter(|i| !keep.contains(i)) {
-        stock!(OBJ_ADD_FLAG, fn(Obj, u32) -> ())(stock!(OBJ_GET_CHILD, fn(Obj, i32) -> Obj)(cont, i.into()), HIDDEN);
+    let shown = shown(keep);
+    for i in 0..ROWS {
+        let row = stock!(OBJ_GET_CHILD, fn(Obj, i32) -> Obj)(cont, i.into());
+        if shown(i) {
+            stock_long_press(row, i);
+            continue;
+        }
+        stock!(OBJ_ADD_FLAG, fn(Obj, u32) -> ())(row, HIDDEN);
         hidden[n] = i;
         n += 1;
     }
     if first.is_null() {
         // no app: the first kept stock row goes to the top
-        let Some(top) = (0..ROWS).find(|i| keep.contains(i)) else { return };
+        let Some(top) = (0..ROWS).find(|&i| shown(i)) else { return };
         first = stock!(OBJ_GET_CHILD, fn(Obj, i32) -> Obj)(cont, top.into());
         hidden[n] = top;
         n += 1;
@@ -202,6 +210,19 @@ fn app_row(cont: Obj, data: *mut u8, slot: u8) -> Option<Obj> {
 fn long_press(obj: Obj, slot: u8) {
     stock!(OBJ_ADD_EVENT_CB, fn(Obj, extern "C" fn(*mut u8), u32, *mut u8) -> *mut u8)(obj, open_sheet, LONG_PRESSED,
                                                                                        app_user(slot));
+}
+
+/// The stock rows that show: in `keep` and not hidden by the user.
+fn shown(keep: &[u8]) -> impl Fn(u8) -> bool + '_ {
+    let mask = hidden::read();
+    move |i| keep.contains(&i) && mask & 1 << i == 0
+}
+
+/// A long press on a stock row or icon: the loader's sheet with "Hide"
+fn stock_long_press(obj: Obj, i: u8) {
+    if hidden::can_hide(i) {
+        long_press(obj, LAUNCH_STOCK - 1 + i);
+    }
 }
 
 fn app_user(slot: u8) -> *mut u8 {
@@ -275,7 +296,7 @@ pub extern "C" fn wp2_applist_grid(view: *mut u8) -> i32 {
 }
 
 /// An icon per installed app first (slot order; a tap starts it, its end comes back here), then the stock icons whose
-/// index is in `keep`. Without the stock icons built, the grid stays stock.
+/// index is in `keep` and the user did not hide. Without the stock icons built, the grid stays stock.
 pub fn grid_apps(data: *mut u8, keep: &[u8]) {
     let cont = grid_container(data);
     let mut ours: [Obj; SLOTS as usize] = [core::ptr::null_mut(); SLOTS as usize];
@@ -287,7 +308,15 @@ pub fn grid_apps(data: *mut u8, keep: &[u8]) {
             n += 1;
         }
     }
-    grid(data, cont, &ours[..n], |i| keep.contains(&i));
+    if cont.is_null() {
+        return;
+    }
+    let shown = shown(keep);
+    let objs = unsafe { *(data.add(G_OBJS) as *const *mut Obj) };
+    for i in (0..ROWS).filter(|&i| shown(i)) {
+        stock_long_press(unsafe { *objs.add(i.into()) }, i);
+    }
+    grid(data, cont, &ours[..n], shown);
 }
 
 /// The grid's container when the stock layout built all its icons, else NULL (then nothing gets created).
