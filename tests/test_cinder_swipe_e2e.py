@@ -1,6 +1,6 @@
 """Cinder's interactive back swipe (docs/recon.md "Cinder: interactive back swipe"): a right drag from the left edge
-moves the stock view with the finger, over the previous screen (stub 18, docs/recon.md "Back swipe: the previous
-screen underneath"); let go short of 130 px it slides back, past it the view slides out and the stock back key pops
+moves the stock view with the finger, over the previous screen (docs/recon.md "Transitions on the
+composer"); let go short of 130 px it slides back, past it the view slides out and the stock back key pops
 it, once. A right swipe from mid-screen still pops at once (the stock path), and the face's card
 pages keep their own drag. Needs target/cinder/app-wp2.bin (scripts/build-fw cinder). Frames go to runs/cinder-swipe/."""
 import re
@@ -12,7 +12,8 @@ from tests.test_demo_e2e import save_png
 from wp2apps import firmware, paths
 
 OUT = paths.ROOT / "runs" / "cinder-swipe"
-STATE, X, BACKS = harness.STUB_RAM + 0xBFA, harness.STUB_RAM + 0xBFE, harness.STUB_RAM + 0xC00  # StubRam swipe_*
+STATE, BACKS = harness.STUB_RAM + 0xBFA, harness.STUB_RAM + 0xC00  # StubRam swipe_state, swipe_backs
+X = harness.STUB_RAM + 0xD58 + 0x20  # StubRam fx.x (fx.rs)
 CLOCK_VIEW, SETTINGS_VIEW, APP_VIEW = 16, 0x44, 0xA0  # Settings > App view (y 290)
 
 
@@ -28,9 +29,9 @@ def drag(emu, xs, *, frame=None):
 
 
 def lit(w, px, right):
-    """Share of pixels brighter than black in the strip 30..right-10 (rows 120..340)."""
+    """Share of pixels brighter than black in the strip 30..right-10 (rows 120..340): the screen underneath is dark."""
     xs, ys = range(30, max(31, right - 10)), range(120, 340)
-    on = sum(1 for y in ys for x in xs if max(px[(y * w + x) * 3:(y * w + x) * 3 + 3]) > 24)
+    on = sum(1 for y in ys for x in xs if max(px[(y * w + x) * 3:(y * w + x) * 3 + 3]) > 4)
     return on / (len(xs) * len(ys))
 
 
@@ -63,7 +64,7 @@ class CinderSwipeTest(unittest.TestCase):
             self.assertEqual(emu.peek(X, 2), b"\0\0", "back at its place")
             self.assertNotIn("view_stack: jump", emu.uart()[mark:])
             self.assertEqual(backs(), 0)
-            self.assertIn("view 68 deleted", emu.uart()[mark:], "the view underneath goes again")
+            self.assertNotIn("view 68", emu.uart()[mark:], "Settings underneath is its picture, no view is made")
 
             # long: out and one pop, App view -> Settings, then Settings -> the face
             for at, to in ((APP_VIEW, SETTINGS_VIEW), (SETTINGS_VIEW, CLOCK_VIEW)):
@@ -92,18 +93,17 @@ class CinderSwipeTest(unittest.TestCase):
             self.assertEqual(harness.focused(emu), CLOCK_VIEW)
             self.assertEqual(backs(), before)
 
-            # the app list itself: a short drag over the face (the view cache, made and dropped again), then back to it
+            # the app list itself: a short drag over the face, then back to it
             emu.send("c 1", "c 0", pause=3)
             self.assertEqual(harness.focused(emu), harness.APPLIST_VIEW)
             mark = len(emu.uart())
             self.assertGreater(drag(emu, SHORT, frame="short-mid-list.png"), 0.05, "the face under the list")
             self.assertEqual(harness.focused(emu), harness.APPLIST_VIEW)
-            self.assertIn("view_cache: deinit", emu.uart()[mark:])
             self.assertNotIn("view_stack: jump", emu.uart()[mark:])
             self.assertGreater(drag(emu, LONG, frame="long-mid-list.png"), 0.05, "the face under the list")
             self.assertEqual(harness.focused(emu), CLOCK_VIEW)
             self.assertEqual(backs(), before + 1)
-            # the face the swipe made underneath is the view cache's: its pages still drag
+            # the face's pages still drag
             harness.swipe(emu, 420, 233, 40, 233, steps=4)
             self.assertNotEqual(harness.focused(emu), CLOCK_VIEW)
             save_png(OUT / "face-card-after.png", *emu.frame())

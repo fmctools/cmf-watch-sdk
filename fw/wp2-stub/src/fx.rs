@@ -1,0 +1,933 @@
+//! Screens slide in and out (header version 22; docs/recon.md "Transitions on the composer"). `wp2apps firmware` points
+//! the view stack's `bl`s of the jump at `wp2_push` (0x101893EC) and `wp2_pop` (pop 0x1018981E, reset 0x101895DC), and
+//! the post hook (`wp2_post`, before dots.rs's) asks `compose` for the layers. LVGL and the views know nothing of it: a view is made at its
+//! place and the stock's jump stays as it is; only what the composer gets is moved. So a slide goes on at the panel's
+//! rate (each post asks for the next vsync's) while the UI thread makes the new screen.
+//!
+//! - push: the panel is copied, the stock jumps, the copy holds the panel until the new view has drawn itself, then
+//!   that slides in over the copy. The copy is kept for the way back.
+//! - back drag (swipe.rs, the loader): the top view follows the finger over the kept copy, at once: nothing is made.
+//!   Without a copy (or with one of the face that is a minute old) the view below is made live as before
+//!   (wp2_core::underlay).
+//! - pop: with a copy of the screen below the top view slides out first, then the stock pops; else the top view is
+//!   copied, the stock pops and the copy slides out over the new view.
+//! - the button's app list over the face: the same steps, but the old screen shrinks into the dark and the new one comes
+//!   out of it. The display engine scales; the composer cannot ask it to, so `wp2_de` does for the layers that carry a
+//!   scale in their colour.
+//!
+//! - a box of the stock's (its view 62: a message, a call, a question) over any screen: the same zoom. The screen below
+//!   lives on, so only the box is copied, when it goes.
+//!
+//! The stock's allocator never fails: without a block for a request it stops the watch until the watchdog's reset. So
+//! each request comes through `wp2_heap` first, and the copies go when there is no room beside them.
+//!
+//! `compose` runs on lvglworkq and displayworkq, both of which preempt the UI thread; all else is on the UI thread.
+//! `phase` is written last there.
+
+use core::ffi::c_void;
+use core::mem::transmute;
+use core::sync::atomic::{compiler_fence, Ordering};
+use wp2_core::fx::{Api, at, band, black, corner, dark, darken, slide_ms, under_x, zoom, Fx, Phase, Posted, Side, LO, W, ZOOM_MS};
+use wp2_core::heap::{self, FB, HEAP};
+use wp2_core::layout::{stub_ram, StubRam};
+use wp2_core::load::sync_psram;
+use wp2_core::stock::{LV_TIMER_CREATE, LV_TIMER_DEL, OS_SLEEP, SYS_CLOCK_TICK_GET};
+use wp2_core::underlay;
+
+use crate::dots::{self, buf_init, repaint};
+use crate::stock::{Layer, NONE, POST, VIEWS};
+
+// the view stack's jump (old entry, new entry) -> res, and the id it went to
+const JUMP: usize = 0x1018_91F9;
+const JUMP_TO: u32 = 0x3804_83A2;
+const FOCUSED: usize = 0x1018_C045;
+const INDEV_ACT: u32 = 0x3802_AED4; // LVGL's indev_act: set while LVGL processes an input device
+
+const CLOCK_VIEW: u16 = 0x10;
+const LIST_VIEW: u16 = 0x12;
+const NOTIFY_VIEW: u16 = 0x3E;
+const LOADER_VIEW: u16 = 0xF0;
+const BOX_PRESENTER: usize = 0x100D_8A61;
+/// The two boxes that are open (u16 ids, 0 = none).
+const BOX_IDS: u32 = 0x3800_FAF6;
+/// Boxes that come at once: the AOD and a workout's, the OTA's two.
+const STILL_BOXES: [u16; 4] = [0x113, 0x136, 0x114, 0x115];
+const LAYOUT: u32 = 3;
+const DELETE: u32 = 4;
+
+const HEAP_ALLOC: usize = 0x1014_7125;
+const CURRENT_THREAD: u32 = 0x3804_45B8;
+
+const TICK_MS: u32 = 16;
+/// The loader's view is shown once its app's first screen is in it (StubRam open_ready), at the latest after this.
+const LOADER_MS: u32 = 700;
+/// An older copy of the face is not shown: its time is wrong.
+const FACE_S: u16 = 60;
+/// The composer lets go of a frame within this.
+const ROOM_MS: u32 = 160;
+/// A phase that waits for a view gives up after this.
+const WAIT_MS: u32 = 1500;
+
+/// A copy: a graphic buffer, then its pixels.
+const HEAD: u32 = 0x40;
+const REFS: u32 = 0x1C;
+/// The parts the composer cuts a frame of the round panel into.
+const PARTS: u32 = 7;
+const BYTES: u32 = (W * W * 2) as u32;
+/// What the heap keeps free beside a copy.
+const SPARE: u32 = 0x8_0000;
+/// ... what the face leaves beside one when it is back
+const SPARE_FACE: u32 = 0x4_0000;
+/// ... and beside one that is kept while an app may run.
+const SPARE_KEPT: u32 = 0x30_0000;
+
+const DE_COMPOSE: usize = 0x2FFB_35BD;
+/// Layer blending: over what is below, by the colour's alpha
+const BLEND: u8 = 2;
+/// The colour of a layer with pixels, which nothing else reads: scale it (4096 = 1)
+const SCALED: u32 = 0x5A5A_0000;
+const SCALED_MASK: u32 = 0xFFFF_0000;
+
+macro_rules! stock {
+    ($addr:expr, fn($($t:ty),*) -> $r:ty) => {
+        unsafe { transmute::<usize, extern "C" fn($($t),*) -> $r>($addr as usize) }
+    };
+}
+
+fn rd<T: Copy>(a: u32) -> T {
+    unsafe { (a as *const T).read_volatile() }
+}
+
+fn now() -> u32 {
+    stock!(SYS_CLOCK_TICK_GET, fn() -> u64)() as u32
+}
+
+fn phase(fx: &Fx) -> Phase {
+    Phase::from(unsafe { (&raw const fx.phase).read_volatile() })
+}
+
+/// The fields first, then the phase: a post may come in between.
+fn enter(fx: &mut Fx, p: Phase) {
+    compiler_fence(Ordering::Release);
+    unsafe { (&raw mut fx.phase).write_volatile(p as u8) };
+}
+
+pub fn idle() -> bool {
+    phase(&stub_ram().fx) == Phase::Idle
+}
+
+pub static API: Api = Api { drag, release, phase: phase_now, room };
+
+/// The loader finds the table once a screen was opened (its own is one).
+fn publish(fx: &mut Fx) {
+    fx.api = &raw const API as u32;
+}
+
+extern "C" fn phase_now() -> u32 {
+    phase(&stub_ram().fx) as u32
+}
+
+// ---- the composer's side
+
+fn live(s: Side) -> u32 {
+    if s.view == 0 { 0 } else { underlay::buffer(underlay::node(s.view), None, W) }
+}
+
+fn buffer(s: Side) -> u32 {
+    if s.block != 0 { s.block } else { live(s) }
+}
+
+/// A popup or a message came over the slide: the first view from the top that shows is not one of ours.
+#[inline(never)]
+fn covered(fx: &Fx) -> bool {
+    if matches!(phase(fx), Phase::Wait | Phase::Out) && fx.wait != 0 && !underlay::alive(fx.wait) {
+        return false; // between the old view's delete and the new one's place in the list
+    }
+    let mut v: u32 = rd(VIEWS);
+    while v != 0 {
+        let area: [i16; 4] = rd(v + 8);
+        // not hidden or paused, and on the panel
+        if rd::<u8>(v + 0x10) & 5 == 0 && i32::from(area[0]).abs() < W && i32::from(area[1]).abs() < W {
+            let id: u16 = rd(rd::<u32>(v + 4) + 0x10);
+            return ![fx.a.view, fx.b.view, fx.wait].contains(&id);
+        }
+        v = rd(v);
+    }
+    false
+}
+
+/// The frame while a transition runs: our layers in place of the stock's `count` at `layers` (the end of the stock's
+/// array of 3). None: nothing runs, the frame is the stock's.
+#[inline(never)]
+pub fn compose(layers: *mut Layer, count: u32, last: bool) -> Option<(*mut Layer, u32)> {
+    let ram = stub_ram();
+    if phase(&ram.fx) == Phase::Idle || !(1..=3).contains(&count) {
+        return None;
+    }
+    if covered(&ram.fx) {
+        enter(&mut ram.fx, Phase::Done);
+        return None;
+    }
+    let mut stock = [NONE; 3];
+    let stock = &mut stock[..count as usize];
+    stock.copy_from_slice(unsafe { core::slice::from_raw_parts(layers, count as usize) });
+    step(ram, stock, last);
+    let fx = &ram.fx;
+    let x = i32::from(fx.x);
+    if fx.zoom && phase(fx) == Phase::Slide {
+        let back = fx.to != 0;
+        let (new, scale, dark) = zoom(x, back);
+        let side = if new == back { fx.a } else { fx.b };
+        let top = unsafe { layers.add(count as usize).sub(3) };
+        unsafe {
+            shade(top, 32);
+            layer(top.add(1), buffer(side), 0, SCALED | scale, stock);
+            shade(top.add(2), dark);
+        }
+        done_with(stock);
+        return Some((top, 3));
+    }
+    // from the end of the array down: b, a
+    let mut top = unsafe { layers.add(count as usize) };
+    let mut n = 0;
+    let (a, b) = match phase(fx) {
+        Phase::Wait => (buffer(if fx.a.block != 0 { fx.a } else { fx.b }), 0),
+        Phase::Out => (buffer(fx.a), 0),
+        _ => (buffer(fx.a), buffer(fx.b)),
+    };
+    let still = b == 0;
+    if b != 0 && x < W {
+        let copy = fx.a.block;
+        corners(&mut ram.fx, if copy != 0 { copy } else { b }, Posted { a: if a == 0 { 0 } else { rd(a + 0xC) }, b: rd(b + 0xC), x });
+        top = unsafe { top.sub(1) };
+        unsafe { layer(top, b, x, 0, stock) };
+        n += 1;
+    }
+    if !still && x > 0 && a != 0 {
+        top = unsafe { top.sub(1) };
+        unsafe { shade(top, dark(x)) };
+        n += 1;
+    }
+    if still || x > 0 {
+        top = unsafe { top.sub(1) };
+        unsafe {
+            if a == 0 { shade(top, 32) } else { layer(top, a, if still { 0 } else { under_x(x) }, 0, stock) }
+        }
+        n += 1;
+    }
+    done_with(stock);
+    Some((top, n))
+}
+
+/// The stock's frames we do not show are done with, as the view manager drops its own.
+fn done_with(stock: &[Layer]) {
+    for l in stock {
+        if l.cleanup != 0 {
+            stock!(l.cleanup, fn(u32) -> ())(l.data);
+        }
+    }
+}
+
+/// Replaces `bl display_composer_post` at 0x1018D0BE.
+pub extern "C" fn wp2_post(layers: *mut Layer, count: u32, flags: u32) -> i32 {
+    // a screen sliding in or out has the frame to itself: FIRST_ and LAST_POST_IN_FRAME, the whole panel
+    if let Some((layers, count)) = compose(layers, count, flags & 2 != 0) {
+        let res = stock!(POST, fn(*const Layer, u32, u32) -> i32)(layers, count, flags | 3);
+        posted();
+        return res;
+    }
+    dots::wp2_post(layers, count, flags)
+}
+
+/// After the post: the next vsync's frame, while the slide goes on by itself.
+pub fn posted() {
+    let fx = &stub_ram().fx;
+    if phase(fx) == Phase::Slide {
+        frame(fx);
+    }
+}
+
+const BLACK: Layer = Layer { color: 0xFF00_0000, frame: [0, 0, W as i16 - 1, W as i16 - 1], crop: [0, 0, W as i16 - 1, W as i16 - 1], ..NONE };
+
+/// `n` 32nds of black over all that is below. As `layer`, written in place: displayworkq has 1152 bytes of stack.
+#[inline(never)]
+unsafe fn shade(at: *mut Layer, n: u32) {
+    unsafe {
+        at.write(BLACK);
+        ((*at).color, (*at).blending) = (black(n), if n < 32 { BLEND } else { 0 });
+    }
+}
+
+/// ovl_t of the display engine's driver, and what it has of the pixels.
+#[repr(C)]
+pub struct Overlay {
+    pixels: *mut Pixels,
+    color: u32,
+    frame: [i16; 4], // x, y, w, h
+    blending: u32,
+    _14: u32,
+}
+
+#[repr(C)]
+struct Pixels {
+    size: u32,
+    format: u32,
+    pitch: u32,
+    w: u32,
+    h: u16,
+    _pad: u16,
+    _14: u32,
+    at: u32,
+}
+
+/// Replaces the driver's compose (its API's word 0x101F6DC0), which the composer calls for each of a frame's bands: a
+/// layer of ours that carries a scale gets the pixels that belong into the band. The driver scales what has another
+/// size than its frame, one layer at a time.
+/// (dev, inst, target, layers, count on the stack): on to the driver with nothing of ours left on displayworkq's stack.
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_de(dev: u32, inst: u32, target: u32, layers: *mut Overlay, count: u32) -> i32 {
+    core::arch::naked_asm!(
+        "push {{r0-r4, lr}}",
+        "mov r0, r3",
+        "ldr r1, [sp, #24]",
+        "bl {scale}",
+        "pop {{r0-r4, lr}}",
+        "movw r12, #{lo}",
+        "movt r12, #{hi}",
+        "bx r12",
+        scale = sym scale_layers,
+        lo = const DE_COMPOSE & 0xFFFF,
+        hi = const DE_COMPOSE >> 16,
+    )
+}
+
+extern "C" fn scale_layers(layers: *mut Overlay, count: u32) {
+    for o in unsafe { core::slice::from_raw_parts_mut(layers, count as usize) } {
+        if o.pixels.is_null() || o.color & SCALED_MASK != SCALED {
+            continue;
+        }
+        let scale = o.color & !SCALED_MASK;
+        let px = unsafe { &mut *o.pixels };
+        match band(scale, o.frame.map(i32::from)) {
+            Some((s, d)) => {
+                // the composer's own start of the band, unscaled
+                let start = i32::from(o.frame[1]) * px.pitch as i32 + i32::from(o.frame[0]) * 2;
+                px.at = px.at.wrapping_add((s[1] * px.pitch as i32 + s[0] * 2 - start) as u32);
+                (px.w, px.h) = (s[2] as u32, s[3] as u16);
+                o.frame = d.map(|v| v as i16);
+                o.color = 0;
+            }
+            None => (o.pixels, o.color) = (core::ptr::null_mut(), BLACK.color),
+        }
+    }
+}
+
+/// `buf` with its left edge at x; the stock's cleanup of that buffer's frame goes with it.
+#[inline(never)]
+unsafe fn layer(at: *mut Layer, buf: u32, x: i32, color: u32, stock: &mut [Layer]) {
+    unsafe { at.write(NONE) };
+    let l = unsafe { &mut *at };
+    (l.buf, l.color) = (buf, color);
+    let (x, end) = (x as i16, W as i16 - 1);
+    l.crop = [(-x).max(0), 0, end - x.max(0), end];
+    l.frame = [x.max(0), 0, end + x.min(0), end];
+    if let Some(s) = stock.iter_mut().find(|s| s.buf == buf) {
+        (l.cleanup, l.data) = (s.cleanup, s.data);
+        s.cleanup = 0;
+    }
+}
+
+/// The time's part of the state, at each frame.
+#[inline(never)]
+fn step(ram: &mut StubRam, stock: &[Layer], last: bool) {
+    let fx = &mut ram.fx;
+    let t = now();
+    if matches!(phase(fx), Phase::Wait | Phase::Out) && fx.wait != 0 && fx.painted == 0 {
+        let b = live(Side { view: fx.wait, ..Side::default() });
+        // a layer with a cleanup carries a frame the view has drawn, `last` = all of it
+        fx.painted = u8::from(b != 0 && last && stock.iter().any(|l| l.buf == b && l.cleanup != 0));
+    }
+    if fx.painted != 0 {
+        match phase(fx) {
+            Phase::Wait if fx.wait != LOADER_VIEW || ram.open_ready != 0 || t.wrapping_sub(fx.since) > LOADER_MS => {
+                (fx.at, fx.x) = (0, fx.from);
+                if fx.zoom && fx.a.block == 0 {
+                    round(rd(live(fx.a) + 0xC)); // it shrinks: the panel shows its corners
+                }
+                enter(fx, Phase::Slide);
+            }
+            Phase::Out => enter(fx, Phase::Done),
+            _ => {}
+        }
+    }
+    if phase(fx) == Phase::Slide {
+        if fx.at == 0 {
+            fx.at = t | 1;
+        }
+        let ms = if ram.open_ms != 0 { ram.open_ms } else { fx.ms };
+        let gone = t.wrapping_sub(fx.at).min(0x7FFF_FFFF);
+        let gone = if gone > 0x4000_0000 { 0 } else { gone }; // at is t | 1
+        fx.x = if fx.zoom && gone < ms.into() {
+            (gone * 1000 / u32::from(ms)) as i16
+        } else {
+            at(fx.from.into(), fx.to.into(), gone, ms.into()) as i16
+        };
+        if gone >= ms.into() {
+            // a view that is out stays so until its pop, and until what the pop shows has drawn itself
+            fx.since = t;
+            enter(fx, if fx.to != 0 && fx.b.block == 0 { Phase::Out } else { Phase::Done });
+        }
+    }
+}
+
+/// b's buffer is the same in each frame, and a frame goes on the panel at once or one or two posts after its own. So a
+/// post cuts the oldest one still waiting, whose turn is now, for the one before it is off; its own cut comes later.
+/// The composer holds `PARTS` references to a buffer for each frame that waits. `buf`: one that is in all of them.
+#[inline(never)]
+fn corners(fx: &mut Fx, buf: u32, frame: Posted) {
+    let waiting = rd::<u32>(buf + REFS).saturating_sub(1).div_ceil(PARTS) as usize;
+    let due = if waiting == 0 { frame } else { fx.posts[waiting.min(3) - 1] };
+    if due.b != 0 {
+        cut(due.b, due.a, due.x, fx.a.block == 0);
+    }
+    fx.posts = [frame, fx.posts[0], fx.posts[1]];
+}
+
+/// b at x is cut to its circle: left of it its pixels, which its own round panel never shows, get a's from there.
+/// `black`: a is live, so its own corners on the right go black first (a copy has none).
+/// The cache is synced once for a whole buffer, not by row: a frame that takes 2 ms more misses the next vsync.
+fn cut(b: u32, a: u32, x: i32, black: bool) {
+    let ux = under_x(x);
+    // the GPU drew them too: no stale lines of ours
+    sync_psram(b as *mut u8, BYTES);
+    if a != 0 && black {
+        sync_psram(a as *mut u8, BYTES);
+    }
+    for y in 0..W {
+        let (from, to) = corner(y, x);
+        if from >= to {
+            continue;
+        }
+        let (row, lo) = ((y * W) as usize, LO[y as usize] as usize);
+        unsafe {
+            let dst = (b as *mut u16).add(row);
+            let src = (a as *mut u16).add(row);
+            // a's column of b's column c is c + x - ux
+            let have = if a == 0 { from } else { to.min(W - x + ux).max(from) };
+            if a != 0 && black {
+                core::ptr::write_bytes(src.add(W as usize - lo), 0, lo);
+            }
+            // as dark as the display engine makes a there
+            let (n, src) = (dark(x), src.wrapping_offset((x - ux) as isize));
+            let mut c = from as usize;
+            while c < have as usize {
+                if c % 2 == 0 && c + 2 <= have as usize {
+                    (dst.add(c) as *mut u32).write(darken((src.add(c) as *const u32).read(), n));
+                    c += 2;
+                } else {
+                    dst.add(c).write(darken(u32::from(src.add(c).read()), n) as u16);
+                    c += 1;
+                }
+            }
+            core::ptr::write_bytes(dst.add(have as usize), 0, (to - have) as usize);
+        }
+    }
+    if a != 0 && black {
+        sync_psram(a as *mut u8, BYTES);
+    }
+    sync_psram(b as *mut u8, BYTES);
+}
+
+// ---- the UI thread's side
+
+/// Asks for a frame of the whole panel, on a view that lives.
+fn frame(fx: &Fx) {
+    for id in [fx.b.view, fx.a.view, fx.wait] {
+        let v = underlay::node(id);
+        if id != 0 && !v.is_null() {
+            return repaint(v as u32, [0, 0, W as i16 - 1, W as i16 - 1]);
+        }
+    }
+    repaint(rd(VIEWS + 0x44), [0, 0, W as i16 - 1, W as i16 - 1]);
+}
+
+/// An entry of the view stack: `{cache, group, presenter, u16 id, u16 main}`.
+fn entry(e: *const u32) -> (u16, bool) {
+    if e.is_null() {
+        return (0, false);
+    }
+    unsafe { (*(e.add(3) as *const u16), *e == 0 && *e.add(1) == 0) }
+}
+
+/// Views that move: not the calls and charging (100..=105), the notifications, the loader's app pages.
+fn ordinary(id: u16) -> bool {
+    id != 0 && !(100..=105).contains(&id) && !matches!(id, CLOCK_VIEW | NOTIFY_VIEW) && id < 0xF8
+}
+
+fn focused() -> u16 {
+    stock!(FOCUSED, fn() -> u32)() as u16
+}
+
+fn free_bytes() -> u32 {
+    rd(HEAP + 8)
+}
+
+/// A copy of the view's picture, black outside its circle: 0 when it does not fill the panel or the heap is
+/// short.
+fn grab(view: u16) -> u32 {
+    let v = underlay::node(view);
+    let b = underlay::buffer(v, None, W);
+    if b == 0 || rd::<u32>(v as u32 + 8) != 0 || free_bytes() < HEAD + BYTES + SPARE {
+        return 0;
+    }
+    let block = heap::alloc(FB, HEAD + BYTES, 0x40);
+    if block.is_null() {
+        return 0;
+    }
+    let (src, dst) = (rd::<u32>(b + 0xC) as *mut u16, unsafe { block.add(HEAD as usize) as *mut u16 });
+    // drawn by the GPU too: no stale lines of ours
+    sync_psram(src as *mut u8, BYTES);
+    for y in 0..W as usize {
+        let (row, lo) = (y * W as usize, LO[y] as usize);
+        let n = W as usize - 2 * lo;
+        unsafe {
+            core::ptr::write_bytes(dst.add(row), 0, lo);
+            core::ptr::copy_nonoverlapping(src.add(row + lo), dst.add(row + lo), n);
+            core::ptr::write_bytes(dst.add(row + lo + n), 0, lo);
+        }
+    }
+    sync_psram(dst as *mut u8, BYTES);
+    buf_init(block, W, W, dst as *mut u8);
+    block as u32
+}
+
+/// The composer may still show it: freed by the timer once only our reference is left.
+fn discard(fx: &mut Fx, s: &mut Side) {
+    let block = core::mem::take(s).block;
+    if block != 0 && !heap::locked(|| fx.junk.iter_mut().find(|j| **j == 0).map(|j| *j = block).is_some()) && unseen(block) {
+        unsafe { heap::free(FB, block as *mut u8) };
+    } // ponytail: 3 at once would need four slides within the composer's queue; the fourth would leak
+}
+
+/// The composer has nothing of the copy any more.
+fn unseen(block: u32) -> bool {
+    rd::<u32>(block + REFS) == 1
+}
+
+/// Takes one that can go out of `blocks`: under the heap's lock, for `room` runs on any thread.
+fn take<'a>(mut blocks: impl Iterator<Item = &'a mut u32>) -> u32 {
+    heap::locked(|| blocks.find(|b| **b != 0 && unseen(**b)).map_or(0, core::mem::take))
+}
+
+fn sweep(fx: &mut Fx) {
+    loop {
+        let block = take(fx.junk.iter_mut());
+        if block == 0 {
+            return;
+        }
+        unsafe { heap::free(FB, block as *mut u8) };
+    }
+}
+
+/// Replaces the stock's three `bl`s of its allocator (0x10147124: heap, type, size, align, two on the stack).
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_heap() {
+    core::arch::naked_asm!(
+        "push {{r0-r4, lr}}",
+        "mov r0, r2",
+        "mov r1, r3",
+        "bl {room}",
+        "pop {{r0-r4, lr}}",
+        "movw r12, #{lo}",
+        "movt r12, #{hi}",
+        "bx r12",
+        room = sym room,
+        lo = const HEAP_ALLOC & 0xFFFF,
+        hi = const HEAP_ALLOC >> 16,
+    )
+}
+
+/// Copies go until the heap has a block for `size`: the kept ones, then those of the transition that runs.
+extern "C" fn room(size: u32, align: u32) {
+    if used(&stub_ram().fx) {
+        make_room(size, align);
+    }
+}
+
+fn used(fx: &Fx) -> bool {
+    fx.a.block | fx.b.block | fx.junk.iter().chain(fx.kept.iter().map(|k| &k.block)).fold(0, |n, b| n | b) != 0
+}
+
+#[inline(never)]
+fn make_room(size: u32, align: u32) {
+    let isr: u32;
+    unsafe { core::arch::asm!("mrs {}, ipsr", out(reg) isr, options(nomem, nostack)) };
+    if isr & 0x1FF != 0 || heap::room(size, align) {
+        return;
+    }
+    let fx = &mut stub_ram().fx;
+    let spare = |fx: &mut Fx| {
+        let shown = [fx.a.block, fx.b.block];
+        loop {
+            let block = take(fx.junk.iter_mut().chain(fx.kept.iter_mut().map(|k| &mut k.block)).filter(|b| !shown.contains(b)));
+            if block == 0 {
+                return false;
+            }
+            unsafe { heap::free(FB, block as *mut u8) };
+            if heap::room(size, align) {
+                return true;
+            }
+        }
+    };
+    if spare(fx) || fx.a.block | fx.b.block == 0 || rd::<u32>(CURRENT_THREAD) != fx.ui {
+        return;
+    }
+    // the live side alone stays on the panel, and the tick clears up
+    let (mut a, mut b) = (fx.a, fx.b);
+    fx.x = if a.block != 0 { 0 } else { W as i16 };
+    (fx.a.block, fx.b.block, fx.keep_as) = (0, 0, 0);
+    if phase(fx) != Phase::Idle {
+        enter(fx, Phase::Done);
+        frame(fx);
+    }
+    for s in [&mut a, &mut b] {
+        if !fx.kept.iter().any(|k| k.block == s.block) {
+            discard(fx, s);
+        }
+    }
+    for _ in 0..ROOM_MS / 4 {
+        if spare(fx) || !used(fx) {
+            return;
+        }
+        stock!(OS_SLEEP, fn(u32) -> i32)(4);
+    }
+}
+
+/// Copies of screens that are no longer below the top one go, and all of them when the heap runs short.
+fn prune(fx: &mut Fx) {
+    for i in 0..fx.kept.len() {
+        if !underlay::below_top(fx.kept[i].view) {
+            let mut k = heap::locked(|| core::mem::take(&mut fx.kept[i]));
+            discard(fx, &mut k);
+        }
+    }
+}
+
+fn keep(fx: &mut Fx, mut s: Side) {
+    prune(fx);
+    if free_bytes() < SPARE_KEPT || !underlay::below_top(s.view) {
+        return discard(fx, &mut s);
+    }
+    // the same view's older one, a free place, else the oldest
+    let mut old = heap::locked(|| {
+        let i = fx.kept.iter().position(|k| k.view == s.view).or(fx.kept.iter().position(|k| k.block == 0)).unwrap_or(0);
+        fx.kept[i..].rotate_left(1);
+        core::mem::replace(&mut fx.kept[wp2_core::fx::KEEP - 1], s)
+    });
+    discard(fx, &mut old);
+}
+
+/// The kept copy of the screen `view`, as `a`: `room` leaves it.
+fn copy_of(fx: &mut Fx, view: u16) -> Option<Side> {
+    let now = secs();
+    let old = |k: &Side| view == CLOCK_VIEW && now.wrapping_sub(k.made) > FACE_S;
+    heap::locked(|| {
+        fx.a = fx.kept.iter().find(|k| k.block != 0 && k.view == view && !old(k)).copied()?;
+        Some(fx.a)
+    })
+}
+
+/// Seconds, for ages of less than 18 hours.
+fn secs() -> u16 {
+    (stock!(SYS_CLOCK_TICK_GET, fn() -> u64)() / 1000) as u16
+}
+
+fn timer(fx: &mut Fx) {
+    if fx.timer == 0 {
+        fx.timer = stock!(LV_TIMER_CREATE, fn(extern "C" fn(*mut u8), u32, *mut c_void) -> *mut u8)(
+            tick,
+            TICK_MS,
+            core::ptr::null_mut(),
+        ) as u32;
+    }
+}
+
+/// Everything of a transition but `zoom`, which the caller sets before.
+fn begin(ram: &mut StubRam, p: Phase, a: Side, b: Side, from: i32, to: i32) {
+    let fx = &mut ram.fx;
+    (fx.a, fx.b, fx.x, fx.from, fx.to) = (a, b, from as i16, from as i16, to as i16);
+    (fx.ms, fx.at, fx.since) = (if fx.zoom { ZOOM_MS } else { slide_ms(from, to) } as u16, 0, now());
+    timer(fx);
+    enter(fx, p);
+    frame(fx);
+}
+
+/// Black outside the panel's circle.
+fn round(px: u32) {
+    sync_psram(px as *mut u8, BYTES); // the GPU drew it: no stale lines of ours
+    for y in 0..W as usize {
+        let lo = LO[y] as usize;
+        let row = unsafe { (px as *mut u16).add(y * W as usize) };
+        unsafe {
+            core::ptr::write_bytes(row, 0, lo);
+            core::ptr::write_bytes(row.add(W as usize - lo), 0, lo);
+        }
+    }
+    sync_psram(px as *mut u8, BYTES);
+}
+
+/// Whatever runs ends now, with the stock's own frame next.
+fn finish(ram: &mut StubRam) {
+    if phase(&ram.fx) == Phase::Idle {
+        return;
+    }
+    let fx = &mut ram.fx;
+    enter(fx, Phase::Idle);
+    if fx.b.block == 0 {
+        // what its corners showed goes
+        let v = underlay::node(fx.b.view);
+        for i in 0..2 {
+            let b = underlay::buffer(v, Some(i), W);
+            if b != 0 {
+                round(rd(b + 0xC));
+            }
+        }
+    }
+    underlay::settle(&mut ram.swipe_under);
+    let (mut a, mut b) = (fx.a, fx.b);
+    if fx.keep_as != 0 {
+        a.view = fx.keep_as;
+        keep(fx, a);
+    } else if a.block != 0 && !fx.kept.iter().any(|k| k.block == a.block) {
+        discard(fx, &mut a);
+    }
+    discard(fx, &mut b);
+    frame(fx);
+    (fx.a, fx.b, fx.wait, fx.painted, fx.keep_as, fx.posts) = (Side::default(), Side::default(), 0, 0, 0, Default::default());
+    fx.zoom = false;
+    prune(fx);
+}
+
+extern "C" fn tick(_timer: *mut u8) {
+    let ram = stub_ram();
+    let waited = now().wrapping_sub(ram.fx.since);
+    match phase(&ram.fx) {
+        Phase::Idle => {
+            sweep(&mut ram.fx);
+            if ram.fx.junk == [0; 3] {
+                stock!(LV_TIMER_DEL, fn(*mut u8) -> ())(ram.fx.timer as *mut u8);
+                ram.fx.timer = 0;
+            }
+        }
+        Phase::Done => finish(ram),
+        Phase::Wait | Phase::Out if waited > WAIT_MS => finish(ram),
+        // no other post may come: the view has drawn itself (the loader's is ready), or a frame was dropped
+        Phase::Wait if ram.fx.painted != 0 => frame(&ram.fx),
+        Phase::Slide => frame(&ram.fx),
+        _ => {}
+    }
+    underlay::settled(&mut ram.swipe_under);
+}
+
+// ---- the view stack
+
+fn jump(old: *const u32, new: *const u32) -> i32 {
+    stock!(JUMP, fn(*const u32, *const u32) -> i32)(old, new)
+}
+
+/// Replaces `bl 0x101891F8` in the stack's push/replace (0x10189398): r0 the old top entry (or NULL), r1 the new
+/// entry, r7 the push flag (1 push, 0 replace the top).
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_push() {
+    core::arch::naked_asm!("mov r2, r7", "b.w {c}", c = sym push_c)
+}
+
+extern "C" fn push_c(old: *const u32, new: *const u32, push: u32) -> i32 {
+    let ram = stub_ram();
+    publish(&mut ram.fx); // only a firmware with this hook has the post's too
+    ram.fx.ui = rd(CURRENT_THREAD);
+    finish(ram);
+    let ((from, plain), (to, _)) = (entry(old), entry(new));
+    // the owner's doing: a tap, or the button's app list and app; not a call, an alarm or a message
+    let asked = rd::<u32>(INDEV_ACT) != 0 || matches!(to, LIST_VIEW | LOADER_VIEW);
+    let on_top = focused();
+    if from == CLOCK_VIEW {
+        ram.fx.face_free = free_bytes();
+    }
+    let block = if push == 1 && asked && ordinary(to) && from != to { grab(on_top) } else { 0 };
+    ram.open_ready = 0;
+    // `room` may take it while the stock makes the view
+    ram.fx.a = Side { block, made: secs(), ..Side::default() };
+    let res = jump(old, new);
+    let mut a = core::mem::take(&mut ram.fx.a);
+    if a.block == 0 {
+        return res;
+    }
+    if res != 0 {
+        discard(&mut ram.fx, &mut a);
+        timer(&mut ram.fx);
+        return res;
+    }
+    ram.fx.wait = to;
+    ram.fx.keep_as = if on_top == from && (plain && ordinary(from) || from == CLOCK_VIEW) { from } else { 0 };
+    ram.fx.zoom = to == LIST_VIEW;
+    ram.opens = ram.opens.wrapping_add(1);
+    begin(ram, Phase::Wait, a, Side { view: to, ..Side::default() }, W, 0);
+    0
+}
+
+/// Replaces `bl 0x101891F8` in the stack's pop (0x1018981E) and reset (0x101895DC): r0 the old top entry, r1 the new.
+pub extern "C" fn wp2_pop(old: *const u32, new: *const u32) -> i32 {
+    let ram = stub_ram();
+    let ((id, plain), (to, _)) = (entry(old), entry(new));
+    // of an app with pages (Activity) the one that shows; the face's own stay as they are
+    let from = if plain || !ordinary(id) { id } else { focused() };
+    if !matches!(phase(&ram.fx), Phase::Slide | Phase::Out) || ram.fx.b.view != from || ram.fx.to == 0 {
+        finish(ram);
+        // a view that is off its place was moved out already (a loader from before this)
+        if !ordinary(id) || !ordinary(from) || to == 0 || from == to || focused() != from || rd::<u32>(underlay::node(from) as u32 + 8) != 0 {
+            return jump(old, new);
+        }
+        // the face takes all it had: the copies of what was over it go, and one more has to fit beside it
+        if to == CLOCK_VIEW {
+            let short = ram.fx.face_free != 0 && ram.fx.face_free < HEAD + BYTES + SPARE_FACE;
+            for i in 0..ram.fx.kept.len() {
+                if short || ram.fx.kept[i].view != to {
+                    let mut k = heap::locked(|| core::mem::take(&mut ram.fx.kept[i]));
+                    discard(&mut ram.fx, &mut k);
+                }
+            }
+            sweep(&mut ram.fx);
+            if short {
+                return jump(old, new);
+            }
+        }
+        let b = Side { view: from, ..Side::default() };
+        ram.fx.zoom = from == LIST_VIEW;
+        if let Some(a) = copy_of(&mut ram.fx, to) {
+            begin(ram, Phase::Slide, a, b, 0, W);
+        } else {
+            ram.fx.b = Side { block: grab(from), ..Side::default() }; // `room` may take it
+            let res = jump(old, new);
+            let b = core::mem::take(&mut ram.fx.b);
+            if b.block != 0 {
+                let id = rd::<u16>(JUMP_TO);
+                ram.fx.wait = id;
+                begin(ram, Phase::Wait, Side { view: id, ..Side::default() }, b, 0, W);
+            }
+            return res;
+        }
+    }
+    // the slide goes on by itself, this thread only waits for its end: the view must live until then
+    for _ in 0..(ram.open_ms.max(ram.fx.ms) as u32 + 150) / 8 {
+        if phase(&ram.fx) != Phase::Slide {
+            break;
+        }
+        stock!(OS_SLEEP, fn(u32) -> i32)(8);
+    }
+    if phase(&ram.fx) == Phase::Slide {
+        // the panel is off: no frames
+        finish(ram);
+    }
+    let res = jump(old, new);
+    if phase(&ram.fx) == Phase::Out {
+        ram.fx.since = now();
+        ram.fx.wait = rd::<u16>(JUMP_TO);
+    }
+    res
+}
+
+// ---- the stock's boxes
+
+/// Replaces the presenter of the view the stock shows its boxes in (62): (view, its data, message, the message's data).
+/// The stock makes the view for the first box and deletes it with the last; a box after a box is drawn into it.
+pub extern "C" fn wp2_box(id: u32, data: *mut c_void, msg: u32, arg: *mut c_void) -> i32 {
+    let ram = stub_ram();
+    match msg {
+        LAYOUT => box_in(ram),
+        DELETE => box_out(ram),
+        _ => {}
+    }
+    stock!(BOX_PRESENTER, fn(u32, *mut c_void, u32, *mut c_void) -> i32)(id, data, msg, arg)
+}
+
+/// The view under the box, if its picture fills the panel.
+fn under_box() -> Option<Side> {
+    let mut v: u32 = rd(VIEWS);
+    while v != 0 {
+        let id: u16 = rd(rd::<u32>(v + 4) + 0x10);
+        // not hidden, at its place
+        if id != NOTIFY_VIEW && rd::<u8>(v + 0x10) & 1 == 0 && rd::<u32>(v + 8) == 0 {
+            let s = Side { view: id, ..Side::default() };
+            return (live(s) != 0).then_some(s);
+        }
+        v = rd(v);
+    }
+    None
+}
+
+fn box_in(ram: &mut StubRam) {
+    finish(ram);
+    ram.fx.boxed = false;
+    let ids: [u16; 2] = rd(BOX_IDS);
+    if ids.iter().any(|id| STILL_BOXES.contains(id)) {
+        return;
+    }
+    if let Some(a) = under_box() {
+        (ram.fx.boxed, ram.fx.zoom, ram.fx.wait) = (true, true, NOTIFY_VIEW);
+        begin(ram, Phase::Wait, a, Side { view: NOTIFY_VIEW, ..Side::default() }, W, 0);
+    }
+}
+
+fn box_out(ram: &mut StubRam) {
+    finish(ram);
+    if !core::mem::take(&mut ram.fx.boxed) {
+        return;
+    }
+    let Some(a) = under_box() else { return };
+    let block = grab(NOTIFY_VIEW);
+    if block != 0 {
+        round(rd(live(a) + 0xC)); // it comes out small: the panel shows its corners
+        (ram.fx.zoom, ram.fx.wait) = (true, NOTIFY_VIEW);
+        begin(ram, Phase::Slide, a, Side { block, ..Side::default() }, 0, W);
+    }
+}
+
+// ---- the finger
+
+extern "C" fn drag(view: u32, x: i32) -> bool {
+    let ram = stub_ram();
+    let view = view as u16;
+    if phase(&ram.fx) != Phase::Drag {
+        finish(ram);
+        if underlay::stack_top() != view || !underlay::alive(view) {
+            return false;
+        }
+        let below = underlay::stack_below();
+        let a = match copy_of(&mut ram.fx, below) {
+            Some(k) => k,
+            None => {
+                underlay::open(&mut ram.swipe_under, view);
+                Side { view: ram.swipe_under.view, ..Side::default() }
+            }
+        };
+        ram.fx.zoom = false;
+        begin(ram, Phase::Drag, a, Side { view, ..Side::default() }, 0, 0);
+    }
+    ram.fx.x = (x.clamp(0, W) & !1) as i16;
+    frame(&ram.fx);
+    true
+}
+
+extern "C" fn release(out: bool) {
+    let ram = stub_ram();
+    if !matches!(phase(&ram.fx), Phase::Drag | Phase::Out) {
+        return;
+    }
+    let x = i32::from(ram.fx.x);
+    let (a, b) = (ram.fx.a, ram.fx.b);
+    begin(ram, Phase::Slide, a, b, x, if out { W } else { 0 });
+}

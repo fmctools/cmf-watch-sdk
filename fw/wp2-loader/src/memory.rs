@@ -102,6 +102,9 @@ pub fn holds(at: usize, bytes: usize) -> bool {
 // The request and response bytes are inside the app image, checked by lv_submit.
 // Execution is synchronous even when the UI timer is suspended.
 pub fn execute(command: Command, request: u32) -> i32 {
+    if matches!(command, Command::Stats | Command::Take { .. }) {
+        crate::swipe::room(i32::MAX as u32, memory::ALIGN); // all of them: what is offered is what there is
+    }
     let result = match command {
         Command::Caps => Ok([u32::from(memory::VERSION), memory::ALIGN, 0, 0]),
         Command::Stats => with_heap_lock(|| {

@@ -96,7 +96,8 @@ mod stock {
         unsafe { (addr as *const u16).read_volatile() }
     }
 
-    fn node(id: u16) -> *mut u8 {
+    /// The live view `id` in the view manager's list, NULL if there is none.
+    pub fn node(id: u16) -> *mut u8 {
         let mut n = rd(rd(VIEWS)) as *mut u8;
         while !n.is_null() {
             let entry = unsafe { (n.add(ENTRY) as *const u32).read() };
@@ -112,19 +113,26 @@ mod stock {
         unsafe { (addr as *const u8).read_volatile() }
     }
 
-    /// Buffer `i` of a view (or its last posted one, `i` None): w×w RGB565 rows, else null.
-    fn pixels(n: *mut u8, i: Option<u32>, w: i32) -> *mut u16 {
+    /// Buffer `i` of a view (or its last posted one, `i` None), a graphic buffer of w×w RGB565 pixels (+0xC), else 0.
+    pub fn buffer(n: *mut u8, i: Option<u32>, w: i32) -> u32 {
         let s = if n.is_null() { 0 } else { unsafe { (n.add(SURFACE) as *const u32).read() } };
         if s == 0 {
-            return core::ptr::null_mut();
+            return 0;
         }
         let i = i.unwrap_or(rd8(s + POSTED) as u32);
         let b = if i < rd8(s + COUNT) as u32 && i < 2 { rd(s + BUFS + 4 * i) } else { 0 };
         let w = w as u16;
         if b == 0 || rd16(b) != w || rd16(b + 2) != w || rd16(b + 4) != w || rd8(b + 6) != 16 {
-            return core::ptr::null_mut();
+            return 0;
         }
-        rd(b + 0xC) as *mut u16
+        b
+    }
+
+    fn pixels(n: *mut u8, i: Option<u32>, w: i32) -> *mut u16 {
+        match buffer(n, i, w) {
+            0 => core::ptr::null_mut(),
+            b => rd(b + 0xC) as *mut u16,
+        }
     }
 
     fn sync(px: *mut u16, w: i32) {
@@ -215,6 +223,13 @@ mod stock {
         true
     }
 
+    /// The top view's order is back once the one underneath is in the list (below it).
+    pub fn settled(u: &mut Under) {
+        if !node(u.view).is_null() {
+            restore(u);
+        }
+    }
+
     fn restore(u: &mut Under) {
         if u.lowered != 0 {
             let v = node(u.top);
@@ -263,6 +278,20 @@ mod stock {
         id != 0 && !node(id).is_null()
     }
 
+    /// The view `id` has an entry in the stack, below the top one.
+    pub fn below_top(id: u16) -> bool {
+        let stack = rd(STACK);
+        let n = unsafe { *((stack + 0xA0) as *const u8) } as u32;
+        (0..n.saturating_sub(1)).any(|i| rd16(stack + i * 0x10 + 0xC) == id)
+    }
+
+    /// The view the entry under the top one shows (0: none).
+    pub fn stack_below() -> u16 {
+        let stack = rd(STACK);
+        let n = unsafe { *((stack + 0xA0) as *const u8) } as u32;
+        if n < 2 { 0 } else { rd16(stack + (n - 2) * 0x10 + 0xC) }
+    }
+
     /// The view stack's top entry's view id (0: empty).
     pub fn stack_top() -> u16 {
         let stack = rd(STACK);
@@ -307,7 +336,7 @@ mod stock {
 }
 
 #[cfg(target_os = "none")]
-pub use stock::{alive, close, focus, keep, open, place, settle, stack_top};
+pub use stock::{alive, below_top, buffer, close, focus, keep, node, open, place, settle, settled, stack_below, stack_top};
 
 #[cfg(test)]
 mod tests {

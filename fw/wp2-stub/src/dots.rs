@@ -140,20 +140,19 @@ pub fn prepare() {
             return;
         }
         for i in 0..2 {
-            stock!(BUF_INIT, fn(*mut u8, u32, u32, u32, u32, u32, *mut u8) -> i32)(
-                unsafe { block.add(i * BUF_SIZE) },
-                w as u32,
-                h as u32,
-                RGB565,
-                USAGE,
-                w as u32,
-                unsafe { block.add(HEAD + i * 2 * len) },
-            );
+            buf_init(unsafe { block.add(i * BUF_SIZE) }, w, h, unsafe { block.add(HEAD + i * 2 * len) });
         }
         dots::mask(n, unsafe { core::slice::from_raw_parts_mut(block.add(HEAD + 4 * len) as *mut Px, len) });
         ram.dots_n = n as u8;
         ram.dots_block = block as u32; // last: a post may come at any time
     }
+}
+
+/// A graphic buffer at `buf` over w*h RGB565 pixels.
+pub fn buf_init(buf: *mut u8, w: i32, h: i32, pixels: *mut u8) {
+    stock!(BUF_INIT, fn(*mut u8, u32, u32, u32, u32, u32, *mut u8) -> i32)(
+        buf, w as u32, h as u32, RGB565, USAGE, w as u32, pixels,
+    );
 }
 
 /// `dots_timer` from `ask` until `prepare` ran
@@ -250,15 +249,12 @@ fn draw(ram: &mut StubRam, under: &[Layer], pos: i32) -> Option<Layer> {
     })
 }
 
-/// Asks the view manager for a frame of the dots' area, as view_set_drag_pos asks for a moved view's.
-fn repaint(n: u8) {
-    let view: u32 = rd(VIEWS + 0x44);
+/// Asks the view manager for a frame of `area` on account of `view`, as view_set_drag_pos asks for a moved view's.
+pub fn repaint(view: u32, area: [i16; 4]) {
     // laid out, not hidden or paused
     if view == 0 || rd::<u8>(view + VIEW_FLAGS) & 0xD != 8 {
         return;
     }
-    let (x, y, w, h) = dots::area(i32::from(n));
-    let area = [x as i16, y as i16, (x + w - 1) as i16, (y + h - 1) as i16];
     let or1 = |a: u32| unsafe { (a as *mut u8).write_volatile(rd::<u8>(a) | 1) };
     stock!(LOCK, fn(u32, i32) -> i32)(VIEWS + VIEWS_LOCK, -1);
     stock!(JOIN, fn(u32, u32, *const i16) -> ())(VIEWS + 0x10, VIEWS + 0x10, area.as_ptr());
@@ -278,6 +274,7 @@ extern "C" fn tick(_timer: *mut u8) {
             ram.dots_timer = 0;
         }
     } else if ram.dots.fading(t) || !ram.dots.showing() {
-        repaint(ram.dots_n);
+        let (x, y, w, h) = dots::area(i32::from(ram.dots_n));
+        repaint(rd(VIEWS + 0x44), [x as i16, y as i16, (x + w - 1) as i16, (y + h - 1) as i16]);
     }
 }

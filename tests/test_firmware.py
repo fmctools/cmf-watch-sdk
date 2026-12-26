@@ -48,7 +48,8 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     post: a header version 16 with the composer's post hook (0 = none); msg_hooks: a header version 17 with the 5
     notification/ANCS hooks (0 = none); notes: a header version 18 with the message popup's open and buzz hooks (0 =
     none); ember: a header version 19 with the quick settings, the font open and the accent table's address, or a
-    version 20 with the scroll bar table's after them, or a version 21 with the slot frame hook after that."""
+    version 20 with the scroll bar table's after them, a version 21 with the slot frame hook after that, or a version
+    22 with the pop and the display engine's hooks after that."""
     if ember is not None:
         notes = notes or (0,) * 2
     if notes is not None:
@@ -86,7 +87,7 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     if notes is not None:
         fields, version = fields + tuple(notes), 18
     if ember is not None:
-        fields, version = fields + tuple(ember), 16 + len(ember)
+        fields, version = fields + tuple(ember), min(16 + len(ember), 22)
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -409,6 +410,30 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual((base[i:i + 4], out[i:i + 4]), (firmware.thumb_bl(at, stock), firmware.thumb_bl(at, hook & ~1)))
         with self.assertRaises(ValueError):
             firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0, 0x10000001)))  # a hook outside the stub
+
+    def test_v22_transitions(self):
+        hook = 0x1025A0C1
+        out, base = (firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0, 0, p))) for p in (hook, 0))
+        for at in firmware.POP_JUMP_CALLS:
+            i = at - 0x10000000
+            self.assertEqual((base[i:i + 4], out[i:i + 4]),
+                             (firmware.thumb_bl(at, firmware.STOCK_JUMP), firmware.thumb_bl(at, hook & ~1)))
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0, 0, 0x10000001)))  # a hook outside the stub
+        out = firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0, 0, 0, hook)))
+        i = firmware.DE_COMPOSE[0] - 0x10000000
+        self.assertEqual([struct.unpack_from("<I", d, i)[0] for d in (base, out)], [firmware.DE_COMPOSE[1], hook])
+        out = firmware.patch(STOCK, fake_stub(ember=(0, 0, 0, 0, 0, 0, 0, hook)))
+        for d, presenter in ((base, firmware.BOX_PRESENTER), (out, hook)):
+            table, end = (struct.unpack_from("<I", d, lit - 0x10000000)[0] - 0x10000000
+                          for lit in (firmware.VIEW_START_LITERALS[0], firmware.VIEW_END_LITERALS[0]))
+            views = {r[4]: r[2] for r in firmware.VIEW_RECORD.iter_unpack(d[table:end])}
+            self.assertEqual(views[firmware.BOX_VIEW], presenter)
+        out = firmware.patch(STOCK, fake_stub(ember=(0,) * 8 + (hook,)))
+        for at in firmware.HEAP_CALLS:
+            i = at - 0x10000000
+            self.assertEqual((base[i:i + 4], out[i:i + 4]),
+                             (firmware.thumb_bl(at, firmware.STOCK_HEAP_ALLOC), firmware.thumb_bl(at, hook & ~1)))
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]
