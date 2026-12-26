@@ -5,15 +5,14 @@ use core::ffi::CStr;
 use core::mem::transmute;
 use core::ptr::null;
 use wp2_core::fs;
-use wp2_core::stock::FS_OPEN;
 
 mod tables {
     include!("font/tables.rs");
 }
 use tables::*;
 
-const FMT_DSC: usize = 0x1013_84F1; // lv_font_get_glyph_dsc_fmt_txt(font, out, letter, next) -> bool
-const FMT_BITMAP: usize = 0x1013_849D; // lv_font_get_bitmap_fmt_txt(font, letter)
+use crate::stock::{FMT_BITMAP, FMT_DSC, FS_OPEN};
+
 
 /// lv_font_t of this build
 #[repr(C)]

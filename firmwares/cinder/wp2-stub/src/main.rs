@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{applist, card, dots, fx, swipe, view, StubHeader};
+use wp2_stub::{applist, card, fx, swipe, view, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 2 Heart Rate, 3 Blood Oxygen, 4 Active Score, 5 Activity, 6 Sleep, 7 Stress, 12 Music, 23 Find My Phone, 24 Settings
@@ -25,7 +25,7 @@ static HEADER: StubHeader = StubHeader {
     boxes: Some(fx::wp2_box),
     heap: Some(fx::wp2_heap),
     // page dots while the face's pages move (docs/recon.md "Page dots")
-    post: Some(dots::wp2_post),
+    post: Some(fx::wp2_post),
     ..wp2_stub::HEADER
 };
 

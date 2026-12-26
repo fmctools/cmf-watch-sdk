@@ -79,8 +79,8 @@ fn save(s: Saved) -> i32 {
 
 /// Ember draws the accent in soft tones (`accent::soft`): its build points the stock at its own face colors.
 fn ember() -> bool {
-    let (at, stock) = accent::FACE_TABLE;
-    !cfg!(feature = "wp3") && unsafe { (at as *const u32).read_volatile() } != stock
+    const TABLE: (usize, u32) = accent::FACE_TABLE[MODEL as usize];
+    (unsafe { (TABLE.0 as *const u32).read_volatile() }) != TABLE.1
 }
 
 /// The accent to draw now (the loader's own menu title uses it too).

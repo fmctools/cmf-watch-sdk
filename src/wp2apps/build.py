@@ -12,7 +12,7 @@ from . import bitfont, emoji, firmware, paths
 ELF_DIR = paths.ROOT / "fw/target/thumbv7em-none-eabi/release"
 MODELS = {"wp2": (paths.FIRMWARE, paths.stock_app), "wp3": (paths.FIRMWARE_WP3, paths.stock_app_wp3)}
 KEYS = {"wp2": {"stub", "weak", "motor", "emoji", "drop_views", "keep_widgets", "empty_res_e", "quiet_hog", "no_message_popup", "blob", "blob_at", "res_e", "fonts", "nand2"},
-        "wp3": {"stub"}}
+        "wp3": {"stub", "drop_views", "keep_widgets", "res_e", "fonts"}}
 
 
 def load(folder: Path) -> dict:
@@ -30,7 +30,7 @@ def load(folder: Path) -> dict:
 
 
 def build(folder: Path, ota: bool = False, version_code: int | None = None) -> list[Path]:
-    """Writes <out>/<model>-stub.bin and <out>/app-<model>.bin (and fw-<model>.bin with `ota`) per model. A model
+    """Writes <out>/<model>-stub.bin, <out>/app-<model>.bin and its res_e (and fw-<model>.bin with `ota`) per model. A model
     whose stock image is not in cmf-watch-utils is skipped (the release CI has no 3 Pro image)."""
     name, cfg = folder.resolve().name, load(folder)
     out = paths.ROOT / cfg.get("out", f"target/{name}")
@@ -49,13 +49,19 @@ def build(folder: Path, ota: bool = False, version_code: int | None = None) -> l
         # res_e's own SDFS: its files by their names on the watch (/NAND:E/<name>)
         files = {n: (paths.ROOT / f).read_bytes() for n, f in spec.get("res_e", {}).items()}
         if "fonts" in spec:  # the stock's text fonts with our letters
-            res, fonts = paths.stock_resources("res", "fonts")
-            files |= bitfont.merged(firmware.sdfs_files(res) | firmware.sdfs_files(fonts), paths.ROOT / spec["fonts"])
+            stock = {}  # /NAND:A, /NAND:C and, where it has a font, /NAND:B
+            for res in paths.stock_resources(*("res", "fonts", "res_b")[:3 if model == "wp3" else 2], image=image):
+                stock |= firmware.sdfs_files(res)
+            files |= bitfont.merged(stock, paths.ROOT / spec["fonts"])
         res_e = firmware.sdfs(files) if files else None
+        if res_e:  # for the emulator's NAND (tests/test_ember_wp3_e2e.py)
+            (out / f"res_e-{model}.bin").write_bytes(res_e)
         if spec.get("nand2") and len(res_e or b"") > firmware.NAND2_RESERVE:
             raise ValueError(f"{name}: res_e is {len(res_e)} bytes, /NAND2: starts at {firmware.NAND2_RESERVE:#x}")
         if model == "wp3":
-            app = firmware.patch_wp3(stock_app(), stub.read_bytes(), label=name)
+            app = firmware.patch_wp3(stock_app(), stub.read_bytes(), label=name, drop_views=tuple(spec.get("drop_views", ())),
+                                     keep_widgets=tuple(spec["keep_widgets"]) if "keep_widgets" in spec else None,
+                                     res_e_version=firmware.res_e_version(res_e) if res_e else None)
         else:
             font = emoji.build(emoji.from_sheet(paths.ROOT / spec["emoji"])) if "emoji" in spec else None
             app = firmware.patch(stock_app(), stub.read_bytes(), motor=spec.get("motor"), weak=spec.get("weak"),

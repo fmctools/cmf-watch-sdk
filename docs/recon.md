@@ -1408,7 +1408,7 @@ emulator (`tests/test_cinder_swipe_e2e.py`).
 
 ## Back swipe: the previous screen underneath (stub 18, loader)
 
-Cinder and Ember since stub 43: "Transitions on the composer".
+Cinder and Ember since stub 44: "Transitions on the composer".
 
 Ghidra on the view manager (`0x1018B5xx…0x1018C698`), the view stack (`0x101891F8` jump, `0x101897FC` pop),
 `view_cache_init2` `0x1018A4E1`/`view_cache_deinit` `0x1018A6F1` and the `ui_view_*` message wrappers
@@ -1432,7 +1432,7 @@ Ghidra on the view manager (`0x1018B5xx…0x1018C698`), the view stack (`0x10189
 
 ## Open animation (stub 19, loader)
 
-Cinder and Ember since stub 43: "Transitions on the composer" (`open.rs` is gone).
+Cinder and Ember since stub 44: "Transitions on the composer" (`open.rs` is gone).
 
 Ghidra on the view stack's push `0x101898BC`, its helper `0x10189398` (push / replace top), the jump `0x101891F8`,
 pop `0x101897FC`, jump-to `0x101896B8` and reset `0x101895A0` with their callers; the `ui_service` view commands;
@@ -1454,7 +1454,7 @@ is deleted.
 | Cinder list → view 240 | the stub's slide waits for `StubRam.open_ready`, which the loader sets once its first screen is up (the app's first frame, or the menu, the sheet or an error); the app's frame is in the view before it moves | high (emulator) |
 | Not checked | a real watch: two live views for the 200 ms (memory, the corner copy per step), the screen going off mid-slide (the slide is timed, so it lands at its end on the next tick; not run), stock views whose presenter fills in later than 48 ms (they slide in with what they had) | — |
 
-## Transitions on the composer (stub 43, Cinder and Ember)
+## Transitions on the composer (stub 44, Cinder and Ember)
 
 Disassembly of the view stack (`0x101891F8` jump, `0x10189398` push, `0x101897FC` pop, `0x101895A0` reset), the view
 manager's post `0x1018CDF4` and the composer; the Actions SDK's `lvgl_input_dev.c`, `gesture.c`; emulator traces of each post
@@ -1688,3 +1688,46 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 | Transitions | style property `0x67` = `{u16 *props (0 ends it), user_data, path_cb, time, delay}` works on states; `lv_obj_get_style_prop(obj, part, prop) 0x101C6E07`; clip corner is `0x17` and cuts children | high (emulator) |
 | Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
 | Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |
+
+## Watch 3 Pro: Ember (jx402_08 1.0.1.77, stub header 0x10)
+
+The same features as on the Watch Pro 2, re-derived by matching functions and proven in the emulator
+(tests/test_ember_wp3_e2e.py). Every address the shared code uses is in `firmwares/ember/wp3-stub/src/stock.rs`, every
+patched site in `src/wp2apps/firmware.py` (`WP3_POST_CALLS`, `WP3_GESTURE_SCROLL`, `WP3_SCROLL_BAR`, `WP3_ACCENT_*`,
+`WP3_CARDS_READ`, `WP3_FONT_OPEN`, `WP3_SLOT_FRAME`).
+
+- Control centre: view 1, presenter `0x1005A471`, descriptor `0x10217E30`, tile callback `0x1005A70D`; the presenter all
+  views share is `0x100CFDB8`. View ids 0x43, 0x44, 0x86 and 0x98 are the Watch Pro 2's.
+- Properties: do not disturb 9, battery 0x0A, brightness 0x1A, phone link 0x34, always-on display 0x74, raise to wake 0x7E,
+  power saving 0x68 (setter `0x100DBB2D`, getter `0x100DBB91`; its question is view 0x98 with argument 10, the stock's
+  switch `0x101CFFB0`; while on, view 169 is all there is). 0xC4 is the sleep mode (0xD0 by hand, 0xD2 by schedule,
+  question argument 0x13, `0x101C9148`), not power saving.
+- A focused view draws nothing until its first update message: 0xB, `0x101F8A0A(view)`. The stock's views send it
+  themselves; ours has to.
+- Pages are dragged on `displayworkq` (gesture table `0x10232E8C`: begin `0x1019D185`, scroll `0x101F93F7`, end
+  `0x1019CFD5`), where `gui_malloc` asserts. So the dots' timer cannot be made there: the scroll hook sends view 1 a message
+  (`0x101959F8(view, msg, data, 0)`; the dispatcher `0x101A132C` hands any message to the view's proc), and it is made on
+  `ui_service`.
+- Structures: LVGL object fields from 0x14 on are 4 further than on the Watch Pro 2. Scroll bar: timer 0x58, list 0x5C,
+  page 0x60, total 0x64, width 0x70, flags 0x78. Layer 0x20 bytes; graphic buffer 0x24 `{pixels 0, format 4, w 8, h 0xA,
+  stride 0xC, bpp 0xE, usage 0xF, refs 0x1C}`. View manager `0x3805CFB4` (focused +0x44, flags +0x62, mutex +0x6C), view
+  flags +0x14, dirty +0x15. View cache `0x3805CE4C`. Pictures list `0x3805CC94`.
+- Layers are posted from `0x101A299A`, `0x101A37A8` and `0x101A389E`.
+- `bt_watch.res`: switch on 626 and 995, off 627, empty circle 934; the ticked circle 933 is orange in the stock already.
+- Orange that does not pass the hooked setters and stays: `0x100CF89C` (four), `0x101C6C50` (two), `0x1006AB46`,
+  `0x1014492C`, `0x10040A88`.
+- Resource versions: `0x10215740`, `{char *path, u32 file id, u32 version}` x 6 (the Watch Pro 2's are pairs without the
+  path). res_e, 47 MB, is 19 `.ajs` stretching videos, read only by Exercise and AI Coach.
+- Text fonts: opened at `0x101968FA` (`0x10115F18`) from `/NAND:A/`, `/NAND:C/` and `/NAND:B/`. Messages use `sans36`,
+  2 bits a pixel, where the Watch Pro 2 has `sans32`.
+- App list: the entries' order is the bit order of `KEEP` in Ember's stub. The Grid (style view 0xA0) has one array of 30
+  objects and places as many as its container has children, so a deleted entry's icon has to be deleted, not hidden.
+- Cards: CardList reads its property at `0x100949EC` (`0x100DA35C`); a card of type 3 names a page by an index of its
+  own, not by a view id (`MAPPED_VIEWS`, `fw/wp2-core/src/cards.rs`). Widget registry `0x1009498C(id)`, view records
+  `0x101A12E4(id)`.
+- Slot frame: `simple_img_set_src` at `0x100D60B0`, class `0x102155E0`, its picture at +0x30. DataPulse has a round
+  frame and a half disc. A translucent `lv_draw_rect` there can go to the GPU as a path in a mode the emulator does not
+  know ("unimplemented write at 0x40070504"): it stops the emulator, it is no fault of the firmware.
+- The stock already has the animation of opening a view and the back swipe that follows the finger.
+- Stacks at their lowest in the emulator: `displayworkq` 272 bytes free, the same as without Ember; `lvglworkq` 452
+  (580 without).

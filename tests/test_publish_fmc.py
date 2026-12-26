@@ -59,6 +59,11 @@ class PublishFmcModels(unittest.TestCase):
         self.assertEqual(mod.BOARD["ember"], mod.BOARD["wp2"])
         self.assertEqual(mod.tag_of({"kind": "custom", "stub": 36}, "ember"), "ember-stub-v36")
         self.assertIn("firmwares/ember/wp2-stub", mod.PATHS["ember"]["patched"])
+        mod = load({"FMC_LIVE_PATCHED_EMBER_WP3": ""})
+        self.assertEqual(mod.BOARD["ember-wp3"], mod.BOARD["wp3"])
+        self.assertEqual(mod.tag_of({"kind": "custom", "stub": 41}, "ember-wp3"), "ember-wp3-stub-v41")
+        with self.assertRaisesRegex(SystemExit, "FMC_LIVE_PATCHED_EMBER_WP3"):
+            mod.live_id("ember-wp3", "patched")
         ours = {m: mod.ours("Ember: quick settings", m) for m in ("wp2", "wp3", "cinder", "ember")}
         self.assertEqual(ours, {"wp2": False, "wp3": False, "cinder": False, "ember": True})
         self.assertTrue(mod.ours("Remember the last page", "wp2"))
@@ -198,7 +203,7 @@ class CustomFirmwareDraft(unittest.TestCase):
     def test_version_counts_on_from_the_draft(self):
         live = {"id": "live", "image": "", "name": "figOS", "summary": "", "description": "d", "device": "watch_pro_2",
                 "author": "a", "kind": "custom", "base": "", "stub": 0, "version": "1.0.0.73-figos.0", "changelog": []}
-        old = {"id": "mine", "kind": "custom", "name": "figOS (draft 0000000)", "version": "1.0.0.73-figos.1",
+        old = {"id": "mine", "kind": "custom", "name": "figOS (draft 0000000)", "version": "1.0.0.73-figos.1", "description": "d",
                "changelog": [{"version": "1.0.0.73-figos.1", "notes": "first", "stub": 19}]}
         sent = []
         def call(method, path, token, fields=None, upload=None):
@@ -219,6 +224,39 @@ class CustomFirmwareDraft(unittest.TestCase):
         self.assertEqual(sent[0]["version"], "1.0.0.73-figos.2")
         self.assertEqual([e["version"] for e in json.loads(sent[0]["changelog"])],
                          ["1.0.0.73-figos.2", "1.0.0.73-figos.1"])
+
+    def ember_draft(self, draft_stub):
+        live = {"id": "live", "image": "", "name": "Ember", "summary": "", "description": "old text", "device": "watch_3_pro",
+                "author": "a", "kind": "custom", "base": "", "stub": 0, "version": "1.0.1.77-ember.0", "changelog": []}
+        old = live | {"id": "mine", "name": "Ember (draft 0000000)", "description": "the draft's", "stub": draft_stub,
+                      "version": "1.0.1.77-ember.2",
+                      "changelog": [{"version": "1.0.1.77-ember.2", "notes": "first", "stub": draft_stub}]}
+        sent = []
+        def call(method, path, token, fields=None, upload=None):
+            if method == "GET":
+                return {"items": [old]} if "?" in path else live
+            sent.append(fields)
+            return {"id": "mine"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(fmc, "login", return_value="t"), \
+             mock.patch.object(fmc, "call", side_effect=call), mock.patch.object(fmc, "live_id", return_value="live"), \
+             mock.patch.object(fmc, "stub_version", return_value=41), \
+             mock.patch.object(fmc.subprocess, "run", return_value=mock.Mock(stdout="ok", stderr="", returncode=1)), \
+             mock.patch.dict(os.environ, {"GITHUB_SHA": "abc1234def", "FMC_NOTES": "", "FMC_DESCRIPTION": "", "FMC_AUTO": "1"}), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            path = Path(d) / "fw-ember-wp3.bin"
+            path.write_bytes(bytes(0x60) + b"jx402_08".ljust(0x20, b"\0"))
+            fmc.draft("firmware", str(path), "ember-wp3")
+        return sent
+
+    def test_a_push_before_the_first_release_keeps_the_drafts_texts(self):
+        sent, = self.ember_draft(41)
+        self.assertEqual((sent["version"], sent["description"]), ("1.0.1.77-ember.3", "the draft's"))
+        self.assertEqual(json.loads(sent["changelog"])[0]["notes"], "first")
+
+    def test_a_push_leaves_a_draft_with_a_newer_stub(self):
+        with self.assertRaises(SystemExit) as e:
+            self.ember_draft(42)
+        self.assertEqual(e.exception.code, 0)
 
     def figos_draft(self, live_image, env):
         live = {"id": "live", "image": "fw.bin" if live_image is not None else "", "name": "figOS", "summary": "",

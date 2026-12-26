@@ -119,7 +119,7 @@ pub struct Api {
 #[cfg(target_os = "none")]
 pub fn api() -> Option<&'static Api> {
     let ram = crate::layout::stub_ram();
-    (ram.version() >= 43 && ram.fx.api != 0).then(|| unsafe { &*(ram.fx.api as *const Api) })
+    (ram.version() >= 44 && ram.fx.api != 0).then(|| unsafe { &*(ram.fx.api as *const Api) })
 }
 
 /// Ease-out: fast off the mark, long to settle. `t` 0..=1000 -> 0..=1000.

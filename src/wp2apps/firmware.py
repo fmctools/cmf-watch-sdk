@@ -185,7 +185,7 @@ WP3_STUB_OFFSET = 0x2BD280
 # stub, the copied view table and the copied widget registry (firmwares/fmc/wp3-stub/link.ld). The 3 Pro's fw0_sys
 # partition is 0x34B000 bytes as on the Watch Pro 2 (cmf.arnv.dev's NOR table: 0x24000..0x36F000, then a reserved
 # 0x64000), so 0x8DD80 bytes follow the stock app.bin; check_acth checks the whole image against NOR_APP_SIZE
-WP3_STUB_MAX = 0x10000
+WP3_STUB_MAX = 0x20000
 WP3_STUB_HEADER = struct.Struct("<4sI5I")
 # header version 2 (firmwares/fmc/wp3-stub): the guard's hooks, the app list's List and Grid update handlers, the view proc
 # and the view name of the stub's view WP3_VIEW_ID
@@ -195,7 +195,26 @@ WP3_STUB_HEADER_V3 = struct.Struct("<4sI11I")
 # version 4 adds the app widget's wgt_reg entry (firmwares/fmc/wp3-stub card.rs): a copy of the stock registry with it
 # as WP3_WGT_ID, and the app page views WP3_PAGE_VIEWS with the view proc
 WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
-WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4}
+# version 0x10 is Ember's (firmwares/ember/wp3-stub main.rs): version 4, then its own nine: view 1's proc, the
+# composer's post, the gesture table's scroll callback, CardList's read of the cards, the proc of a deleted view, the
+# text fonts' open, the picture of a slot's frame, the scroll bar's table (4) and the accent's (4 and the face colors)
+WP3_STUB_HEADER_EMBER = struct.Struct("<4sI21I")
+WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
+               0x10: WP3_STUB_HEADER_EMBER}
+# Ember's sites (docs/recon.md "Watch 3 Pro: Ember"), as CTRL_*, POST_CALL, SCROLL_BAR and ACCENT_* on the Watch Pro 2
+WP3_CTRL_VIEW, WP3_CTRL_PRESENTER = 1, 0x1005A471
+WP3_CARDS_READ = (0x100949EC, 0x100DA35C)
+WP3_FONT_OPEN = (0x101968FA, 0x10115F18)
+WP3_SLOT_FRAME = (0x100D60B0, 0x101C675C)
+WP3_POST_CALLS, WP3_STOCK_POST = (0x101A299A, 0x101A37A8, 0x101A389E), 0x1010689C
+WP3_GESTURE_SCROLL = (0x10232E90, 0x101F93F7)
+WP3_SCROLL_BAR = ((0x10220098, 0x100D1721), (0x100D1864, 0x101D1EBB), (0x100D1868, 0x101D1FD9), (0x100D17E8, 0x101D1E17))
+WP3_ACCENT_OBJ = tuple((at, 0x101E609C) for at in (0x101E64C0, 0x101E64EA, 0x101E6514, 0x101E6548, 0x101E6586,
+                                                   0x101E65BA, 0x101E6616, 0x101E664A))
+WP3_ACCENT_STYLE = ((0x101EBC90, 0x10148E04),)
+WP3_ACCENT_SERIES = tuple((at, 0x10144748) for at in (0x1005D188, 0x10075DD0, 0x1009AF12))
+WP3_ACCENT_PICTURE = ((0x1019BE4E, 0x101DC6DC),)
+WP3_ACCENT_FACES = (0x100D2C84, 0x10235316)
 # model.rs wgt_reg, wgt_free_id, wgt_reg_literal, wgt_reg_bound: 24 stock entries, read only by the lookup
 # 0x1009498C (`cmp r0, #0x17` there, the table's literal at 0x1009499C), which only the card layout calls
 WP3_WGT_REG, WP3_WGT_COUNT = 0x1021BEA0, 24
@@ -330,6 +349,7 @@ def thumb_b_w(at: int, target: int) -> bytes:
 # 3 pad, u32 version, bit 31 a flag} x 5 (docs/recon.md "Cinder: deleted stock apps")
 RES_VERSIONS = 0x101EAF18
 RES_E_ID, RES_E_EMPTY_VERSION = 14, 6
+WP3_RES_VERSIONS = 0x10215740  # the Watch 3 Pro's: {char *path, u32 file id, u32 version} x 6
 
 
 def sdfs(files: dict[str, bytes]) -> bytes:
@@ -370,7 +390,9 @@ def res_e_version(content: bytes) -> int:
 
 
 def res_entry(app: bytes, file_id: int) -> int:
-    for at in range(RES_VERSIONS, RES_VERSIONS + 5 * 8, 8):
+    """Where a resource's {file id, u32 version} is in a patched app.bin of either model."""
+    wp3 = app[WP3_STUB_OFFSET:WP3_STUB_OFFSET + 4] == b"WP3S"
+    for at in range(WP3_RES_VERSIONS + 4, WP3_RES_VERSIONS + 6 * 12, 12) if wp3 else range(RES_VERSIONS, RES_VERSIONS + 5 * 8, 8):
         if app[at - APP_VBASE] == file_id:
             return at
     raise ValueError(f"no resource version for file id {file_id}")
@@ -378,6 +400,12 @@ def res_entry(app: bytes, file_id: int) -> int:
 
 def res_version(app: bytes, file_id: int) -> int:
     return struct.unpack_from("<I", app, res_entry(app, file_id) + 4 - APP_VBASE)[0] & 0x7FFFFFFF
+
+
+def set_res_e_version(app: bytearray, version: int) -> None:
+    at = res_entry(app, RES_E_ID) + 4
+    old = struct.unpack_from("<I", app, at - APP_VBASE)[0]
+    put(app, at, struct.pack("<I", old), struct.pack("<I", old & 0x80000000 | version))
 
 
 def put(app: bytearray, addr: int, old: bytes, new: bytes) -> None:
@@ -510,10 +538,7 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
     if keep_widgets is not None:
         drop_widgets(out, keep_widgets)
     if empty_res_e or res_e_version:
-        at = res_entry(out, RES_E_ID) + 4
-        old = struct.unpack_from("<I", out, at - APP_VBASE)[0]
-        version = res_e_version or RES_E_EMPTY_VERSION
-        put(out, at, struct.pack("<I", old), struct.pack("<I", old & 0x80000000 | version))
+        set_res_e_version(out, res_e_version or RES_E_EMPTY_VERSION)
     out += bytes(-len(out) % 4)
     if nand2:
         if stub is None:
@@ -769,13 +794,17 @@ def _check_proc_types(app: bytearray, stub: bytes, table: int) -> None:
             raise ValueError("bad stub type table: handler outside the stub")
 
 
-def patch_wp3(app: bytes, stub: bytes, *, label: str | None = None) -> bytes:
+def patch_wp3(app: bytes, stub: bytes, *, label: str | None = None, drop_views: tuple[str, ...] = (),
+              keep_widgets: tuple[int, ...] | None = None, res_e_version: int | None = None) -> bytes:
     """Watch 3 Pro: appends firmwares/fmc/wp3-stub and points the GUARD_WP3 calls at it; a version 2 stub also gets the
-    WP3_APPLIST slots and a view-table record for WP3_VIEW_ID (add_stub_wp3). label: add_label after the stub."""
+    WP3_APPLIST slots and a view-table record for WP3_VIEW_ID (add_stub_wp3). label: add_label after the stub.
+    drop_views, keep_widgets, res_e_version: as in `patch`, with Ember's stub."""
     if not hashlib.sha256(app).hexdigest().startswith(WP3_STOCK_SHA256_PREFIX):
         raise ValueError("not the stock jx402_08 1.0.1.77 app.bin (sha256 mismatch)")
     out = bytearray(app)
-    add_stub_wp3(out, stub)
+    add_stub_wp3(out, stub, drop_views, keep_widgets)
+    if res_e_version:
+        set_res_e_version(out, res_e_version)
     if label:
         add_label(out, app, label)
     fix_acth(out)
@@ -783,7 +812,8 @@ def patch_wp3(app: bytes, stub: bytes, *, label: str | None = None) -> bytes:
     return bytes(out)
 
 
-def add_stub_wp3(out: bytearray, stub: bytes) -> None:
+def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
+                 keep_widgets: tuple[int, ...] | None = None) -> None:
     """Version 1: the guard only. Version 2: also the app-list update slots and the stub's view, whose record goes
     into a copy of the view table after the stub (the stock literals are repointed at the copy, as on WP2).
     Version 3: also the boot hook with the ResFbHeap shrunk by StubRam, and the BLE default-branch hook."""
@@ -793,7 +823,7 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
     if magic != b"WP3S" or version not in WP3_HEADERS or len(stub) < WP3_HEADERS[version].size:
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
-    widget = None
+    widget, ember = None, ()
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -802,6 +832,18 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
         if version >= 4:
             widget = fields[11]
     base = APP_VBASE + WP3_STUB_OFFSET
+    if version == 0x10:
+        ember = fields[12:]
+        for at, size in zip(ember[7:], (16, 20)):
+            if at % 4 or not base <= at <= base + len(stub) - size:
+                raise ValueError("bad stub header")
+        scroll_bar = struct.unpack_from("<4I", stub, ember[7] - base)
+        *accent, faces = struct.unpack_from("<5I", stub, ember[8] - base)
+        if faces % 2 or not base <= faces <= base + len(stub) - 14:
+            raise ValueError("bad stub header")
+        code += (*ember[:7], *scroll_bar, *accent)
+    elif drop_views or keep_widgets is not None:
+        raise ValueError("drop_views and keep_widgets need Ember's stub (header version 0x10)")
     if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in code):
         raise ValueError("bad stub header")
     if view_name is not None and not base <= view_name < base + len(stub):
@@ -831,6 +873,11 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
         out += bytes(-len(out) % 4)
         registry = APP_VBASE + len(out)
         stock = out[WP3_WGT_REG - APP_VBASE:WP3_WGT_REG - APP_VBASE + 4 * WP3_WGT_COUNT]
+        if keep_widgets is not None:
+            if unknown := set(keep_widgets) - set(range(WP3_WGT_COUNT)):
+                raise ValueError(f"no stock widget(s) {sorted(unknown)}")
+            for wid in set(range(WP3_WGT_COUNT)) - set(keep_widgets):
+                stock[4 * wid:4 * wid + 4] = bytes(4)
         out += stock + struct.pack("<I", widget)
         put(out, WP3_WGT_LITERAL, struct.pack("<I", WP3_WGT_REG), struct.pack("<I", registry))
         put(out, WP3_WGT_BOUND, struct.pack("<H", 0x2800 | WP3_WGT_COUNT - 1), struct.pack("<H", 0x2800 | WP3_WGT_ID))
@@ -850,6 +897,30 @@ def add_stub_wp3(out: bytearray, stub: bytes) -> None:
             put(out, lit, struct.pack("<I", WP3_HEAP_OLD), struct.pack("<I", WP3_HEAP_NEW))
         put(out, WP3_BOOT_CALL, thumb_bl(WP3_BOOT_CALL, WP3_STOCK_HEAP_INIT), thumb_bl(WP3_BOOT_CALL, boot & ~1))
         put(out, WP3_BLE_CALL, thumb_bl(WP3_BLE_CALL, WP3_STOCK_BLE_READ), thumb_bl(WP3_BLE_CALL, ble & ~1))
+    if ember:
+        shade, post, scroll, cards_read, gone, font_open, slot_frame = ember[:7]
+        dropped = set()
+        for at in range(table, view_end, WP3_VIEW_RECORD.size):
+            text, _, _, view_id, *_ = WP3_VIEW_RECORD.unpack_from(out, at - APP_VBASE)
+            name = out[text - APP_VBASE:out.index(0, text - APP_VBASE)].decode()
+            if view_id == WP3_CTRL_VIEW:
+                put(out, at + 4, struct.pack("<2I", 0, WP3_CTRL_PRESENTER), struct.pack("<2I", shade, 0))
+            elif name in drop_views:  # keeps its id and name; closes itself again (as in add_stub)
+                struct.pack_into("<2I", out, at + 4 - APP_VBASE, gone, 0)
+                dropped.add(name)
+        if unknown := set(drop_views) - dropped:
+            raise ValueError(f"no stock view(s) {sorted(unknown)}")
+        for (at, stock), hook in ((WP3_CARDS_READ, cards_read), (WP3_FONT_OPEN, font_open), (WP3_SLOT_FRAME, slot_frame)):
+            put(out, at, thumb_bl(at, stock), thumb_bl(at, hook & ~1))
+        for at in WP3_POST_CALLS:
+            put(out, at, thumb_bl(at, WP3_STOCK_POST), thumb_bl(at, post & ~1))
+        for (at, stock), hook in zip((WP3_GESTURE_SCROLL, *WP3_SCROLL_BAR, WP3_ACCENT_FACES),
+                                     (scroll, *scroll_bar, faces)):
+            put(out, at, struct.pack("<I", stock), struct.pack("<I", hook))
+        for sites, jump, hook in zip((WP3_ACCENT_OBJ, WP3_ACCENT_STYLE, WP3_ACCENT_SERIES, WP3_ACCENT_PICTURE),
+                                     (thumb_b_w, thumb_b_w, thumb_bl, thumb_bl), accent):
+            for at, stock in sites:
+                put(out, at, jump(at, stock), jump(at, hook & ~1))
 
 
 def add_emoji(out: bytearray, font: bytes) -> None:

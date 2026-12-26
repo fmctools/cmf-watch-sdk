@@ -16,7 +16,7 @@
 //! has its first screen up (app::READY), then slides in from the right over the menu, cut to its circle, while the
 //! menu moves a quarter of the width to the left under it. The finger is not read meanwhile.
 //!
-//! Cinder and Ember (stub 43) move the whole view on the composer themselves (StubRam fx, fw/wp2-stub/src/fx.rs):
+//! Cinder and Ember (stub 44) move the whole view on the composer themselves (StubRam fx, fw/wp2-stub/src/fx.rs):
 //! where a back pops the stock view stack the finger's x goes there, and so does the slide after it.
 //!
 //! UI thread only.

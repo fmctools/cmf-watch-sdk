@@ -38,7 +38,7 @@ res_e = { "L.pkg" = "target/loader.wp2app" }  # optional: files packed as SDFS i
 emoji = "fw/emoji/twemoji.png"  # optional: built-in emoji (docs/emoji.md)
 
 [wp3]                    # Watch 3 Pro, stock 1.0.1.77
-stub = "fmc-wp3-stub"
+stub = "fmc-wp3-stub"    # with the stub of Ember also drop_views, keep_widgets, res_e and fonts
 ```
 
 Unknown keys are refused. A model whose stock image is missing from cmf-watch-utils is skipped with a note.
@@ -94,7 +94,7 @@ goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
 An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
 the stub puts it in place of an installed one with a lower package version, or of none. That version is 4: 2 came with
-the volume, 3 with the hour format, 5 with stub 43's slides (4 was a draft) (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+the volume, 3 with the hour format, 6 with stub 44's slides (4 was a draft, 5 is left to an open change) (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
 
 Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`
@@ -170,10 +170,28 @@ the stock LVGL, without figOS's own renderer. Three hooks of header version 19, 
   (docs/recon-lvgl.md `jx_scroll_bar`).
 - `slot_frame: Some(frame::wp2_slot_frame)`: in the watch face editor ("Function") a slot has figOS's dashes in the
   accent in place of the face's own red frame, a circle or a rectangle as that frame is (`fw/wp2-core/src/dashes.rs`,
-  docs/recon.md "Face slots").
+  docs/recon.md "Face slots"). A frame of another shape (a half disc) stays the stock's.
 
-Release: as Cinder's, with the model `ember`, the variable `FMC_LIVE_PATCHED_EMBER` and tags `ember-stub-vN`, but by hand
-only: neither a push nor the model `all` drafts it. Findings: docs/recon.md "Quick
+On the Watch 3 Pro (`wp3-stub`, stub header 0x10) it is FMC's Watch 3 Pro stub plus the quick settings, the accent, the
+scroll bar, the page dots, the slot frame and the text fonts, out of the same sources as on the Watch Pro 2:
+`fw/wp2-stub/src/{shade,accent,scrollbar,dots,frame,font}.rs` take everything that differs between the watches from the
+stub's own `stock.rs`. `[wp3]` in `firmware.toml` takes `drop_views`, `keep_widgets`, `res_e` and `fonts` as `[wp2]` does.
+What is different there:
+
+- The same stock apps are deleted, but Alarms, Timers and the Recorder stay: on this watch the app API has no alarm, no
+  microphone and no files (docs/abi-1.4.md "Watch models"), so no app could take their place. Left are Heart Rate,
+  Blood Oxygen, Active Score, Activity, Sleep, Stress, Recorder, Music, Timers, Alarms, Find My Phone and Settings, in
+  the List and in the Grid, where the installed apps have their icons too (`KEEP` in the stub, `applist::app_rows` and
+  `app_grid` in FMC's).
+- Messages are in `sans36` at 2 bits a pixel, made of `font36`'s letters.
+- No `/NAND2:`: this watch has 31 MB for apps already, and its stock has a `/NAND2:` of its own, the Recorder's. No
+  loader in res_e: the App Loader comes over BLE.
+- Opening and going back are the stock's own animations.
+
+Findings: docs/recon.md "Watch 3 Pro: Ember"; e2e: tests/test_ember_wp3_e2e.py.
+
+Release: as Cinder's, with the model `ember`, the variable `FMC_LIVE_PATCHED_EMBER` and tags `ember-stub-vN`;
+a push to main drafts it too. The Watch 3 Pro's is the model `ember-wp3` (`FMC_LIVE_PATCHED_EMBER_WP3`, `ember-wp3-stub-vN`; the App Loader is the wp3 one). Findings: docs/recon.md "Quick
 settings"; e2e: tests/test_ember_e2e.py.
 
 ## Page dots (Cinder)

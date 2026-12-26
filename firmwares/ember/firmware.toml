@@ -49,3 +49,41 @@ fonts = "fw/fonts"
 res_e = { "L.pkg" = "target/loader.wp2app" }
 # the rest of res_e, past 16 MB, is /NAND2:, a 48 MB FAT volume for the apps. The stub makes it at the first boot
 nand2 = true
+
+# The Watch 3 Pro: the same quick settings, scroll bar, page dots, slot frame, accent and fonts on the FMC stub, and the
+# same deleted apps, but Alarms, Timers and the Recorder stay: an app has no alarm and no microphone there. No nand2:
+# this watch has 31 MB for apps (docs/firmwares.md "Ember").
+[wp3]
+stub = "ember-wp3-stub"  # firmwares/ember/wp3-stub
+drop_views = [
+    # 0 Exercise, 2 Exercise records, their cards
+    "sportlist_view", "sport_prepartion_view", "sport_report_view", "sport_record_view", "sport_unrecorded",
+    "sport_setlist_object_view", "sport_setlist_roller_view", "sport_details_note_view", "card_workout_list_view",
+    # 1 AI Coach: its workouts and its stretching videos are Exercise's
+    "ai_coach_guide_view", "ai_coach_plan_details_view", "ai_coach_prepare_view", "ai_coach_report_help_view",
+    "ai_coach_report_preview_view", "ai_coach_restart_view", "ai_coach_sport_list_view", "ai_coach_week_plan_view",
+    "sport_stretch_view", "card_aicoach_view",
+    # 9 Cycles
+    "female_guide_view", "female_main_view", "card_female_view",
+    # 10 News, 11 ChatGPT, 20 Voice Assistant
+    "ai_news_main_view", "chatgpt_deal_view", "voice_assistant_view",
+    # 13 World clock
+    "world_clock_view", "world_clock_setting_view", "world_clock_details_view", "world_clock_connect_view",
+    # 14 Reminder
+    "todo_list_view", "todo_type_list2_view", "todo_type_list_view", "todo_type_detail2_view", "todo_type_detail_view",
+    "todo_no_message_view",
+    # 15 Phone Call (the incoming call box is a popup, not one of these)
+    "call_tag_view", "call_dial_view", "call_contacts_view", "call_records_view",
+    # 17 Camera Remote
+    "photograph_view",
+    # 18 Weather
+    "weather_main_view", "weather_sub_view", "weather_sub2_view", "weather_sub3_view", "card_weather_view",
+    # 19 Breathing
+    "breath_view", "breath_set_view", "breath_training_view", "breath_result_view",
+    # 21 Stopwatch, 24 Calculator, 25 Calendar; 26 Flashlight and 29 User guide stay for the key and Settings (no row)
+    "stopwatch_view", "calc_view", "calendar_view", "calendar_week_view", "calendar_day_list_view",
+]
+# 1 heart rate, 2 blood oxygen, 3 stress, 4 active score, 16 alarm, 17 timer; 0 and 20 have no tap action
+keep_widgets = [0, 1, 2, 3, 4, 16, 17, 20]
+# res_e: the same fonts, in place of 19 stretching videos (47 MB, read only by the deleted Exercise and AI Coach)
+fonts = "fw/fonts"

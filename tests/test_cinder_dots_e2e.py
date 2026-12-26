@@ -11,7 +11,7 @@ from wp2apps import firmware, paths
 
 OUT = paths.ROOT / "runs" / "cinder-dots"
 DOTS, BLOCK = harness.STUB_RAM + 0xD00, harness.STUB_RAM + 0xD14  # StubRam dots (alpha at +12), dots_block
-CLOCK_VIEW, FIRST_CARD = 16, 208  # the default card list: three cards
+CLOCK_VIEW, FIRST_CARD = 16, 208  # the stock's default card list: three cards
 
 
 def spots(emu, name):
@@ -55,10 +55,10 @@ class CinderDotsTest(unittest.TestCase):
             self.assertEqual(shown(), (0, False), "gone after the hold")
             self.assertLess(max(spots(emu, "3-gone")), 30, "off the panel")
 
-            for _ in range(2):
+            for page in (2, 3):
                 harness.swipe(emu, 420, 233, 40, 233, steps=4, pause=1)
-            self.assertNotIn(harness.focused(emu), (CLOCK_VIEW, FIRST_CARD))
-            bright(3, "4-last-card")
+                self.assertNotIn(harness.focused(emu), (CLOCK_VIEW, FIRST_CARD))
+                bright(page, f"4-card-{page}")
             # the list goes round: the next page is the face again
             harness.swipe(emu, 420, 233, 40, 233, steps=4, pause=1)
             self.assertEqual(harness.focused(emu), CLOCK_VIEW)

@@ -1,6 +1,6 @@
 //! Screens slide in and out (header version 22; docs/recon.md "Transitions on the composer"). `wp2apps firmware` points
 //! the view stack's `bl`s of the jump at `wp2_push` (0x101893EC) and `wp2_pop` (pop 0x1018981E, reset 0x101895DC), and
-//! dots.rs's post hook asks `compose` for the layers. LVGL and the views know nothing of it: a view is made at its
+//! the post hook (`wp2_post`, before dots.rs's) asks `compose` for the layers. LVGL and the views know nothing of it: a view is made at its
 //! place and the stock's jump stays as it is; only what the composer gets is moved. So a slide goes on at the panel's
 //! rate (each post asks for the next vsync's) while the UI thread makes the new screen.
 //!
@@ -34,7 +34,8 @@ use wp2_core::load::sync_psram;
 use wp2_core::stock::{LV_TIMER_CREATE, LV_TIMER_DEL, OS_SLEEP, SYS_CLOCK_TICK_GET};
 use wp2_core::underlay;
 
-use crate::dots::{buf_init, repaint, Layer, NONE, VIEWS};
+use crate::dots::{self, buf_init, repaint};
+use crate::stock::{Layer, NONE, POST, VIEWS};
 
 // the view stack's jump (old entry, new entry) -> res, and the id it went to
 const JUMP: usize = 0x1018_91F9;
@@ -225,6 +226,17 @@ fn done_with(stock: &[Layer]) {
             stock!(l.cleanup, fn(u32) -> ())(l.data);
         }
     }
+}
+
+/// Replaces `bl display_composer_post` at 0x1018D0BE.
+pub extern "C" fn wp2_post(layers: *mut Layer, count: u32, flags: u32) -> i32 {
+    // a screen sliding in or out has the frame to itself: FIRST_ and LAST_POST_IN_FRAME, the whole panel
+    if let Some((layers, count)) = compose(layers, count, flags & 2 != 0) {
+        let res = stock!(POST, fn(*const Layer, u32, u32) -> i32)(layers, count, flags | 3);
+        posted();
+        return res;
+    }
+    dots::wp2_post(layers, count, flags)
 }
 
 /// After the post: the next vsync's frame, while the slide goes on by itself.
