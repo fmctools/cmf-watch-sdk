@@ -318,9 +318,10 @@ The same app package runs on the CMF Watch 3 Pro (jx402_08 1.0.1.77) under the W
 (`wp2-loader --features wp3`, packed with `wp2apps pack --kind loader --model wp3`; a loader for the other model is
 refused at install). Proven in the emulator and on a physical Watch 3 Pro with `hello`: drawing, crown and button events, exit to the menu. Phone messages (`send`/`recv`, `MESSAGE`) work over channel K, proven in the emulator. Not available there yet (milestone M3); these calls return `-95` (`cmf_wp2_app::E_UNSUPPORTED`) instead of acting:
 the music tile (`Class::Music` creation
-fails), audio, mic, FILE and memory arenas (the full table: `docs/abi-1.4.md`, "Watch models"). Check for `-95` and
+fails) and `emoji_read` (the full table: `docs/abi-1.4.md`, "Watch models"). Check for `-95` and
 leave the feature off the screen; an app with nothing to show without a model's calls declares its models instead:
 `app_features!(flags, cmf_wp2_app::MODEL_WP2)`, and `wp2apps install` and the loader refuse it on the other watch.
+Current WP3 loaders support memory arenas and app files (`file_read`, `file_write`, `file_delete`).
 `motor` uses the WP3 haptic driver. GPS (`gps`, `gps_fix`) works, tested in the emulator and on a real watch; the status bar with the GPS bars is not drawn on this model yet. Read-only storage inspection v1 uses the model-specific directory record size and mount checks. From stub 32 the app has a widget card and a page here
 as on the Watch Pro 2: long-press its row in the stock app list or the Apps menu for "Add widget" / "Add page"
 (an older stub's sheet offers only Delete); the card is 374x180, drawn from the same `.wgt` record. Its fonts have no
@@ -362,10 +363,12 @@ inside the app (there is no wrapper). `cmf_wp2_app::api()` returns `Some(&Api)` 
 
 ### Direct display
 
-On a Watch Pro 2 loader with direct display support, `api.display()` opens an exclusive handle to two
-466×466 RGB565 buffers. The ABI remains 1.3. Older loaders, Watch 3 Pro and the desktop simulator return
+On either watch with direct display support, `api.display()` opens an exclusive handle to two
+466×466 RGB565 buffers. The ABI remains 1.3. Older loaders without this service and the desktop simulator return
 `DisplayError::Unsupported`. The loader allocates the extra 434,312-byte PSRAM buffer on demand and frees it
-when the app exits. The direct mode lasts for the run, like the LVGL UI mode. Open it before creating an LVGL
+when the app exits. On Watch 3 Pro the UI thread copies at most one queued frame per tick into the canvas,
+skipping ticks while paused or suspended. Use `acquire` or `try_acquire` followed by `present`.
+The separate `present_rgb` path is unavailable on this model. The direct mode lasts for the run, like the LVGL UI mode. Open it before creating an LVGL
 screen. While direct mode is active, use the frame lease for drawing. UI batches and `pixels` return
 `-16`, and `rect`, `text` and `show` have no effect. Other loader services stay available.
 
