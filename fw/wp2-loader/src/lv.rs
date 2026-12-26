@@ -151,9 +151,6 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         };
     }
     if sl.first() == Some(&wp2_core::memory::OP) {
-        #[cfg(feature = "wp3")]
-        return -95;
-        #[cfg(not(feature = "wp3"))]
         return match wp2_core::memory::request(sl) {
             Some(command) => crate::memory::execute(command, p as u32),
             None => -22,
@@ -169,7 +166,6 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         let at = px as usize;
         let bytes = w as usize * h as usize * 2;
         let in_block = at >= block && at - block <= size && bytes <= size - (at - block);
-        #[cfg(not(feature = "wp3"))]
         let in_block = in_block || crate::memory::holds(at, bytes);
         if !in_block {
             return E_ARG;

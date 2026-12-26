@@ -223,6 +223,18 @@ pub fn swap_frame(back: *mut u8, release: impl FnOnce(*mut u8)) {
     stock!(LV_REFR_NOW, fn(Obj))(disp);
 }
 
+/// # Safety
+/// The caller holds a complete non-overlapping FB_BYTES frame on the UI thread.
+#[cfg(feature = "wp3")]
+pub unsafe fn copy_frame(back: *const u8) {
+    // Keep the WP3 canvas descriptor and its buffer stable across frames.
+    let dst = ui().fb;
+    if !dst.is_null() && !back.is_null() {
+        unsafe { core::ptr::copy_nonoverlapping(back, dst, FB_BYTES as usize) };
+        invalidate();
+    }
+}
+
 pub fn invalidate() {
     flush(gfx::FULL);
 }
