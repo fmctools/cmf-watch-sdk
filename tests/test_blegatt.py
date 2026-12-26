@@ -54,6 +54,39 @@ class AdapterTest(unittest.TestCase):
                                             (link.CMD_W, bytes(200), True), (link.CMD_W, bytes(20), False)])
         self.assertEqual(got, [b"\x01\x02"])
 
+    def test_repeats(self):
+        now = [0.0]
+        r = blegatt.Repeats(clock=lambda: now[0])
+        seen = []
+        for at, data in [(0.000, b"a"), (0.002, b"a"), (0.120, b"a"), (0.121, b"a"), (0.123, b"b"), (0.124, b"b"),
+                         (0.125, b"b"), (0.200, b"c"), (0.300, b"c")]:
+            now[0] = at
+            if not r.repeat(data):
+                seen.append((at, data))
+        # each pair gives one; the third "b" and the late "c" are genuine
+        self.assertEqual(seen, [(0.000, b"a"), (0.120, b"a"), (0.123, b"b"), (0.125, b"b"), (0.200, b"c"),
+                                (0.300, b"c")])
+
+    def test_subscribe_drops_a_doubled_notification(self):
+        got, clients = [], []
+
+        def make(target, **kw):
+            clients.append(FakeClient(target, **kw))
+            return clients[0]
+
+        async def run(filtered):
+            got.clear()
+            clients.clear()
+            with mock.patch.object(blegatt, "BleakClient", make), mock.patch.object(blegatt, "FILTER_REPEATS", filtered):
+                async with blegatt.gatt_over_ble(ADDR) as gatt:
+                    await gatt.subscribe(link.CMD_N, got.append)
+                    for data in (b"\x01", b"\x01", b"\x02"):
+                        clients[0].notify[link.CMD_N](None, bytearray(data))
+            return list(got)
+
+        self.assertEqual(asyncio.run(run(True)), [b"\x01", b"\x02"])
+        self.assertEqual(asyncio.run(run(False)), [b"\x01", b"\x01", b"\x02"])
+
     def test_name_not_found(self):
         async def run():
             with mock.patch.object(blegatt.BleakScanner, "find_device_by_filter", mock.AsyncMock(return_value=None)):
