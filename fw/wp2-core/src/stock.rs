@@ -268,6 +268,9 @@ pub const SCENE_LANG: u32 = 0x100D_FB89;
 pub const SCENE_RES: u32 = 0x1020_3E91;
 pub const SCENE_STY: u32 = 0x1020_3EA6;
 pub const SPORT1_SCENE: u32 = 0x6880_AE34;
+// the stock app list's scene and its table, 25 x {icon id, label id, target} (docs/recon.md "Stock app list")
+pub const APPLIST_SCENE: u32 = 0xC184_87B4;
+pub const APPLIST_TABLE: u32 = 0x101E_AF40;
 // sport1_view's 22 image ids (its preload 0x10078044) and its texts' ids
 pub const SPORT1_IMGS: u32 = 0x101E_D460;
 pub const SPORT1_TEXTS: u32 = 0x101E_D4FC;

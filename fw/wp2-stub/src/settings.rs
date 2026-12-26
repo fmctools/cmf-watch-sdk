@@ -6,7 +6,7 @@
 
 use core::mem::{offset_of, transmute};
 use wp2_core::fs;
-use wp2_core::layout::{stub_ram, StubRam, DOUBLE_PATH, LAUNCH_PICK, STUB_RAM};
+use wp2_core::layout::{stub_ram, StubRam, DOUBLE_PATH, LAUNCH_HIDDEN, LAUNCH_PICK, STUB_RAM};
 
 const STOCK_LAYOUT: usize = 0x100B_5329;
 const VIMG_CREATE: usize = 0x1005_A015;
@@ -14,6 +14,7 @@ const VIMG_SET_SRC: usize = 0x1005_A02D;
 const OBJ_ADD_FLAG: usize = 0x1012_8D39;
 const OBJ_ADD_EVENT_CB: usize = 0x1012_5A95;
 const OBJ_ALIGN_TO: usize = 0x1012_A87D;
+const EVENT_GET_USER_DATA: usize = 0x101C_4CA7;
 // (row, icon, title, subtitle, view data): the stock row's icon, title and subtitle labels (0x101B429E)
 const ROW_FILL: usize = 0x101B_429F;
 const OPEN_VIEW: usize = 0x1018_98BD;
@@ -27,6 +28,8 @@ const ROWS: usize = 8;
 const COUNT: usize = 13;
 const ROW_BG: usize = 0x12C;
 const ICON: usize = 0x84;
+// stock row 1, "App view"
+const APP_VIEW: usize = 1;
 const CLICKABLE: u32 = 2;
 const CLICKED: u32 = 7;
 const OUT_BOTTOM_LEFT: u32 = 0xD;
@@ -44,6 +47,17 @@ static TITLE: TextRec = TextRec { text: b"Double press\0".as_ptr(), zero: 0 };
 static SUBTITLE: TextRec =
     TextRec { text: (STUB_RAM as usize + offset_of!(StubRam, pick_name)) as *const u8, zero: 0 };
 
+const fn rec(text: &'static [u8]) -> TextRec {
+    TextRec { text: text.as_ptr(), zero: 0 }
+}
+
+static HIDDEN_TITLE: TextRec = rec(b"Hidden apps\0");
+// by their number; Cinder and Ember have eight stock apps to hide (KEEP without Settings)
+static HIDDEN_COUNT: [TextRec; 9] = [
+    rec(b"None\0"), rec(b"1 app\0"), rec(b"2 apps\0"), rec(b"3 apps\0"), rec(b"4 apps\0"), rec(b"5 apps\0"),
+    rec(b"6 apps\0"), rec(b"7 apps\0"), rec(b"8 apps\0"),
+];
+
 macro_rules! stock {
     ($addr:expr, fn($($t:ty),*) -> $r:ty) => {
         unsafe { transmute::<usize, extern "C" fn($($t),*) -> $r>($addr) }
@@ -51,34 +65,50 @@ macro_rules! stock {
 }
 
 pub extern "C" fn wp2_settings_layout(view: *mut u8) -> i32 {
+    layout(view, false)
+}
+
+/// `wp2_settings_layout` with "Hidden apps" below "Double press" (stub 43), for a firmware whose list hides stock rows
+/// (applist.rs `app_rows`)
+pub extern "C" fn wp2_settings_layout_hidden(view: *mut u8) -> i32 {
+    layout(view, true)
+}
+
+fn layout(view: *mut u8, hidden: bool) -> i32 {
     let rc = stock!(STOCK_LAYOUT, fn(*mut u8) -> i32)(view);
-    if rc == 0 {
-        add_row(unsafe { *(view.add(0x14) as *const *mut u8) });
+    let data = unsafe { *(view.add(0x14) as *const *mut u8) };
+    if rc != 0 || data.is_null() {
+        return rc;
+    }
+    read_name();
+    let last = unsafe { *(data.add(ROWS + 4 * (COUNT - 1)) as *const *mut u8) };
+    let row = add_row(data, last, 0, &TITLE, &SUBTITLE, LAUNCH_PICK);
+    if hidden {
+        let n = wp2_core::hidden::read().count_ones() as usize;
+        add_row(data, row, APP_VIEW, &HIDDEN_TITLE, &HIDDEN_COUNT[n.min(HIDDEN_COUNT.len() - 1)], LAUNCH_HIDDEN);
     }
     rc
 }
 
-fn add_row(data: *mut u8) {
-    if data.is_null() {
-        return;
-    }
-    let word = |off: usize| unsafe { *(data.add(off) as *const *mut u8) };
-    let (cont, last) = (word(CONT), word(ROWS + 4 * (COUNT - 1)));
-    if cont.is_null() || last.is_null() {
-        return;
+/// A row below `prev` with stock row `icon`'s icon; a tap opens the loader with `launch`. NULL when it was not made.
+fn add_row(data: *mut u8, prev: *mut u8, icon: usize, title: &'static TextRec, subtitle: &'static TextRec, launch: u8)
+    -> *mut u8 {
+    let cont = unsafe { *(data.add(CONT) as *const *mut u8) };
+    if cont.is_null() || prev.is_null() {
+        return core::ptr::null_mut();
     }
     let row = stock!(VIMG_CREATE, fn(*mut u8) -> *mut u8)(cont);
     if row.is_null() {
-        return;
+        return row;
     }
     stock!(OBJ_ADD_FLAG, fn(*mut u8, u32) -> ())(row, CLICKABLE);
     stock!(OBJ_ADD_EVENT_CB, fn(*mut u8, extern "C" fn(*mut u8), u32, *mut u8) -> *mut u8)(row, clicked, CLICKED,
-                                                                                         core::ptr::null_mut());
+                                                                                         usize::from(launch) as *mut u8);
     stock!(VIMG_SET_SRC, fn(*mut u8, *mut u8) -> ())(row, unsafe { data.add(ROW_BG) });
-    stock!(OBJ_ALIGN_TO, fn(*mut u8, *mut u8, u32, i32, i32) -> ())(row, last, OUT_BOTTOM_LEFT, 0, GAP);
-    read_name();
+    stock!(OBJ_ALIGN_TO, fn(*mut u8, *mut u8, u32, i32, i32) -> ())(row, prev, OUT_BOTTOM_LEFT, 0, GAP);
     stock!(ROW_FILL, fn(*mut u8, *const u8, *const TextRec, *const TextRec, *mut u8) -> ())(
-        row, unsafe { data.add(ICON) }, &TITLE, &SUBTITLE, data);
+        row, unsafe { data.add(ICON + 12 * icon) }, title, subtitle, data);
+    row
 }
 
 /// StubRam.pick_name: the picked app's name from DOUBLE_PATH (after its slot byte), "Off" without one.
@@ -101,7 +131,7 @@ fn read_name() {
     }
 }
 
-extern "C" fn clicked(_e: *mut u8) {
-    stub_ram().launch = LAUNCH_PICK;
+extern "C" fn clicked(e: *mut u8) {
+    stub_ram().launch = stock!(EVENT_GET_USER_DATA, fn(*mut u8) -> *mut u8)(e) as usize as u8;
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(LOADER_VIEW, 0);
 }
