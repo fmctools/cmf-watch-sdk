@@ -667,7 +667,7 @@ While the app holds the GPS the bar also shows signal strength. LVGL objects ove
 (`fw/wp2-loader/src/status.rs`): the app's pixels are never touched and touches go through. It sits centred at
 y = 4, about 72 px wide; apps keep their titles clear of it. Refreshed every 500 ms.
 
-## Memory service v1 (Watch Pro 2 loader)
+## Memory service v1
 
 The loader grants one zeroed, 64-byte-aligned arena per running app from the shared RES/FB
 heap. It remains valid through pause and resume. Release or app unload returns it to the
@@ -679,8 +679,8 @@ the audio ring, the media buffer, a storage scan and a few menu thumbnails. If t
 list cannot be walked, those loader allocations fall back to the plain checked allocator.
 The loader accounts for JHeap's search order, then checks the actual free blocks after a
 split and rolls back a grant that violates the reserve.
-These thresholds are loader policy. The Watch 3 Pro loader answers `-95` while its
-memory reserve is unverified.
+These thresholds are loader policy. Both models use the same reserve policy. Probe the service at runtime and handle
+allocation failure even after a successful stats query. Older Watch 3 Pro loaders return `-95`.
 
 A standalone `lv_submit` record in the writable app image is 24 bytes. Its first eight bytes
 are `[0x1D, 20, 0, 0, op, 1, 0, 0]`, followed by four little-endian `u32` words.
@@ -910,9 +910,10 @@ for it and leaves the feature off its screen.
 | `alarm`, `notify` | yes | `-95` |
 | `Class::Music` (the music tile) | yes | `-95` |
 | AUDIO, MIC | yes | yes |
-| FILE (`file_read`, `file_write`, `file_delete`, `emoji_read`) | yes | `-95` |
-| Memory arena | yes | `-95` (`MemoryError::Unsupported`) |
-| Direct display | yes | `DisplayError::Unsupported` |
+| FILE (`file_read`, `file_write`, `file_delete`) | yes | yes |
+| `emoji_read` | yes | `-95` |
+| Memory arena | yes | yes |
+| Direct display | yes | RGB565 frame leases only. `present_rgb` is unsupported |
 | Widget card, page, status bar | yes | no-op (nothing shows) |
 | `time().millis` | yes | always 0 |
 
