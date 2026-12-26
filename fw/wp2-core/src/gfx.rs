@@ -115,6 +115,27 @@ pub fn area(b: u32) -> Option<[usize; 4]> {
     (x0 <= x1 && y0 <= y1).then(|| [2 * x0, 2 * y0, (2 * x1 + 1).min(W - 1), (2 * y1 + 1).min(H - 1)])
 }
 
+/// A square picture, RGB565 LE and alpha in 3 bytes a pixel, from `n` px a side to `to`, bilinear.
+pub fn scale(src: &[u8], n: usize, out: &mut [u8], to: usize) {
+    // the source pixel under a pixel's centre, in 1/256 px
+    let at = |i: usize| ((2 * i + 1) * n * 128 / to).saturating_sub(128);
+    for (i, px) in out.chunks_exact_mut(3).take(to * to).enumerate() {
+        let (x, y) = (at(i % to), at(i / to));
+        let mut sum = [0; 4]; // r, g, b, alpha in 1/65536
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let w = [256 - (x & 255), x & 255][dx] * [256 - (y & 255), y & 255][dy];
+            let p = &src[(((y >> 8) + dy).min(n - 1) * n + ((x >> 8) + dx).min(n - 1)) * 3..][..3];
+            let c = usize::from(u16::from_le_bytes([p[0], p[1]]));
+            for (s, v) in sum.iter_mut().zip([c >> 11, c >> 5 & 63, c & 31, p[2].into()]) {
+                *s += v * w;
+            }
+        }
+        let [r, g, b, a] = sum.map(|s| (s + 0x8000) >> 16);
+        px[..2].copy_from_slice(&((r << 11 | g << 5 | b) as u16).to_le_bytes());
+        px[2] = a as u8;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +237,17 @@ mod tests {
         assert_eq!(merge(EMPTY, a), a);
         assert_eq!(area(merge(a, rect_box(200, 20, 10, 2))), Some([10, 20, 209, 303]));
         assert_eq!(merge(a, FULL), FULL);
+    }
+
+    #[test]
+    fn scale_keeps_flat_colours_and_meets_in_the_middle() {
+        let px = |c: u16, a: u8| [c as u8, (c >> 8) as u8, a];
+        let mut out = [0; 5 * 5 * 3];
+        scale(&[px(0xF79E, 200); 9].concat(), 3, &mut out, 5);
+        assert!(out.chunks(3).all(|p| p == px(0xF79E, 200)));
+        let half = [px(0, 0), px(0xFFFF, 255), px(0, 0), px(0xFFFF, 255)].concat();
+        let mut out = [0; 3 * 3 * 3];
+        scale(&half, 2, &mut out, 3);
+        assert_eq!(out[..9], [px(0, 0), px(16 << 11 | 32 << 5 | 16, 128), px(0xFFFF, 255)].concat());
     }
 }

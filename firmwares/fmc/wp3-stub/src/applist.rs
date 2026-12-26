@@ -20,6 +20,7 @@
 use core::mem::transmute;
 use core::ptr::null_mut;
 use crate::SLOTS;
+use wp2_core::gfx;
 use wp2_core::layout::{slot_path, LAUNCH_BACK, LAUNCH_SHEET, LOADER_SLOT};
 use wp2_core::model::WP3 as M;
 use wp2_core::order::{self, Order, Scan};
@@ -51,6 +52,7 @@ const GRID_OBJS: usize = some(M.applist_grid_objs) as usize;
 const GRID_CONT: usize = some(M.applist_grid_cont) as usize;
 const GRID_COUNT: usize = some(M.applist_grid_count) as usize;
 const GRID_LOWEST: usize = some(M.applist_grid_lowest) as usize;
+const GRID_SCROLL: usize = GRID_LOWEST + 4;
 const ENTRIES: u32 = M.applist_entries;
 const LIST_ICON: usize = M.applist_list_icon as usize;
 const GRID_ICON: usize = some(M.applist_grid_icon) as usize;
@@ -101,8 +103,13 @@ macro_rules! stock {
 }
 
 pub extern "C" fn wp3_applist_list(view: *mut u8) {
+    app_rows(view, u32::MAX);
+}
+
+/// The stock update of the List, then our rows. `keep`: the stock rows that stay, a bit per entry; the rest is hidden.
+pub fn app_rows(view: *mut u8, keep: u32) {
     stock!(LIST_UPDATE, fn(*mut u8) -> ())(view);
-    unsafe { rows(view) };
+    unsafe { rows(view, keep) };
 }
 
 pub extern "C" fn wp3_applist_grid(view: *mut u8) {
@@ -208,7 +215,7 @@ fn user_data(obj: Obj) -> u32 {
 
 // Our rows after the stock ones: kept when they match the apps installed now, else replaced. The stock fisheye walks
 // every child, so ours zoom like the stock rows.
-unsafe fn rows(view: *mut u8) {
+unsafe fn rows(view: *mut u8, keep: u32) {
     let Some((data, cont, shown)) = (unsafe { list_state(view) }) else { return };
     let get_child = stock!(M.lv_obj_get_child, fn(Obj, i32) -> Obj);
     let count = stock!(M.lv_obj_get_child_cnt, fn(Obj) -> u32)(cont);
@@ -243,6 +250,10 @@ unsafe fn rows(view: *mut u8) {
     let mut prev: Obj = null_mut();
     for i in (shown..count).chain(0..shown) {
         let r = get_child(cont, i as i32);
+        if i < shown && keep >> user_data(r) & 1 == 0 {
+            stock!(M.lv_obj_add_flag, fn(Obj, u32) -> ())(r, HIDDEN);
+            continue;
+        }
         if prev.is_null() {
             stock!(M.lv_obj_align, fn(Obj, u32, i32, i32) -> ())(r, ALIGN_TOP_LEFT, 0x10, 0x50);
         } else {
@@ -366,25 +377,97 @@ unsafe fn add_icon(view: *mut u8) {
         return;
     }
     let Some((block, dsc)) = icon_block(GRID_ICON) else { return };
+    let Some(img) = new_icon(cont, block, dsc, clicked, null_mut(), 0) else { return };
+    unsafe { *(data.add(GRID_OBJS + 4 * shown as usize) as *mut Obj) = img };
+    // three icons per row, GRID_ICON px apart
+    let pitch = GRID_ICON as i32;
+    unsafe { *(data.add(GRID_LOWEST) as *mut i32) = 480 - pitch * ((shown as i32 + 3) / 3) };
+    stock!(GRID_PLACE, fn(*mut u8) -> ())(data);
+}
+
+/// The stock update of the Grid, then an icon per installed app, "Apps" and the stock icons in `keep` (a bit per entry).
+/// The others are deleted: the stock places as many objects as the container has children, from its array of 30.
+pub fn app_grid(view: *mut u8, keep: u32) {
+    stock!(GRID_UPDATE, fn(*mut u8) -> ())(view);
+    unsafe { icons(view, keep) };
+}
+
+unsafe fn icons(view: *mut u8, keep: u32) {
+    let data = unsafe { *(view.add(VIEW_DATA) as *const *mut u8) };
+    if data.is_null() || unsafe { *(data as *const Obj) }.is_null() {
+        return;
+    }
+    let cont = unsafe { *(data.add(GRID_CONT) as *const Obj) };
+    if cont.is_null() || u32::from(unsafe { *data.add(GRID_COUNT) }) != ENTRIES {
+        return;
+    }
+    let child = |i: u32| stock!(M.lv_obj_get_child, fn(Obj, i32) -> Obj)(cont, i as i32);
+    let count = || stock!(M.lv_obj_get_child_cnt, fn(Obj) -> u32)(cont);
+    let ours = |i: u32| user_data(child(i)) & 0xFF00_0000 == MARK;
+    let stays = |i: u32| !ours(i) && keep >> user_data(child(i)) & 1 != 0;
+    let had = count();
+    let kept = (0..had).filter(|&i| stays(i)).count();
+    let apps = installed();
+    let n = apps.n.min((ENTRIES as usize - 1).saturating_sub(kept));
+    let want = |k: usize| if k < n { apps.keys[k] } else { MARK | APPS_ROW << 16 };
+    // ours are the last children
+    if had as usize == kept + n + 1 && (0..=n).all(|k| user_data(child((kept + k) as u32)) == want(k)) {
+        return;
+    }
+    for i in (0..had).rev().filter(|&i| !stays(i)) {
+        stock!(M.lv_obj_del, fn(Obj) -> ())(child(i));
+    }
+    for k in 0..n {
+        let Some((block, dsc)) = big_icon(apps.slots[k]) else { continue };
+        let user = (u32::from(apps.slots[k]) + 1) as usize as *mut u8;
+        if let Some(img) = new_icon(cont, block, dsc, open_app, user, want(k)) {
+            stock!(M.lv_obj_add_event_cb, fn(Obj, extern "C" fn(*mut u8), u32, *mut u8) -> *mut u8)(img, open_sheet,
+                                                                                                LONG_PRESSED, user);
+        }
+    }
+    if let Some((block, dsc)) = icon_block(GRID_ICON) {
+        new_icon(cont, block, dsc, clicked, null_mut(), want(n));
+    }
+    let total = count();
+    for (at, i) in (kept as u32..total).chain(0..kept as u32).enumerate() {
+        unsafe { *(data.add(GRID_OBJS + 4 * at) as *mut Obj) = child(i) };
+    }
+    unsafe {
+        let lowest = 480 - GRID_ICON as i32 * (total as i32 + 2).div_euclid(3);
+        *(data.add(GRID_LOWEST) as *mut i32) = lowest;
+        let at = data.add(GRID_SCROLL) as *mut i32;
+        *at = (*at).max(lowest); // the place the stock kept from a longer grid
+    }
+    stock!(GRID_PLACE, fn(*mut u8) -> ())(data);
+}
+
+/// An icon like the stock ones on the Grid: hidden until the stock places it. None frees `block`.
+fn new_icon(cont: Obj, block: *mut u8, dsc: *const ImgDsc, click: extern "C" fn(*mut u8), user: *mut u8, key: u32) -> Option<Obj> {
     let add_flag = stock!(M.lv_obj_add_flag, fn(Obj, u32) -> ());
     let add_cb = stock!(M.lv_obj_add_event_cb, fn(Obj, extern "C" fn(*mut u8), u32, *mut u8) -> *mut u8);
     let img = stock!(M.simple_img_create, fn(Obj) -> Obj)(cont);
     if img.is_null() {
         free(block);
-        return;
+        return None;
     }
-    unsafe { *(data.add(GRID_OBJS + 4 * shown as usize) as *mut Obj) = img };
+    unsafe { *(img.add(USER_DATA) as *mut u32) = key };
     add_cb(img, freed, DELETE, block);
     stock!(M.simple_img_set_src, fn(Obj, *const ImgDsc) -> ())(img, dsc);
     stock!(IMG_SET_PIVOT, fn(Obj, i32, i32) -> ())(img, GRID_ICON as i32 / 2, GRID_ICON as i32 / 2);
-    add_flag(img, HIDDEN);
-    add_cb(img, clicked, SHORT_CLICKED, core::ptr::null_mut());
-    add_flag(img, CLICKABLE);
-    add_flag(img, EVENT_BUBBLE);
-    // three icons per row, GRID_ICON px apart
-    let pitch = GRID_ICON as i32;
-    unsafe { *(data.add(GRID_LOWEST) as *mut i32) = 480 - pitch * ((shown as i32 + 3) / 3) };
-    stock!(GRID_PLACE, fn(*mut u8) -> ())(data);
+    add_flag(img, HIDDEN | CLICKABLE | EVENT_BUBBLE);
+    add_cb(img, click, SHORT_CLICKED, user);
+    Some(img)
+}
+
+/// The icon of the app in `slot` at the Grid's size.
+fn big_icon(slot: u8) -> Option<(*mut u8, *const ImgDsc)> {
+    let (small, dsc, _) = app_icon(slot)?;
+    let big = image_block(GRID_ICON, 0, |px| {
+        gfx::scale(unsafe { core::slice::from_raw_parts((*dsc).data, LIST_ICON * LIST_ICON * 3) }, LIST_ICON, px, GRID_ICON);
+        true
+    });
+    free(small);
+    big.map(|(block, dsc, _)| (block, dsc))
 }
 
 /// The Apps icon in a RES block (`image_block`).

@@ -57,6 +57,19 @@ pub const FMT_BITMAP: usize = 0x1013_849D; // lv_font_get_bitmap_fmt_txt(font, l
 /// lv_obj_t's lv_area_t
 pub const OBJ_COORDS: usize = 0x14;
 
+// the watch face editor's slot frame: simple_img, its class and what draws the dashes
+pub const IMG_SET_SRC: usize = 0x1005_A02D; // simple_img_set_src(img, dsc)
+pub const IMG_CLASS: usize = 0x101E_ADC4;
+pub const IMG_BASE: usize = 0x101F_B27C;
+pub const IMG_CTOR: usize = 0x101A_CAA5;
+pub const IMG_EVENT: usize = 0x1005_9DE9; // its event callback
+pub const IMG_SIZE: u32 = 0x540; // the class's last word
+pub const IMG_SRC: usize = 0x2C; // its lv_img_dsc_t *
+pub const ARC_DSC_INIT: usize = 0x101C_7711;
+pub const DRAW_ARC: usize = 0x101C_772D; // (ctx, dsc, centre, outer radius, start, end)
+pub const RECT_DSC_INIT: usize = 0x1012_EBB1;
+pub const DRAW_RECT: usize = 0x101C_8485; // (ctx, dsc, area)
+
 // jx_scroll_bar
 pub const BAR_EVENT: usize = 0x100D_9235; // the class's event callback: lv_arc's
 pub const BAR_SCROLL_V: usize = 0x101B_62B3; // the bar as the callback of its list's SCROLL_BEGIN, SCROLL_END and SCROLL

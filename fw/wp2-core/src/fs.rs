@@ -101,10 +101,11 @@ pub fn read_exact(file: &mut File, buf: &mut [u8]) -> bool {
 /// The firmware's own copy of a stock text font (`fonts` in firmware.toml), in res_e under the stock's name: the sizes
 /// `bitfont.OURS` of src/wp2apps makes. NUL-terminated; None: only the stock has it.
 pub fn own_font(path: &[u8]) -> Option<[u8; 24]> {
-    let name = path.strip_prefix(b"/NAND:A/").or(path.strip_prefix(b"/NAND:C/"))?;
+    let name = path.strip_prefix(b"/NAND:")?;
+    let name = [b"A/", b"B/", b"C/"].iter().find_map(|dir| name.strip_prefix(*dir))?;
     let ours = match name.get(..6)? {
         [b'f', b'o', b'n', b't', size @ ..] => matches!(size, b"18" | b"24" | b"28" | b"30" | b"32" | b"34" | b"36" | b"44" | b"48"),
-        head => head == b"sans32",
+        head => matches!(head, b"sans32" | b"sans36"),
     };
     if name.len() > 15 || !ours {
         return None;
@@ -123,6 +124,8 @@ mod tests {
     fn own_fonts() {
         assert_eq!(own_font(b"/NAND:A/font28M.font"), Some(*b"/NAND:E/font28M.font\0\0\0\0"));
         assert_eq!(own_font(b"/NAND:C/sans32.font"), Some(*b"/NAND:E/sans32.font\0\0\0\0\0"));
+        assert_eq!(own_font(b"/NAND:C/sans36.font"), Some(*b"/NAND:E/sans36.font\0\0\0\0\0"));
+        assert_eq!(own_font(b"/NAND:B/font32M.font"), Some(*b"/NAND:E/font32M.font\0\0\0\0"));
         for path in [&b"/NAND:A/font20R.font"[..], b"/NAND:A/num28m.font", b"/NAND:C/emoji28.font", b"/NAND:/font28M.font",
                      b"/NAND:A/font28M.font.and.more", b""] {
             assert_eq!(own_font(path), None);

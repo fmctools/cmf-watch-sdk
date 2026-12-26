@@ -6,7 +6,7 @@
 // (StubRam in the top 4 KiB of the ResFbHeap, which the patch shrinks by that much) and the install channel (ble.rs).
 // Version 4 (stub 32) adds the app widget (card.rs): the patch puts it into a copy of the widget registry and adds the
 // app page views `page_view_base + slot` with the same view proc as the menu view.
-mod applist;
+pub mod applist;
 mod ble;
 mod card;
 mod fs;

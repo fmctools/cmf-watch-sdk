@@ -923,33 +923,52 @@ class FirmwareTest(unittest.TestCase):
     def test_wp3_ember_sites(self):
         base, v4 = 0x102BD280, wp3_stub_v4(size=0x200)
         widget = bytearray(v4)
-        hook = lambda i: 0x102BD2E1 + 2 * i  # shade, post, scroll; the bar's four; the accent's four
+        # shade, post, scroll, cards_read, gone, font_open, slot_frame; the bar's four; the accent's four
+        hook = lambda i: 0x102BD2E1 + 2 * i
         tables = 0x180  # {scroll bar} {accent, faces} colors
         stub = bytearray(widget)
         struct.pack_into("<I", stub, 4, 0x10)
         entry = struct.unpack_from("<13I", v4, 8)[11]
         stub[0x140:0x180] = v4[entry - base:entry - base + 0x40]
         struct.pack_into("<I", stub, 8 + 4 * 11, base + 0x140)
-        struct.pack_into("<5I", stub, 8 + 4 * 12, hook(0), hook(1), hook(2), base + tables, base + tables + 16)
-        struct.pack_into("<9I", stub, tables, *map(hook, range(3, 11)), base + tables + 36)
+        struct.pack_into("<9I", stub, 8 + 4 * 12, *map(hook, range(7)), base + tables, base + tables + 16)
+        struct.pack_into("<9I", stub, tables, *map(hook, range(7, 15)), base + tables + 36)
         out = firmware.patch_wp3(STOCK_WP3, bytes(stub))
         plain = firmware.patch_wp3(STOCK_WP3, bytes(v4))
         word = lambda at: struct.unpack_from("<I", out, at - 0x10000000)[0]
         self.assertEqual(word(firmware.WP3_GESTURE_SCROLL[0]), hook(2))
-        self.assertEqual([word(at) for at, _ in firmware.WP3_SCROLL_BAR], [hook(i) for i in range(3, 7)])
+        self.assertEqual([word(at) for at, _ in firmware.WP3_SCROLL_BAR], [hook(i) for i in range(7, 11)])
         self.assertEqual(word(firmware.WP3_ACCENT_FACES[0]), base + tables + 36)
         for at in firmware.WP3_POST_CALLS:
             self.assertEqual(out[at - 0x10000000:][:4], firmware.thumb_bl(at, hook(1) & ~1))
-        table = word(firmware.WP3_VIEW_START_LITERALS[0])
-        views = [firmware.WP3_VIEW_RECORD.unpack_from(out, table - 0x10000000 + 20 * i) for i in range(200)]
-        self.assertEqual(next(v for v in views if v[3] == 1)[1:3], (hook(0), 0))
+        calls = (firmware.WP3_CARDS_READ, firmware.WP3_FONT_OPEN, firmware.WP3_SLOT_FRAME)
+        for (at, _), i in zip(calls, (3, 5, 6)):
+            self.assertEqual(out[at - 0x10000000:][:4], firmware.thumb_bl(at, hook(i) & ~1))
+
+        def views(app):
+            table = struct.unpack_from("<I", app, firmware.WP3_VIEW_START_LITERALS[0] - 0x10000000)[0]
+            return {v[3]: v[1:3] for i in range(200)
+                    if (v := firmware.WP3_VIEW_RECORD.unpack_from(app, table - 0x10000000 + 20 * i))}
+        self.assertEqual(views(out)[1], (hook(0), 0))
         # in the stock's own code and data nothing else than on the plain stub
         sites = {at for at, _ in (firmware.WP3_GESTURE_SCROLL, *firmware.WP3_SCROLL_BAR, firmware.WP3_ACCENT_FACES,
                                   *firmware.WP3_ACCENT_OBJ, *firmware.WP3_ACCENT_STYLE, *firmware.WP3_ACCENT_SERIES,
-                                  *firmware.WP3_ACCENT_PICTURE)} | set(firmware.WP3_POST_CALLS)
+                                  *firmware.WP3_ACCENT_PICTURE, *calls)} | set(firmware.WP3_POST_CALLS)
         end = len(STOCK_WP3)
         for a, b in firmware.changed_ranges(plain[0x200:end], out[0x200:end], gap=1):  # past the ACTH header
             self.assertTrue(any(s <= 0x10000200 + a < s + 4 for s in sites), hex(a + 0x200))
+        # the deleted stock apps: their views get the gone proc, their widgets leave the registry's copy
+        less = firmware.patch_wp3(STOCK_WP3, bytes(stub), drop_views=("calc_view",), keep_widgets=(1, 20), res_e_version=77)
+        self.assertEqual({k: v for k, v in views(less).items() if v != views(out)[k]}, {0xCD: (hook(4), 0)})
+        registry = struct.unpack_from("<I", less, firmware.WP3_WGT_LITERAL - 0x10000000)[0]
+        slots = struct.unpack_from("<25I", less, registry - 0x10000000)
+        self.assertEqual([i for i, p in enumerate(slots) if p], [1, 20, firmware.WP3_WGT_ID])
+        self.assertEqual((firmware.res_version(plain, 10), firmware.res_version(less, 14)),
+                         (firmware.res_version(less, 10), 77))
+        for drop, keep, stub_, error in ((("nope_view",), None, stub, "no stock view"), ((), (99,), stub, "no stock widget"),
+                                         (("calc_view",), None, v4, "need Ember's stub")):
+            with self.assertRaisesRegex(ValueError, error):
+                firmware.patch_wp3(STOCK_WP3, bytes(stub_), drop_views=drop, keep_widgets=keep)
         struct.pack_into("<I", stub, 8 + 4 * 12, hook(0) & ~1)
         with self.assertRaisesRegex(ValueError, "stub"):
             firmware.patch_wp3(STOCK_WP3, bytes(stub))

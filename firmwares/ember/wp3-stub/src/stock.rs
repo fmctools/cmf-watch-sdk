@@ -97,12 +97,34 @@ pub const FMT_BITMAP: usize = 0x1014_64B5; // lv_font_get_bitmap_fmt_txt(font, l
 /// lv_obj_t's lv_area_t
 pub const OBJ_COORDS: usize = M.lv_obj_coords as usize;
 
+// the text fonts
+pub const FS_OPEN: u32 = M.fs_open;
+
+// the watch face editor's slot frame: simple_img, its class and what draws the dashes
+pub const IMG_SET_SRC: usize = M.simple_img_set_src as usize;
+pub const IMG_CLASS: usize = 0x1021_55E0;
+pub const IMG_BASE: usize = 0x1023_0078;
+pub const IMG_CTOR: usize = 0x101C_667F;
+pub const IMG_EVENT: usize = 0x1004_172D;
+pub const IMG_SIZE: u32 = 0x580;
+pub const IMG_SRC: usize = 0x30;
+pub const ARC_DSC_INIT: usize = 0x101E_6A0B;
+pub const DRAW_ARC: usize = 0x101E_6A27;
+pub const RECT_DSC_INIT: usize = 0x1013_D315;
+pub const DRAW_RECT: usize = 0x101E_782B;
+
 // jx_scroll_bar
 pub const BAR_EVENT: usize = 0x100D_1721; // the class's event callback: lv_arc's
 pub const BAR_SCROLL_V: usize = 0x101D_1EBB; // the bar as the callback of its list's SCROLL_BEGIN, SCROLL_END and SCROLL
 pub const BAR_SCROLL_H: usize = 0x101D_1FD9;
 pub const BAR_HIDE: usize = 0x101D_1E17; // the timer's: adds HIDDEN
 pub const BAR_LIST: usize = 0x5C;
+
+// the deleted stock apps
+pub const PROP_READ: usize = 0x100D_A35D; // (property, buffer, size)
+pub const WGT_FIND: usize = 0x1009_498D; // (widget id) -> its registry entry
+pub const VIEW_FIND: usize = 0x101A_12E5; // (view id) -> its record: name, proc, presenter, u16 id
+pub const VIEW_POP: u32 = M.view_pop;
 
 // the composer
 /// ui_layer_t of this build; areas are x1, y1, x2, y2, both ends in. The composer holds a reference to `buf` until the

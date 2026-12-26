@@ -1,5 +1,7 @@
-"""Ember on the Watch 3 Pro (docs/recon.md "Watch 3 Pro: Ember"): its quick settings, scroll bar, page dots and accent
-in the stock 1.0.1.77. Needs target/ember/app-wp3.bin (scripts/build-fw ember). Frames go to runs/ember-wp3/."""
+"""Ember on the Watch 3 Pro (docs/recon.md "Watch 3 Pro: Ember"): its quick settings, scroll bar, page dots, accent,
+fonts, slot frame and deleted apps in the stock 1.0.1.77. Needs target/ember/app-wp3.bin (scripts/build-fw ember). Frames go to runs/ember-wp3/."""
+import math
+import re
 import shutil
 import struct
 import subprocess
@@ -12,14 +14,35 @@ from tests.test_wfguard_e2e import wp3_preview
 from wp2apps import paths
 
 APP = paths.ROOT / "target/ember/app-wp3.bin"
+RES_E = APP.with_name("res_e-wp3.bin")
 OUT = paths.ROOT / "runs" / "ember-wp3"
 SHADE_VIEW, CLOCK_VIEW, FIND_PHONE_VIEW, SETTINGS_VIEW, SOUND_VIEW = 1, 0x10, 0x43, 0x44, 0x4F
 FLASHLIGHT_VIEW, ASK_VIEW = 0x86, 0x98
+LIST_VIEW, GRID_VIEW, EDITOR_VIEW = 0x12, 0xA0, 0xDB
 STUB_RAM = 0x3871ECC0
 ACCENT_CHOICE = STUB_RAM + 0xD4D  # StubRam::accent_choice
 FACES = 0x38026CAC  # as in tests/test_ember_e2e.py
 DISPLAYWORKQ = 0x38017B10
 ADDRESSES = dict(OS_MUTEX_LOCK=0x101DBA7F, CURRENT_THREAD=0x3805DC1C, OPEN_VIEW=0x1019DEB1, STUB_RAM=STUB_RAM)
+
+
+def fixtures(run, res_e: bytes):
+    """The emulator's fixtures with `res_e` in the NAND in place of the stock's: pages of 2048 bytes and 64 spare ones,
+    64 a block; from its block 31 on res_e is 21 blocks further (the boot checks the sums, `no_faults`)."""
+    src, page = paths.cmf_watch_utils() / "fixtures/wp3", 2112
+    run.mkdir()
+    for f in src.iterdir():
+        if f.name != "nand-defaults.bin":
+            (run / f.name).symlink_to(f)
+    nand = bytearray((src / "nand-defaults.bin").read_bytes())
+    at = next(m.start() for m in re.finditer(rb"sdfs\.bin", nand)
+              if m.start() % page == 0 and re.match(rb"\d+\.ajs", nand[m.start() + 32:][:12]))
+    for i in range(0, len(res_e), 2048):
+        k = at + (i // 2048 + (21 * 64 if i // 2048 >= 31 * 64 else 0)) * page
+        part = res_e[i:i + 2048]
+        nand[k:k + len(part)] = part
+    (run / "nand-defaults.bin").write_bytes(nand)
+    return run
 
 
 class Emu(harness.Emu):
@@ -33,7 +56,7 @@ class Emu(harness.Emu):
         self.vm = subprocess.Popen(
             ["uv", "run", "--locked", "cmf-watch-utils", "emu", "run", "--profile", "wp3-stock", "--headless",
              "--allow-reboot", "--app", str(app), "--rom", str(rom), "--qmp-port", str(self.qmp_port),
-             "--fixtures", str(cmf / "fixtures/wp3"), "--qemu", str(harness.fast_qemu(self.inputs)),
+             "--fixtures", str(fixtures(self.inputs / "fixtures", RES_E.read_bytes())), "--qemu", str(harness.fast_qemu(self.inputs)),
              "--seconds", str(self.seconds), "--audio", "none", "--output", str(self.run)], cwd=cmf)
         self.qmp = harness.Qmp(self.qmp_port)
         for _ in range(300):  # the first boot reboots out of the setup state
@@ -72,6 +95,7 @@ class EmberWp3Test(unittest.TestCase):
 
     def no_faults(self):
         uart = self.emu.uart()
+        self.assertEqual(uart.count("_res_file_check res:0"), 2, "the resources and their versions")
         self.assertNotIn("FATAL", uart.upper())
         self.assertNotIn("ASSERTION FAIL", uart)
         self.assertEqual(uart.count("*** Booting Zephyr"), 2, "guest rebooted")
@@ -181,6 +205,53 @@ class EmberWp3Test(unittest.TestCase):
         emu.poke(entry + 7, b"\x05")
         check("face-green", 0, FIND_PHONE_VIEW, lambda r, g, b: g > r + 20 and g > b + 10)
         emu.poke(FACES + 6, bytes([att]))
+        self.no_faults()
+
+    def test_stock_apps(self):
+        """The deleted ones are gone from the List and the Grid (frames), and their views go back at once."""
+        emu, (gone, kept) = self.emu, ((0x6A, 0xCD), (0xF6, 0x81, 0x61))
+        self.button()
+        self.on(LIST_VIEW)
+        self.shot("0-list")
+        self.button()
+        for view in gone:
+            emu.call(harness.OPEN_VIEW, view, 0)
+            emu.sleep(2)
+            self.on(CLOCK_VIEW)
+        for view in kept:
+            emu.call(harness.OPEN_VIEW, view, 0)
+            emu.sleep(2)
+            self.on(view)
+            self.shot(f"1-{view:x}")
+            self.button()
+            self.on(CLOCK_VIEW)
+        emu.call(harness.OPEN_VIEW, GRID_VIEW, 0)
+        emu.sleep(2)
+        self.tap(233, 330)
+        self.button()
+        self.button()
+        self.on(LIST_VIEW)
+        self.shot("2-grid")
+        for i in range(3):
+            harness.swipe(emu, 233, 380, 233, 100, steps=4, pause=1)
+        at = self.shot("3-grid-end")
+        self.assertGreater(sum(max(at(x, y)) > 60 for x in range(0, 466, 4) for y in range(0, 466, 4)), 200)
+        self.no_faults()
+
+    def test_slot_frame(self):
+        """DataPulse's Function page: a round slot in our dashes, a half disc as the stock draws it."""
+        emu = self.emu
+        emu.send("t 1 233 233", pause=1.5)
+        emu.send("t 0 233 233", pause=1.5)
+        for _ in range(6):
+            harness.swipe(emu, 380, 233, 120, 233, steps=4, pause=1)
+        self.tap(233, 420, pause=2)
+        self.on(EDITOR_VIEW)
+        at = self.shot("editor")
+        ring = [max(at(round(353.5 + 32 * math.cos(a / 40)), round(234.5 + 32 * math.sin(a / 40)))) > 90 for a in range(251)]
+        self.assertGreater(sum(a != b for a, b in zip(ring, ring[1:])), 16, "dashes")
+        line = [at(x, 273)[0] for x in range(120, 350)]
+        self.assertGreater(min(line), 60, "the half disc's line has no gaps")
         self.no_faults()
 
 

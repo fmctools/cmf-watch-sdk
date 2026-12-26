@@ -67,6 +67,8 @@ const ENTRIES: usize = 8;
 const WIDGETS: u8 = 1;
 const VIEW: u8 = 2;
 const MAPPED: u8 = 3;
+/// the views of a type 3 card's values 0x18..0x21 (the stock's table 0x102352D6)
+const MAPPED_VIEWS: [u16; 10] = [0x108, 0x109, 0x10A, 0x105, 0x104, 0x10B, 0x10C, 0x106, 0x107, 0x112];
 /// app widgets are wide (class 3): two fill a card
 const PER_CARD: u8 = 2;
 /// the stock lays out at most four widgets per card (it clamps the count)
@@ -285,9 +287,12 @@ pub fn forget(f: &Fmt, c: &mut [u8], slot: u8) -> bool {
 /// are empty, their views are out of the view table), and the cards left empty. The rest keeps its order.
 pub fn prune(f: &Fmt, c: &mut [u8], widget_ok: impl Fn(u8) -> bool, view_ok: impl Fn(u16) -> bool) {
     for i in (0..len(f, c)).rev() {
-        let keep = match view(f, c, i) {
-            Some(v) => view_ok(v),
-            None => {
+        let e = entry(f, c, i);
+        let value = u16::from_le_bytes([e[2], e[3]]);
+        let keep = match e[0] {
+            VIEW => view_ok(value),
+            MAPPED => value.checked_sub(0x18).and_then(|k| MAPPED_VIEWS.get(usize::from(k))).is_some_and(|&v| view_ok(v)),
+            _ => {
                 let e = entry(f, c, i);
                 let mut k = 0;
                 while k < usize::from(e[2]).min(MAX_WIDGETS) {
@@ -560,5 +565,26 @@ mod tests {
         let mut c = wp3(&[(VIEW, &[(0u8, 0x105u16)][..]); 8]);
         assert_eq!(toggle_widget(f, &mut c, 0), Err(Full));
         assert_eq!(toggle_page(f, &mut c, 0), Err(Full));
+    }
+
+    #[test]
+    fn prune_maps_the_watch_3_pros_cards() {
+        let f = &WP3;
+        let mut c = [0u8; WP3.bytes];
+        // the stock's own list: activity, workouts, music, sleep, heart rate, then four widgets; and a page of ours
+        for (i, v) in [0x21, 0x19, 0x1A, 0x1B, 0x1C].into_iter().enumerate() {
+            c[i * f.entry..i * f.entry + 3].copy_from_slice(&[MAPPED, 0, v]);
+        }
+        let e = &mut c[5 * f.entry..6 * f.entry];
+        (e[0], e[2]) = (WIDGETS, 4);
+        for (k, id) in [0x0C, 0x01, 0x15, 0x10].into_iter().enumerate() {
+            set_widget(f, e, k, id, 7);
+        }
+        c[6 * f.entry..6 * f.entry + 4].copy_from_slice(&[VIEW, 0, 0x51, 1]);
+        prune(f, &mut c, |id| matches!(id, 0x01 | 0x10), |v| v != 0x109);
+        let heads: [[u8; 4]; 7] = core::array::from_fn(|i| c[i * f.entry..i * f.entry + 4].try_into().unwrap());
+        assert_eq!(heads, [[3, 0, 0x21, 0], [3, 0, 0x1A, 0], [3, 0, 0x1B, 0], [3, 0, 0x1C, 0], [1, 0, 2, 0], [2, 0, 0x51, 1], [0; 4]]);
+        let e = &c[4 * f.entry..5 * f.entry];
+        assert_eq!((widget(f, e, 0), widget(f, e, 1), widget(f, e, 2)), ((0x01, 7), (0x10, 7), (0, 0)));
     }
 }

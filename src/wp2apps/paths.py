@@ -47,10 +47,10 @@ def stock_app() -> bytes:
     return data
 
 
-def stock_resources(*names: str) -> list[bytes]:
+def stock_resources(*names: str, image: Path = FIRMWARE) -> list[bytes]:
     """The stock's resource partitions as the watch has them, e.g. res (/NAND:A), fonts (/NAND:C)."""
     with tempfile.TemporaryDirectory() as tmp:
-        fwkit("unpack", firmware(), Path(tmp) / "image")
+        fwkit("unpack", firmware(image), Path(tmp) / "image")
         return [(Path(tmp) / f"image/raw/{name}.bin.bin").read_bytes() for name in names]
 
 

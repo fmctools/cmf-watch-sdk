@@ -5,14 +5,13 @@ use core::ffi::CStr;
 use core::mem::transmute;
 use core::ptr::null;
 use wp2_core::fs;
-use wp2_core::stock::FS_OPEN;
 
 mod tables {
     include!("font/tables.rs");
 }
 use tables::*;
 
-use crate::stock::{FMT_BITMAP, FMT_DSC};
+use crate::stock::{FMT_BITMAP, FMT_DSC, FS_OPEN};
 
 
 /// lv_font_t of this build

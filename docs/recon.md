@@ -1654,9 +1654,10 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 
 ## Watch 3 Pro: Ember (jx402_08 1.0.1.77, stub header 0x10)
 
-The same four features as on the Watch Pro 2, re-derived by matching functions and proven in the emulator
+The same features as on the Watch Pro 2, re-derived by matching functions and proven in the emulator
 (tests/test_ember_wp3_e2e.py). Every address the shared code uses is in `firmwares/ember/wp3-stub/src/stock.rs`, every
-patched site in `src/wp2apps/firmware.py` (`WP3_POST_CALLS`, `WP3_GESTURE_SCROLL`, `WP3_SCROLL_BAR`, `WP3_ACCENT_*`).
+patched site in `src/wp2apps/firmware.py` (`WP3_POST_CALLS`, `WP3_GESTURE_SCROLL`, `WP3_SCROLL_BAR`, `WP3_ACCENT_*`,
+`WP3_CARDS_READ`, `WP3_FONT_OPEN`, `WP3_SLOT_FRAME`).
 
 - Control centre: view 1, presenter `0x1005A471`, descriptor `0x10217E30`, tile callback `0x1005A70D`; the presenter all
   views share is `0x100CFDB8`. View ids 0x43, 0x44, 0x86 and 0x98 are the Watch Pro 2's.
@@ -1678,5 +1679,18 @@ patched site in `src/wp2apps/firmware.py` (`WP3_POST_CALLS`, `WP3_GESTURE_SCROLL
 - `bt_watch.res`: switch on 626 and 995, off 627, empty circle 934; the ticked circle 933 is orange in the stock already.
 - Orange that does not pass the hooked setters and stays: `0x100CF89C` (four), `0x101C6C50` (two), `0x1006AB46`,
   `0x1014492C`, `0x10040A88`.
+- Resource versions: `0x10215740`, `{char *path, u32 file id, u32 version}` x 6 (the Watch Pro 2's are pairs without the
+  path). res_e, 47 MB, is 19 `.ajs` stretching videos, read only by Exercise and AI Coach.
+- Text fonts: opened at `0x101968FA` (`0x10115F18`) from `/NAND:A/`, `/NAND:C/` and `/NAND:B/`. Messages use `sans36`,
+  2 bits a pixel, where the Watch Pro 2 has `sans32`.
+- App list: the entries' order is the bit order of `KEEP` in Ember's stub. The Grid (style view 0xA0) has one array of 30
+  objects and places as many as its container has children, so a deleted entry's icon has to be deleted, not hidden.
+- Cards: CardList reads its property at `0x100949EC` (`0x100DA35C`); a card of type 3 names a page by an index of its
+  own, not by a view id (`MAPPED_VIEWS`, `fw/wp2-core/src/cards.rs`). Widget registry `0x1009498C(id)`, view records
+  `0x101A12E4(id)`.
+- Slot frame: `simple_img_set_src` at `0x100D60B0`, class `0x102155E0`, its picture at +0x30. DataPulse has a round
+  frame and a half disc. A translucent `lv_draw_rect` there can go to the GPU as a path in a mode the emulator does not
+  know ("unimplemented write at 0x40070504"): it stops the emulator, it is no fault of the firmware.
+- The stock already has the animation of opening a view and the back swipe that follows the finger.
 - Stacks at their lowest in the emulator: `displayworkq` 272 bytes free, the same as without Ember; `lvglworkq` 452
   (580 without).
