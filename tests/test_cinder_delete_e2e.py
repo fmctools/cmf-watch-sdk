@@ -14,12 +14,13 @@ from wp2apps import firmware, paths
 OUT = paths.ROOT / "runs" / "cinder-delete"
 CLOCK_VIEW = 16
 SPORTLIST_VIEW = 0x6A  # Exercise, dropped
-SLEEP_ROW = 0x10074739  # the Sleep row's and the sleep widget's launch function: jumps to 0xE9 (dropped)
-SLEEP_VIEW = 0xE9
+WEATHER_ROW = 0x1007F699  # the Weather row's launch function: jumps to 0x5A (dropped)
+WEATHER_VIEW = 0x5A
 MUSIC_VIEW = 0x90
-# what Cinder's cards_read keeps of this list: heart rate (0x19) alone, the music tile alone, the Music page
+# what Cinder's cards_read keeps of this list: activity (0x5d) alone, heart rate (0x19), sleep (0x2e)
+# and blood oxygen (0x23), the music and steps (0x04) tiles, the Music page
 CARDS = ["widgets:0x5d,0x61", "widgets:0x19,0x2e,0x23", "view:0x5a", "widgets:0x5c,0x04,0x5a/2", "view:0x90"]
-PAGES = "208 209 144"
+PAGES = "208 209 210 144"
 
 
 @skipUnless(harness.E2E, "set WP2_E2E=1 (needs the emulator, netsimd and gdb)")
@@ -42,26 +43,26 @@ class CinderDeleteTest(unittest.TestCase):
                         raise
                     harness.ready(emu)
             harness.ready(emu)
-            for card in range(3):
+            for card in range(4):
                 harness.swipe(emu, 420, 233, 40, 233, steps=4)
                 save_png(OUT / f"card{card + 1}.png", *emu.frame())
             uart = emu.uart()[mark:]
             self.assertNotIn("wgt_reg not found", uart)
             self.assertEqual(re.findall(r"CardList: ([\d ]+)", uart)[-1].split(), PAGES.split())
-            self.assertEqual(harness.focused(emu), MUSIC_VIEW, "the third page is the Music page")
+            self.assertEqual(harness.focused(emu), MUSIC_VIEW, "the fourth page is the Music page")
             emu.send("c 1", "c 0", pause=3)
             harness.ready(emu)
 
             # a dropped view, opened directly and through the stock launch path a list row or a widget tap takes:
             # its gone_view closes it again and the face is back in focus
             for name, opener in (("open", lambda: emu.call(harness.OPEN_VIEW, SPORTLIST_VIEW, 0)),
-                                 ("launch", lambda: emu.call(SLEEP_ROW, thread=b"ui_s"))):
+                                 ("launch", lambda: emu.call(WEATHER_ROW, thread=b"ui_s"))):
                 with self.subTest(name):
                     mark = len(emu.uart())
                     opener()
                     emu.sleep(3)
                     jumps = re.findall(r"view_stack: jump (\d+) -> (\d+)", emu.uart()[mark:])
-                    gone = str(SPORTLIST_VIEW if name == "open" else SLEEP_VIEW)
+                    gone = str(SPORTLIST_VIEW if name == "open" else WEATHER_VIEW)
                     self.assertEqual(jumps, [(str(CLOCK_VIEW), gone), (gone, str(CLOCK_VIEW))])
                     self.assertEqual(harness.focused(emu), CLOCK_VIEW)
             save_png(OUT / "face.png", *emu.frame())

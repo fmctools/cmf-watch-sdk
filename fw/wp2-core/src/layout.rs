@@ -79,9 +79,18 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 36 = notifications: an archive and a vibration per app for the app that asks (fw/wp2-stub/src/notes.rs); a double
 //      press also does an action (DOUBLE_ACTIONS, key.rs) and tells the app it starts (StubRam.shortcut); stub header
 //      version 18; the Watch 3 Pro stub is unchanged
-// 37 = the `code` widget record (widget.rs T_CODE): a card in the app's own two colours with a square code (a QR)
-//      and its lines, on both watches
-pub const STUB_VERSION: u32 = 37;
+// 37 = Ember's /NAND2: (res_e past its SDFS, fw/wp2-stub/src/nand2.rs), made at the first boot: the app slots' files move
+//      to /NAND2:/wp2apps (StubRam::volume, apps_dir), the App Loader comes with the firmware; INFO of VOLUME_SLOT
+// 38 = BEGIN into the loader or the app of a face or page in view is no longer BUSY: the stock's upgrade screen covers
+//      it until the install ends (fw/wp2-stub/src/update.rs); the Watch 3 Pro stub is unchanged
+// 39 = both: 37 was Ember's alone, 38 every other firmware's without `volume`
+// 40 = Cinder and Ember: Blood Oxygen, Active Score, Sleep and Stress are back
+pub const STUB_VERSION: u32 = 40;
+
+/// This stub has StubRam::volume (in 38 the byte is not cleared).
+pub fn has_volume(version: u32) -> bool {
+    version == 37 || version >= 39
+}
 // this build's stub takes every model's slot count
 const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSION >= crate::model::WP3.slots_stub);
 /// the Watch 3 Pro's first stub with widget cards and app pages (the loader's sheet offers them from this one on)
@@ -96,6 +105,8 @@ pub const SHELL_SLOT: u8 = 0xFC;
 pub const SHELL_SIZE: u32 = 0x40_0000;
 // a figOS app on its way in (KIND_WASM, a figOS firmware only), /NAND:/wp2apps/W.pkg: figOS installs it and deletes it
 pub const WASM_SLOT: u8 = 0xFB;
+// /NAND2:, a FAT volume in res_e (stub nand2.rs): INFO of this slot answers its state (StubRam::volume)
+pub const VOLUME_SLOT: u8 = 0xFA;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
 // stub 11: 128 KiB. A budget, not a reserve: the stub allocates exactly the image from ResFbHeap, and only while the
@@ -108,6 +119,30 @@ pub const E_NOMEM: i32 = -12;
 
 // /NAND:A..K are read-only mounts; /NAND: is the writable FAT (docs/recon.md)
 pub const DIR: &[u8] = b"/NAND:/wp2apps\0";
+// the app slots' files on Ember and Cinder once /NAND2: is mounted; the loader, shell and settings stay in DIR
+pub const DIR2: &[u8] = b"/NAND2:/wp2apps\0";
+/// StubRam::volume: /NAND2: is mounted and no app slot's file is left on /NAND:
+pub const VOLUME_MOUNTED: u8 = 2;
+
+// Each binary says whether this boot keeps the app slots on /NAND2: (the stub's StubRam::volume, read with its
+// own model's StubRam; a Watch 3 Pro binary says no)
+#[cfg(target_os = "none")]
+unsafe extern "Rust" {
+    safe fn wp2_apps_nand2() -> bool;
+}
+
+/// The directory of a slot's files: DIR2 for an app slot while /NAND2: holds them, else DIR.
+pub fn apps_dir(slot: u8) -> &'static [u8] {
+    #[cfg(target_os = "none")]
+    let nand2 = wp2_apps_nand2();
+    #[cfg(not(target_os = "none"))]
+    let nand2 = false;
+    dir_for(slot, nand2)
+}
+
+pub fn dir_for(slot: u8, nand2: bool) -> &'static [u8] {
+    if nand2 && slot < SLOTS_MAX { DIR2 } else { DIR }
+}
 
 pub fn slot_path(slot: u8, tmp: bool) -> [u8; 24] {
     file_path(slot, if tmp { b"tmp" } else { b"pkg" })
@@ -171,10 +206,23 @@ pub const FACE_PATH: &[u8] = b"/NAND:/wp2apps/face\0";
 // not inlined: the stub has a fixed 0x3000 bytes and calls it from many places
 #[inline(never)]
 fn file_path(slot: u8, ext: &[u8; 3]) -> [u8; 24] {
+    file_path_in(apps_dir(slot), slot, ext)
+}
+
+/// `<slot>_<name>`, an app's own named file the stub reads (the disconnect alert's `d_on`, the notes' `ncfg`)
+pub fn named_path(slot: u8, name: &[u8; 4]) -> [u8; 24] {
+    let mut path = file_path(slot, b"   ");
+    let at = path.iter().position(|&b| b == b'.').unwrap_or(0);
+    path[at] = b'_';
+    path[at + 1..at + 5].copy_from_slice(name);
+    path
+}
+
+pub fn file_path_in(dir: &[u8], slot: u8, ext: &[u8; 3]) -> [u8; 24] {
     let mut path = [0u8; 24];
     // hex: 0..7 keep the names of stubs before 8
     let name = slot_name(slot);
-    let dir = &DIR[..DIR.len() - 1];
+    let dir = &dir[..dir.len() - 1];
     path[..dir.len()].copy_from_slice(dir);
     path[dir.len()] = b'/';
     path[dir.len() + 1] = name;
@@ -313,12 +361,17 @@ pub struct StubRam {
     pub note_slot: u8,
     // stub 36: 1 = `launch` comes from a double press; the loader takes it and sends the app SHORTCUT
     pub shortcut: u8,
-    // Watch 3 Pro goal buzz (stub header version 5, goal.rs): the type 5 widget states that opted in, the rhythm's
-    // lv_timer, the tick clock (ms) at the tap and the strength last sent to the chip. Zeroed at boot like the rest
-    pub goal_widgets: [u32; crate::goal::WIDGETS],
-    pub goal_timer: u32,
-    pub goal_start: u32,
-    pub goal_sent: u8,
+    // Ember's quick settings (fw/wp2-stub/src/shade.rs): the root object while view 1 is laid out, 0 = it is not
+    pub shade: u32,
+    // Ember's accent (fw/wp2-stub/src/accent.rs): the saved setting; accent_read 1 = it was read (Ember only)
+    pub accent_read: u8,
+    pub accent_choice: u8,
+    pub accent_custom: u16,
+    // stub 37: nand2.rs State. VOLUME_MOUNTED: /NAND2: holds every app slot's files (DIR2); the loader reads it only
+    // from a stub that has it (has_volume), here since 37
+    pub volume: u8,
+    // stub 38 (fw/wp2-stub/src/update.rs): the upgrade screen is up; millis() | 1 of the host's last frame, 0 = closed
+    pub update_at: u32,
 }
 
 pub const NO_FACE: u8 = 0xFF;
@@ -395,6 +448,11 @@ mod tests {
         assert_eq!(offset_of!(StubRam, alarms), 0xC4C);
         // stub 33, read by tests/test_cinder_dots_e2e.py
         assert_eq!((offset_of!(StubRam, dots), offset_of!(StubRam, dots_block)), (0xD00, 0xD14));
+        // stub 38, read by tests/test_face_update_e2e.py
+        assert_eq!(offset_of!(StubRam, update_at), 0xD54);
+        // the loaders since stub 37 read it here
+        assert_eq!(offset_of!(StubRam, volume), 0xD50);
+        assert_eq!([36, 37, 38, 39, 40].map(has_volume), [false, true, false, true, true]);
         assert!(size_of::<StubRam>() <= 0xE00);
     }
 
@@ -446,6 +504,13 @@ mod tests {
         assert_eq!(&slot_path(3, true)[..21], b"/NAND:/wp2apps/3.tmp\0");
         assert!(slot_path(3, true)[21..].iter().all(|&b| b == 0));
         assert_eq!(&DIR[..], b"/NAND:/wp2apps\0");
+        assert_eq!(&file_path_in(dir_for(3, true), 3, b"pkg")[..22], b"/NAND2:/wp2apps/3.pkg\0");
+        assert_eq!(&file_path_in(dir_for(23, true), 23, b"dat")[..22], b"/NAND2:/wp2apps/P.dat\0");
+        assert_eq!(dir_for(LOADER_SLOT, true), DIR, "the loader stays on /NAND:");
+        assert_eq!(dir_for(SHELL_SLOT, true), DIR);
+        assert_eq!(dir_for(EMOJI_SLOT, true), DIR);
+        assert_eq!(dir_for(3, false), DIR);
+        assert_eq!(&named_path(20, b"d_on"), b"/NAND:/wp2apps/K_d_on\0\0\0");
         assert_eq!(&data_path(2, false)[..21], b"/NAND:/wp2apps/2.dat\0");
         assert_eq!(&data_path(2, true)[..21], b"/NAND:/wp2apps/2.new\0");
         assert_eq!(&widget_path(7)[..21], b"/NAND:/wp2apps/7.wgt\0");

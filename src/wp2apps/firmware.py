@@ -17,7 +17,8 @@ STUB_RAM_SIZE = 0x1000
 APP_VBASE = 0x10000000
 NOR_APP_OFFSET = 0x24000
 NOR_APP_SIZE = 0x34B000
-STUB_MAX = 0xD000  # own budget, the NOR app partition has ~964 KiB after app.bin (docs/recon.md)
+# own budget, the NOR app partition has ~964 KiB after app.bin (docs/recon.md); Ember's font is 0x27000 of it
+STUB_MAX = 0x39000
 STUB_HEADER = struct.Struct("<4sIIIIIII")
 # header version 2 adds the watch face guard's hooks (fw/wp2-stub/src/wfguard.rs)
 STUB_HEADER_V2 = struct.Struct("<4sIIIIIII5I")
@@ -70,6 +71,29 @@ ANCS_REQ_ATTRS_CALL, STOCK_ANCS_WRITE_CP = 0x100536D6, 0x10053598
 ANCS_DS_NOTIFY_CALL, STOCK_ANCS_DS_NOTIFY = 0x100533D0, 0x10052A64
 # header version 18 adds the message popup's open and its buzz (fw/wp2-stub/src/notes.rs)
 STUB_HEADER_V18 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I")
+# header version 19 adds Ember's quick settings (shade.rs: the proc of the control centre's view) and its font (font.rs:
+# the `bl fs_open` in the text font reader 0x10182DCC, so every opener of a font gets the firmware's own copy)
+STUB_HEADER_V19 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I3I")
+CTRL_VIEW, CTRL_PRESENTER = 1, 0x1006E45D
+FONT_OPEN_CALL = 0x10182E32
+# and the user's accent in the stock UI (accent.rs, a table of 4 hooks and 10 colors): the b.w at the end of the 7 lv_obj_set_style_*
+# setters that take a color, of lv_style_set_text_color, the 4 chart series drawn in the accent, and the cache clean
+# after a picture is decoded
+ACCENT_OBJ = tuple((at, 0x101C6F9A) for at in (0x101C7374, 0x101C739E, 0x101C73D2, 0x101C7406, 0x101C743A, 0x101C748C,
+                                               0x101C74C0))
+ACCENT_STYLE = ((0x101CC77E, 0x1013B0A4),)
+ACCENT_SERIES = tuple((at, 0x10136128) for at in (0x100707FE, 0x10081682, 0x100A1B34, 0x100A26EC))
+ACCENT_PICTURE = ((0x10187C54, 0x101BEE00),)
+# and the literal of 0x100DAC8C, the ten colors a face can have (the editor's dots and every face read them there)
+ACCENT_FACES = (0x100DAC9C, 0x101FF59C)
+# header version 20 adds the round scroll bar's look (scrollbar.rs, a table of 4 hooks): the event callback in the class
+# of jx_scroll_bar, its two scroll callbacks (down, sideways) and the callback of the timer that hides it
+STUB_HEADER_V20 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I4I")
+SCROLL_BAR = ((0x101F36CC, 0x100D9235), (0x100D94E4, 0x101B62B3), (0x100D94E8, 0x101B63A3), (0x100D92F8, 0x101B6291))
+# header version 21 adds the outline of a slot in the watch face editor (frame.rs): the call that gives a face's frame
+# (item type 8) its picture
+STUB_HEADER_V21 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I5I")
+SLOT_FRAME = (0x100DD9DC, 0x1005A02C)
 NOTE_SITES = (
     (0x100D7496, 0x100E58D0),  # the popup's open
     (0x100E595A, 0x100E08B8),  # its vibration
@@ -325,6 +349,17 @@ def sdfs(files: dict[str, bytes]) -> bytes:
     return struct.pack("<12sIIIII", b"sdfs.bin", len(files), size, 0, words(entries), 0) + entries + head + data
 
 
+def sdfs_files(image: bytes) -> dict[str, bytes]:
+    """The files of an SDFS image (`sdfs`)."""
+    if image[:8] != b"sdfs.bin":
+        raise ValueError("not an SDFS image")
+    files = {}
+    for i in range(1, struct.unpack_from("<I", image, 12)[0] + 1):
+        name, at, size = struct.unpack_from("<12sII", image, 32 * i)
+        files[name.rstrip(b"\0").decode()] = image[at:at + size]
+    return files
+
+
 def res_e_version(content: bytes) -> int:
     """res_e's version for this content: the OTA writes res_e only when its version differs from the running app's table,
     so every new content needs a new one (5 is the stock's, 6 the empty one's); app.bin's table gets the same."""
@@ -416,10 +451,21 @@ def _swap_hook(out: bytearray, at: int, target: int) -> int:
     return (at + len(code) + 3) & ~3
 
 
+# /NAND2: (stub nand2.rs, docs/recon.md "res_e as a second FAT volume"): FatFs volume 3 ("USB", no disk on the WP2) in
+# both of its name tables, VolumeStr and the diskio names, gets the name "NAND2"; the mount point string follows it
+NAND2_TABLES = (0x101FB1CC, 0x101FB1E4)
+NAND2_STOCK = 0x1023C948  # "USB"
+NAND2_NAMES = b"NAND2\0\0\0/NAND2:\0"
+# The stock's one write-back cache under FatFs (4 sectors, docs/recon.md "Disk cache") writes a dirty page it gives up to
+# the disk of the request that takes its place: with two disks, /NAND2:'s data over /NAND:'s. Take the page's own disk.
+NAND2_CACHE = (0x1012504A, bytes.fromhex("18ee100a"), bytes.fromhex("d7f83000"))  # vmov r0, s16 -> ldr.w r0, [r7, #0x30]
+NAND2_RESERVE = 16 << 20  # the FAT starts this far into res_e (nand2.rs RESERVE): res_e's SDFS must end before it
+
+
 def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, reserve: bool = True,
           weak: int | None = None, label: str | None = None, drop_views: tuple[str, ...] = (),
           keep_widgets: tuple[int, ...] | None = None, empty_res_e: bool = False, quiet_hog: bool = False,
-          no_message_popup: bool = False, blob: tuple[int, bytes] | None = None, res_e_version: int | None = None, emoji: bytes | None = None,
+          no_message_popup: bool = False, blob: tuple[int, bytes] | None = None, res_e_version: int | None = None, emoji: bytes | None = None, nand2: bool = False,
           _verify: bool = True) -> bytes:
     """motor: stock vibrations at this many permille of their strength; reserve: the loader's heap reservation;
     weak: a fourth vibration level at this many permille; label: the firmware's name, "<version>-<label>" on the About page (add_label);
@@ -431,7 +477,8 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
     (HOG_PRINT); no_message_popup: the stock keeps phone messages in its list but opens no popup for them (figOS shows
     them itself); blob: (address, bytes) put on NOR at that address after everything else, read in place (figOS's
     fonts); res_e_version: app.bin expects res_e at this version (res_e_version(), figOS's own res_e);
-    emoji: a font (wp2apps.emoji.build) the stub serves in place of the stock one (add_emoji)."""
+    emoji: a font (wp2apps.emoji.build) the stub serves in place of the stock one (add_emoji); nand2:
+    FatFs volume 3 is "NAND2", which the stub mounts as /NAND2: in res_e (NAND2_TABLES)."""
     if _verify and not hashlib.sha256(app).hexdigest().startswith(STOCK_SHA256_PREFIX):
         raise ValueError("not the stock JX402 1.0.0.73 app.bin (sha256 mismatch)")
     if stub is not None and not reserve:
@@ -465,6 +512,14 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
         version = res_e_version or RES_E_EMPTY_VERSION
         put(out, at, struct.pack("<I", old), struct.pack("<I", old & 0x80000000 | version))
     out += bytes(-len(out) % 4)
+    if nand2:
+        if stub is None:
+            raise ValueError("nand2 needs the stub (it mounts the volume)")
+        names = APP_VBASE + len(out)
+        out += NAND2_NAMES
+        put(out, *NAND2_CACHE)
+        for at in NAND2_TABLES:
+            put(out, at, struct.pack("<I", NAND2_STOCK), struct.pack("<I", names))
     if label:
         add_label(out, app, label)
     if emoji is not None:
@@ -508,24 +563,39 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               6: STUB_HEADER_V6, 7: STUB_HEADER_V7, 8: STUB_HEADER_V8, 9: STUB_HEADER_V9,
               10: STUB_HEADER_V10, 11: STUB_HEADER_V11, 12: STUB_HEADER_V12,
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
-              15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18}.get(version, STUB_HEADER)
+              15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
+              19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
-        popup, buzz = (*rest[5:], *(0,) * 31)[:31]
+        popup, buzz, shade, font_open, accent, scroll_bar, slot_frame = (*rest[5:], *(0,) * 36)[:36]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
-             msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz)
+             msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
+             slot_frame)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 19) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 22) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
+    if accent:
+        if accent % 4 or not base <= accent <= base + len(stub) - 20:
+            raise ValueError("bad stub accent table")
+        *accent, faces = struct.unpack_from("<5I", stub, accent - base)
+        if (not all(p & 1 and base <= p & ~1 < base + len(stub) for p in accent)
+                or faces % 2 or not base <= faces <= base + len(stub) - 20):
+            raise ValueError("bad stub accent table")
+    if scroll_bar:
+        if scroll_bar % 4 or not base <= scroll_bar <= base + len(stub) - 16:
+            raise ValueError("bad stub scroll bar table")
+        scroll_bar = struct.unpack_from("<4I", stub, scroll_bar - base)
+        if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in scroll_bar):
+            raise ValueError("bad stub scroll bar table")
     if gesture:
         if gesture % 4 or not base <= gesture <= base + len(stub) - 12:
             raise ValueError("bad stub gesture table")
@@ -569,6 +639,10 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             if rec[2] != CLOCK_PRESENTER:
                 raise ValueError(f"clock view presenter {rec[2]:#x}, expected {CLOCK_PRESENTER:#x}")
             VIEW_RECORD.pack_into(out, at, rec[0], rec[1], face_presenter, *rec[3:])
+        elif shade and rec[4] == CTRL_VIEW:
+            if rec[2] != CTRL_PRESENTER:
+                raise ValueError(f"control centre presenter {rec[2]:#x}, expected {CTRL_PRESENTER:#x}")
+            VIEW_RECORD.pack_into(out, at, rec[0], shade, 0, *rec[3:])
         elif rec[4] in refused_ids:
             VIEW_RECORD.pack_into(out, at, rec[0], refuse, 0, 0, *rec[4:])
     for view_id in (VIEW_ID, *PAGE_VIEWS):
@@ -615,6 +689,20 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     for (at, stock), hook in zip(BLE_DISCONN_SITES + NOTE_SITES, (*ble_disconn, popup, buzz)):
         if hook:
             put(out, at, thumb_bl(at, stock), thumb_bl(at, hook & ~1))
+    if font_open:
+        put(out, FONT_OPEN_CALL, thumb_bl(FONT_OPEN_CALL, STOCK_FS_OPEN), thumb_bl(FONT_OPEN_CALL, font_open & ~1))
+    if accent:
+        for sites, jump, hook in zip((ACCENT_OBJ, ACCENT_STYLE, ACCENT_SERIES, ACCENT_PICTURE),
+                                     (thumb_b_w, thumb_b_w, thumb_bl, thumb_bl), accent):
+            for at, stock in sites:
+                put(out, at, jump(at, stock), jump(at, hook & ~1))
+        put(out, ACCENT_FACES[0], struct.pack("<I", ACCENT_FACES[1]), struct.pack("<I", faces))
+    if scroll_bar:
+        for (at, stock), hook in zip(SCROLL_BAR, scroll_bar):
+            put(out, at, struct.pack("<I", stock), struct.pack("<I", hook))
+    if slot_frame:
+        at, stock = SLOT_FRAME
+        put(out, at, thumb_bl(at, stock), thumb_bl(at, slot_frame & ~1))
     if msg_copy_title:
         put(out, *MSG_BODY_OFF_FIX)
         put(out, MSG_TITLE_COPY_CALL, thumb_bl(MSG_TITLE_COPY_CALL, STOCK_MEMCPY),

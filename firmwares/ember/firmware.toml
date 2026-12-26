@@ -1,0 +1,51 @@
+# Ember: a copy of Cinder (firmwares/cinder, same deleted stock apps) with figOS's look on the stock LVGL: our quick
+# settings in place of the control centre and Google Sans Flex in the stock UI (docs/firmwares.md "Ember").
+
+[wp2]
+stub = "ember-wp2-stub"  # firmwares/ember/wp2-stub
+weak = 350                # Settings > Vibration: "Weak" at 35 %
+emoji = "fw/emoji/twemoji.png"  # built-in emoji (docs/emoji.md)
+# The views of the stock apps Ember deletes (every app list row outside KEEP): left out of the view table, so no
+# row, widget card, shortcut or popup can open them (docs/recon.md "Cinder: deleted stock apps").
+drop_views = [
+    # 0 Exercise, 1 Exercise Records
+    "sportlist_view", "sport_prepartion_view", "sport_report_view", "sport_record_view", "sport_unrecorded",
+    "sport_setlist_object_view", "sport_setdistance_view", "sport_settime_view", "sport_setcalu_view",
+    "sport_details_note_view",
+    # 8 Cycles
+    "female_guide_view", "female_main_view",
+    # 9 World clock
+    "world_clock_view", "world_clock_setting_view", "world_clock_details_view", "world_clock_connect_view",
+    # 10 Reminder
+    "todo_list_view", "todo_type_list2_view", "todo_type_list_view", "todo_type_detail2_view", "todo_type_detail_view",
+    "todo_no_message_view",
+    # 11 Phone Call (the incoming call box is a popup, not one of these)
+    "call_tag_view", "call_dial_view", "call_contacts_view", "call_records_view",
+    # 13 Camera Remote
+    "photograph_view",
+    # 14 Weather
+    "weather_main_view", "weather_sub_view", "weather_sub2_view", "weather_sub3_view",
+    # 15 Breathing
+    "breath_view", "breath_set_view", "breath_training_view", "breath_result_view",
+    # 16 Voice Assistant
+    "voice_assistant_view", "chatgpt_view", "chatgpt_deal_view",
+    # 17 Stopwatch, 18 Timers, 19 Alarms, 20 Calculator, 21 Calendar; 22 Flashlight stays for the double press (no row)
+    "stopwatch_view", "timer_home_view", "timer_customize_view", "timer_running_view",
+    "alarm_clock_view", "alarm_clock_edit_view", "alarm_reedit_view", "alarm_clock_edit_time_view",
+    "alarm_clock_edit_repeat_view", "calc_view", "calendar_view",
+]
+# The only stock widgets cards still show (docs/recon.md "Widget cards"): 0x01..0x18 and 0x5D activity, 0x19..0x1E heart
+# rate, 0x1F..0x24 blood oxygen, 0x25..0x2A stress, 0x2B..0x30 sleep, 0x5E active score, 0x5C music and 0x00, 0x44..0x47
+# (no tap action). The others open deleted apps; their registry slots are cleared.
+keep_widgets = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13,
+    0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+    0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x44, 0x45, 0x46, 0x47, 0x5C, 0x5D, 0x5E,
+]
+# res_e: the stock's text fonts with Google Sans letters (scripts/font-bake), in place of 19 Exercise videos (59 MB, read
+# only by the deleted Exercise views). font.rs opens them (docs/firmwares.md "Ember")
+fonts = "fw/fonts"
+# ... and the App Loader, which the stub puts in place of an older one (nand2.rs): the apps' volume needs it
+res_e = { "L.pkg" = "target/loader.wp2app" }
+# the rest of res_e, past 16 MB, is /NAND2:, a 48 MB FAT volume for the apps. The stub makes it at the first boot
+nand2 = true

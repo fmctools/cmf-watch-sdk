@@ -1,5 +1,6 @@
 """Cinder's app list (firmwares/cinder, docs/firmwares.md "Stock app list"): a row per installed app at the top of the
-stock list, then only the kept stock rows (Heart Rate, Music, Find My Phone, Settings); a tap starts the app, its end comes back to the list. Needs
+stock list, then only the kept stock rows (Heart Rate, Blood Oxygen, Active Score, Activity, Sleep, Stress,
+Music, Find My Phone, Settings); a tap starts the app, its end comes back to the list. Needs
 target/cinder/app-wp2.bin (scripts/build-fw cinder), target/loader.wp2app and hello (scripts/build-app). Frames go
 to runs/cinder/."""
 import unittest
@@ -14,6 +15,8 @@ OUT = paths.ROOT / "runs" / "cinder"
 RUNNING = harness.STUB_RAM + 6
 ROW_Y = lambda row: harness.APPS_ROW_Y + 104 * row  # list rows: 96 px and 8 apart (docs/recon.md)
 MUSIC_VIEW = 0x90  # stock row 12's target (docs/recon.md "Stock app list")
+# the kept health rows after Heart Rate, stock rows 3 to 7: name, view
+HEALTH = (("spo2", 0x73), ("active-score", 0xE8), ("activity", 0x79), ("sleep", 0xE9), ("stress", 0x9B))
 LOADER_VIEW = 0xF0
 
 
@@ -53,11 +56,17 @@ class CinderAppListTest(unittest.TestCase):
             self.assertEqual(harness.focused(emu), harness.APPLIST_VIEW)
             save_png(OUT / "sheet-back.png", *emu.frame())
 
-            # row 2: Music, the second kept stock row after Heart Rate; the stock rows between them are hidden
-            harness.to_app_list(emu, bottom=False)
-            emu.send(f"t 1 233 {ROW_Y(2)}", f"t 0 233 {ROW_Y(2)}", pause=3)
-            self.assertEqual(harness.focused(emu), MUSIC_VIEW)
-            save_png(OUT / "music.png", *emu.frame())
+            # the kept stock rows after hello and Heart Rate; the stock rows between them are hidden
+            for row, (name, view) in enumerate((*HEALTH, ("music", MUSIC_VIEW)), start=2):
+                harness.to_app_list(emu, bottom=False)
+                up = max(0, row - 3)  # rows to scroll: a drag that stops before it lets go, so the list does not glide
+                if up:
+                    emu.send("t 1 233 440", *(f"t 1 233 {440 - 104 * up * i // 8}" for i in range(1, 9)),
+                             *[f"t 1 233 {440 - 104 * up}"] * 3, f"t 0 233 {440 - 104 * up}", pause=1)
+                    save_png(OUT / f"list-{up}.png", *emu.frame())
+                emu.send(f"t 1 233 {ROW_Y(row - up)}", f"t 0 233 {ROW_Y(row - up)}", pause=3)
+                self.assertEqual(harness.focused(emu), view)
+                save_png(OUT / f"{name}.png", *emu.frame())
 
 
 if __name__ == "__main__":

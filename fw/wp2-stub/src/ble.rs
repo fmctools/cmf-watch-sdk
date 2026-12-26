@@ -4,7 +4,7 @@ use core::sync::atomic::Ordering;
 use wp2_core::fs::{self, File};
 use wp2_core::chan::{listening, session_word, MSG_MAX};
 use wp2_core::layout::{
-    blob_path, data_path, slot_path, widget_path, stub_ram, StubRam, APP_PAUSED, APP_SIZE, APP_V11, DIR,
+    blob_path, data_path, slot_path, widget_path, stub_ram, StubRam, APP_PAUSED, APP_SIZE, APP_V11,
     LOADER_ABI_MINOR, LOADER_SIZE,
     LOADER_SLOT, SHELL_SIZE, SHELL_SLOT, STUB_VERSION, WASM_SLOT, FACE_PATH,
 };
@@ -18,6 +18,7 @@ use wp2_core::stock::{
     APP_SECRET, AUTHKEY, CMU_PWMCLK, KV_GET, OS_SLEEP, PWM_DEVICE, PWM_OFF,
     PWM_PIN_SET_CYCLES, SESSION_KEY, STREAM_SPACE, SYS_CLOCK_TICK_GET, WEWEAR_CTX,
 };
+use crate::update;
 use wp2_core::pwm::{pulse, pwm_params, STOCK_CLOCK};
 
 const READ_PAYLOAD: u32 = 0x100CC285;
@@ -114,10 +115,9 @@ extern "C" fn wp2_ble_disconnect_c() {
         return;
     }
 
-    // 2. Off unless an app turned it on (disconn-alert): its file `/NAND:/wp2apps/<slot>_d_on`
-    let mut path = *b"/NAND:/wp2apps/0_d_on\0";
+    // 2. Off unless an app turned it on (disconn-alert): its file `<slot>_d_on`
     let on = (0..crate::SLOTS).any(|slot| {
-        path[15] = wp2_core::layout::slot_name(slot);
+        let path = wp2_core::layout::named_path(slot, b"d_on");
         let mut f: File = [0; 0x2C];
         let there = fs::open(&mut f, &path, fs::READ) == 0;
         if there {
@@ -292,11 +292,15 @@ fn busy(ram: &StubRam, slot: u8) -> bool {
     if slot == LOADER_SLOT { ram.loader_active != 0 } else { slot == ram.running_slot }
 }
 
-// Stub 6: the loader is held only by an app page that is not in view (behind the face). Its code and the app's run
-// from RES heap copies, not from the files, so an install may replace them; `end` marks the page for a reload on
-// its next FOCUS (view.rs). The menu (0xF0) or a page in view stays BUSY: that is an app in the foreground.
+// Stub 6: the loader is held only by an app page or the face app. Its code and the app's run from RES heap copies,
+// not from the files, so an install may replace them; `end` marks the view for a reload on its next FOCUS (view.rs).
+// In view, the upgrade screen covers it meanwhile (stub 38, update.rs). The menu (0xF0) stays BUSY.
+fn on_page(ram: &StubRam) -> bool {
+    ram.loader_active != 0 && page_or_face(u32::from(ram.loader_view), ram.face_app).is_some()
+}
+
 fn behind_face(ram: &StubRam) -> bool {
-    ram.loader_active != 0 && page_or_face(u32::from(ram.loader_view), ram.face_app).is_some() && ram.loader_focus == 0
+    on_page(ram) && ram.loader_focus == 0
 }
 
 fn status(out: &mut [u8], s: Status) -> usize {
@@ -351,6 +355,12 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             3
         }
         Ok(Request::Push { slot, kind, data }) => push(ram, slot, kind, data, out),
+        // status, the volume's state (nand2.rs State)
+        Ok(Request::Volume) => {
+            out[0] = Status::Ok as u8;
+            out[1] = ram.volume;
+            2
+        }
     }
 }
 
@@ -468,19 +478,22 @@ fn abort(ram: &mut StubRam) {
         fs::close(&mut ram.file);
         fs::unlink(&slot_path(ram.xfer_slot, true));
         ram.xfer_state = 0;
+        update::close(ram);
     }
 }
 
 fn begin(ram: &mut StubRam, slot: u8, size: u32, crc: u32) -> Status {
-    if busy(ram, slot) && !behind_face(ram) {
+    let held = busy(ram, slot);
+    if held && !on_page(ram) {
         return Status::Busy;
     }
+    let cover = held && (ram.loader_focus != 0 || ram.update_at != 0); // before `abort` closes the last one
     let limit = match slot { LOADER_SLOT => LOADER_SIZE, SHELL_SLOT => SHELL_SIZE, _ => APP_SIZE };
     if (size as usize) < HEADER_SIZE || size > HEADER_SIZE as u32 + 2 * limit {
         return Status::BadRequest;
     }
     abort(ram);
-    let rc = fs::mkdir(DIR);
+    let rc = fs::mkdir(wp2_core::layout::apps_dir(slot));
     if rc < 0 && rc != EEXIST {
         return Status::Io;
     }
@@ -494,6 +507,9 @@ fn begin(ram: &mut StubRam, slot: u8, size: u32, crc: u32) -> Status {
     ram.xfer_size = size;
     ram.xfer_crc = crc;
     ram.xfer_written = 0;
+    if cover {
+        update::open(ram);
+    }
     Status::Ok
 }
 
@@ -512,6 +528,7 @@ fn data(ram: &mut StubRam, offset: u32, bytes: &[u8]) -> Status {
         return Status::Io;
     }
     ram.xfer_written += bytes.len() as u32;
+    update::percent(ram, ram.xfer_written * 100 / ram.xfer_size);
     Status::Ok
 }
 
@@ -539,8 +556,12 @@ fn end(ram: &mut StubRam) -> Status {
         ram.inbox.push(ram.running_slot, b"pkg");
     } else if busy(ram, slot) {
         ram.reload = 1;
+        if ram.loader_focus != 0 && ram.update_at == 0 && on_page(ram) {
+            update::open(ram); // came into view, or the screen gave up on the host: its close is the FOCUS
+        }
     }
     ram.xfer_state = 0;
+    update::close(ram);
     s
 }
 

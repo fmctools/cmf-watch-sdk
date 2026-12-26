@@ -13,6 +13,28 @@ pub mod memory;
 
 pub use display::{Display, DisplayError, Frame};
 
+/// The watch's time-of-day display preference. Time fields stay in 24-hour units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HourFormat {
+    Twelve,
+    TwentyFour,
+}
+
+impl Api {
+    /// Read on open or resume. Older loaders and unknown values return None.
+    pub fn hour_format(&self) -> Option<HourFormat> {
+        static QUERY: [u8; 4] = [0x27, 0, 0, 0];
+        if self.abi_minor < 2 {
+            return None;
+        }
+        match (self.lv_submit)(QUERY.as_ptr(), QUERY.len()) {
+            12 => Some(HourFormat::Twelve),
+            24 => Some(HourFormat::TwentyFour),
+            _ => None,
+        }
+    }
+}
+
 pub const ABI: u16 = 1;
 pub const ABI_MINOR: u16 = 3;
 /// The package header's `abi_minor`: `wp2apps pack` reads this symbol from the ELF.
@@ -1247,6 +1269,27 @@ mod tests {
     extern "C" fn sensor(buf: *const u8, len: usize) -> i32 {
         let r = unsafe { core::slice::from_raw_parts(buf, len) };
         r[5] as i32 + 10
+    }
+
+    #[test]
+    fn native_hour_format() {
+        let api = table(ABI, ABI_MINOR);
+        macro_rules! check {
+            ($rc:expr, $expected:expr) => {{
+                extern "C" fn reply(p: *const u8, n: usize) -> i32 {
+                    if unsafe { core::slice::from_raw_parts(p, n) } == [0x27, 0, 0, 0] { $rc } else { 99 }
+                }
+                api.lv_submit = reply;
+                assert_eq!(api.hour_format(), $expected);
+            }};
+        }
+        check!(-22, None);
+        check!(-95, None);
+        check!(0, None);
+        check!(12, Some(HourFormat::Twelve));
+        check!(24, Some(HourFormat::TwentyFour));
+        api.abi_minor = 1;
+        assert_eq!(api.hour_format(), None);
     }
 
     #[test]

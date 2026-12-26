@@ -12,17 +12,6 @@ drop_views = [
     "sportlist_view", "sport_prepartion_view", "sport_report_view", "sport_record_view", "sport_unrecorded",
     "sport_setlist_object_view", "sport_setdistance_view", "sport_settime_view", "sport_setcalu_view",
     "sport_details_note_view",
-    # 3 Blood Oxygen
-    "bloodoxygen", "blood_oxygen_note_view",
-    # 4 Active Score
-    "vitality_view", "vitality_details_view", "vitality_info_view", "vitality_data_view",
-    # 5 Activity
-    "activity_record_view", "appactivity_record_view", "activity_record_one_view", "activity_record_calories_view",
-    "activity_record_strenght_view", "activity_record_stands_view", "activity_record_steps_view", "act_note_info_view",
-    # 6 Sleep
-    "sleep_view", "sleepdetails_view", "sleep_data_view",
-    # 7 Stress
-    "pressure_view", "pressure_ratio_view", "pressure_detecting_view", "pressure_war_view", "pressure_note_view",
     # 8 Cycles
     "female_guide_view", "female_main_view",
     # 9 World clock
@@ -45,9 +34,16 @@ drop_views = [
     "alarm_clock_view", "alarm_clock_edit_view", "alarm_reedit_view", "alarm_clock_edit_time_view",
     "alarm_clock_edit_repeat_view", "calc_view", "calendar_view",
 ]
-# The only stock widgets cards still show (docs/recon.md "Widget cards"): 0x19..0x1E heart rate, 0x5C music and
-# 0x00, 0x44..0x47 (no tap action). The others open deleted apps; their registry slots are cleared.
-keep_widgets = [0x00, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x44, 0x45, 0x46, 0x47, 0x5C]
-# res_e (19 Exercise videos, 59 MB, read only by the deleted Exercise views) goes out as an empty SDFS, so the watch
-# overwrites it. The release workflow passes the same as `ota-image --empty-res-e`.
-empty_res_e = true
+# The only stock widgets cards still show (docs/recon.md "Widget cards"): 0x01..0x18 and 0x5D activity, 0x19..0x1E heart
+# rate, 0x1F..0x24 blood oxygen, 0x25..0x2A stress, 0x2B..0x30 sleep, 0x5E active score, 0x5C music and 0x00, 0x44..0x47
+# (no tap action). The others open deleted apps; their registry slots are cleared.
+keep_widgets = [
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13,
+    0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
+    0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x44, 0x45, 0x46, 0x47, 0x5C, 0x5D, 0x5E,
+]
+# res_e (19 Exercise videos, 59 MB, read only by the deleted Exercise views) goes out with only the App Loader, which the
+# stub puts in place of an older one (nand2.rs): the apps' volume needs it
+res_e = { "L.pkg" = "target/loader.wp2app" }
+# the rest of res_e, past 16 MB, is /NAND2:, a 48 MB FAT volume for the apps. The stub makes it at the first boot
+nand2 = true

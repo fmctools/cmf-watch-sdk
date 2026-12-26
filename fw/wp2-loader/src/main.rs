@@ -33,6 +33,7 @@ mod media;
 mod memory;
 #[cfg(target_os = "none")]
 mod music;
+mod clock;
 mod menu;
 #[cfg(target_os = "none")]
 mod motion;
@@ -781,6 +782,13 @@ mod view {
     fn hold_face(on: bool) {
         use crate::plat::stock::{RETURN_CB, RETURN_CLOCK};
         unsafe { (RETURN_CB as *mut u32).write_volatile(if on { 0 } else { RETURN_CLOCK }) };
+    }
+
+    /// wp2_core::layout::apps_dir: the stub keeps the app slots on Ember's or Cinder's /NAND2: while it is mounted
+    #[unsafe(no_mangle)]
+    pub fn wp2_apps_nand2() -> bool {
+        let ram = crate::plat::stub_ram();
+        !cfg!(feature = "wp3") && wp2_core::layout::has_volume(ram.version()) && ram.volume == wp2_core::layout::VOLUME_MOUNTED
     }
 
     #[panic_handler]

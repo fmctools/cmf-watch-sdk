@@ -6,6 +6,7 @@ use wp2_core::layout::{slot_path, stub_ram, StubRam, E_NOMEM, FACE_PATH, LOADER_
 use wp2_core::load::load;
 
 const DELETE: u32 = 4;
+const PAINT: u32 = 5;
 const DEFOCUS: u32 = 8;
 const REFUSE: i32 = -2;
 
@@ -36,6 +37,9 @@ pub extern "C" fn wp2_view_proc(view_id: u32, msg: u32, data: *mut c_void) -> i3
     let ram = stub_ram();
     ram.trace[ram.trace_head as usize % ram.trace.len()] = (msg << 16) | view_id;
     ram.trace_head = ram.trace_head.wrapping_add(1);
+    if ram.accent_read != 0 && msg != PAINT {
+        crate::accent::load(); // Ember: an app may have set the accent
+    }
     let owner = (ram.loader_state == 1).then_some(u32::from(ram.loader_view));
     let turn = turn(msg, view_id, owner, ram.face_app);
     match turn {
@@ -52,6 +56,9 @@ pub extern "C" fn wp2_view_proc(view_id: u32, msg: u32, data: *mut c_void) -> i3
     }
     if msg == FOCUS || msg == DEFOCUS {
         ram.loader_focus = (msg == FOCUS) as u8;
+        if msg == DEFOCUS && ram.update_at != 0 {
+            crate::update::watch(ram);
+        }
     }
     // the loader is another view's, or a new loader or page app arrived while this page was behind the face (ble.rs
     // `end`): drop the old instance and load one here as a PRELOAD does; its preload asks the stock for a fresh LAYOUT,

@@ -304,6 +304,10 @@ def cmd_remove(args):
     print(json.dumps({"removed": slot_name(args.slot)}))
 
 
+def cmd_volume(args):
+    print(json.dumps({"state": asyncio.run(with_watch(args, install.volume))}))
+
+
 def cmd_list(args):
     async def both(s):
         stub = await install.stub(s)
@@ -583,6 +587,11 @@ def parser():
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
     where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
     sub.set_defaults(handler=cmd_widget)
+    vol = commands.add_parser("volume", help="State of /NAND2:, the apps' volume in res_e (Ember, Cinder)")
+    where = vol.add_mutually_exclusive_group(required=True)
+    where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
+    where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
+    vol.set_defaults(handler=cmd_volume)
     scan = commands.add_parser("scan", help="List nearby CMF watches (read-only; address redacted by default)")
     scan.add_argument("--timeout", type=float, default=5.0)
     scan.add_argument("--show-address", action="store_true")
