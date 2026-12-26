@@ -467,6 +467,10 @@ can't be read back. So the stub answers its own release:
   from the new files (`fw/wp2-stub/src/update.rs`). The Apps menu and an app opened from it stay `BUSY`, and so does
   `DELETE`. `StubRam` grows by `update_at`. Same frames, same statuses: hosts change nothing. The Watch 3 Pro stub is
   unchanged. Order: the OTA only.
+- Stub 43 (no ABI bump, no header change): hiding stock apps in Cinder and Ember (`docs/firmwares.md`, "Hidden stock
+  apps"). `StubRam.launch` gets two more meanings: `0x20 + i` with both high bits is a long press on stock app `i`,
+  `0x3D` is the "Hidden apps" row of Settings. An older loader shows its menu for both; both firmwares carry package
+  version 5, which knows them.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 
