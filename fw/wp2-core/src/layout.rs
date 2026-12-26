@@ -372,6 +372,10 @@ pub struct StubRam {
     pub volume: u8,
     // stub 38 (fw/wp2-stub/src/update.rs): the upgrade screen is up; millis() | 1 of the host's last frame, 0 = closed
     pub update_at: u32,
+    // BLE BAS v1.1 0x2BED (Battery Level Status) CCCD storage (struct _bt_gatt_ccc = 0x38B) & last states (bat.rs)
+    pub bas_status_ccc: [u8; 0x38],
+    pub last_bas_ps: u16,
+    pub last_hfp_bat: u8,
 }
 
 pub const NO_FACE: u8 = 0xFF;
