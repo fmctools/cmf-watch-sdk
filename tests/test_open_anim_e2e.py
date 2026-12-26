@@ -1,6 +1,6 @@
 """Screens slide in and out (docs/recon.md "Transitions on the composer"): a new screen comes in from the right, cut to
 its circle, while the old one moves a quarter of the width to the left under it; back is the mirror.
-Cinder, Ember (fw/wp2-stub/src/fx.rs, stub 42): a tap that pushes a view, the button's app list, the loader's view (which
+Cinder, Ember (fw/wp2-stub/src/fx.rs, stub 43): a tap that pushes a view, the button's app list, the loader's view (which
 waits for the app's first screen); a push that is neither (gdb's OPEN_VIEW, the incoming-call box) stays instant.
 FMC: an app opened from the Custom Apps menu slides in over the menu (fw/wp2-loader/src/swipe.rs open).
 StubRam open_ms stretches the slide so frames in its middle can be caught. Frames go to runs/open/; the composer's
@@ -19,7 +19,7 @@ from wp2apps import firmware, paths
 
 OUT = paths.ROOT / "runs" / "open"
 R = harness.STUB_RAM
-STATE, OPENS, OPEN_MS = R + 0xD58 + 0x2A, R + 0xC20, R + 0xC24  # StubRam fx.phase (stub 42), opens, open_ms
+STATE, OPENS, OPEN_MS = R + 0xD58 + 0x2A, R + 0xC20, R + 0xC24  # StubRam fx.phase (stub 43), opens, open_ms
 BACKS = R + 0xC00  # StubRam swipe_backs (stub 17)
 LIST, SETTINGS, APP_VIEW, LOADER, CLOCK = harness.APPLIST_VIEW, 0x44, 0xA0, 0xF0, 0x10
 SETTINGS_Y = 338  # the list scrolled to its end: Heart Rate, Music, Find My Phone, Settings
@@ -205,6 +205,31 @@ class OpenAnimationTest(unittest.TestCase):
             self.assertNotIn("ZEPHYR FATAL ERROR", emu.uart())
             self.assertEqual(emu.uart().count("*** Booting Zephyr"), 1, "guest rebooted")
             save_png(OUT / "button-during.png", *emu.frame())
+
+    def test_low_memory(self):
+        """A heavy face leaves the heap little: the copies go for the stock's requests (its allocator stops the watch
+        when it has no block), and with some room left the screens still slide."""
+        for held, least in ((800, 5), (1400, 0)):
+            nor = firmware.stage_nor(paired_nor(), (paths.ROOT / "target/cinder/app-wp2.bin").read_bytes())
+            with self.subTest(held=held), harness.Emu(f"open-low-{held}", nor=nor) as emu:
+                emu.wait_uart("launcher enter", 400)
+                emu.keep_awake()
+                harness.ready(emu)
+                self.assertTrue(emu.call(harness.UI_MEM_ALIGNED_ALLOC, 2, 8, held * 1024, 0))
+                for _ in range(3):
+                    emu.send("c 1", "c 0", pause=1.2)  # the list, a row of it, back, back to the face
+                    tap(emu, 233, SETTINGS_Y, pause=1.2)
+                    emu.send("c 1", "c 0", pause=1.2)
+                    emu.send("c 1", "c 0", pause=1.2)
+                    tap(emu, 233, SETTINGS_Y, pause=1.2)
+                    emu.send("c 1", "c 0", pause=1.2)
+                uart, opens = emu.uart(), harness.u32(emu, OPENS)
+                low = harness.u32(emu, harness.HEAP + 0xC)
+                print(f"\n{held} KB held: {opens} slides, {low / 1024:.0f} KB free at the least")
+                self.assertNotIn("MllcFailedHook", uart)
+                self.assertEqual(uart.count("*** Booting Zephyr"), 1, "guest rebooted")
+                self.assertGreaterEqual(opens, least)
+                self.assertGreater(low, 64 * 1024)
 
     def test_fmc_menu(self):
         OUT.mkdir(parents=True, exist_ok=True)

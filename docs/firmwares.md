@@ -94,7 +94,7 @@ goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
 An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
 the stub puts it in place of an installed one with a lower package version, or of none. That version is 4: 2 came with
-the volume, 3 with the hour format, 4 with stub 42's slides (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+the volume, 3 with the hour format, 5 with stub 43's slides (4 was a draft) (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
 
 Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`

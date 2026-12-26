@@ -16,7 +16,7 @@
 //! has its first screen up (app::READY), then slides in from the right over the menu, cut to its circle, while the
 //! menu moves a quarter of the width to the left under it. The finger is not read meanwhile.
 //!
-//! Cinder and Ember (stub 42) move the whole view on the composer themselves (StubRam fx, fw/wp2-stub/src/fx.rs):
+//! Cinder and Ember (stub 43) move the whole view on the composer themselves (StubRam fx, fw/wp2-stub/src/fx.rs):
 //! where a back pops the stock view stack the finger's x goes there, and so does the slide after it.
 //!
 //! UI thread only.
@@ -169,19 +169,21 @@ fn cut(obj: Obj, to: Option<[u32; 2]>) -> Option<[u32; 2]> {
     Some(was)
 }
 
-/// The stub's transitions (fw/wp2-stub/src/fx.rs Api).
-struct Fx {
-    drag: extern "C" fn(u32, i32) -> bool,
-    release: extern "C" fn(bool),
-    phase: extern "C" fn() -> u32,
+/// The stub's transitions, if it has them (fw/wp2-stub/src/fx.rs).
+#[cfg(not(feature = "wp3"))]
+fn fx() -> Option<&'static wp2_core::fx::Api> {
+    wp2_core::fx::api()
+}
+#[cfg(feature = "wp3")]
+fn fx() -> Option<&'static wp2_core::fx::Api> {
+    None
 }
 
-fn fx() -> Option<&'static Fx> {
-    if cfg!(feature = "wp3") {
-        return None;
+/// The stub's copies of screens go until the heap has a block for this. Any thread.
+pub fn room(size: u32, align: u32) {
+    if let Some(f) = fx() {
+        (f.room)(size, align);
     }
-    let ram = crate::plat::stub_ram();
-    (ram.version() >= 42 && ram.fx.api != 0).then(|| unsafe { &*(ram.fx.api as *const Fx) })
 }
 
 fn place(x: i32) {

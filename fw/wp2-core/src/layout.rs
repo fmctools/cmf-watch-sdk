@@ -86,9 +86,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 39 = both: 37 was Ember's alone, 38 every other firmware's without `volume`
 // 40 = Cinder and Ember: Blood Oxygen, Active Score, Sleep and Stress are back
 // 41 is left to an open change (Ember on the Watch 3 Pro)
-// 42 = Cinder, Ember: screens slide in and out on the composer (fw/wp2-stub/src/fx.rs, StubRam::fx), with a copy of the
+// 42 was a draft of 43 that ran the heap out: its screens' copies did not go when the stock needed the memory
+// 43 = Cinder, Ember: screens slide in and out on the composer (fw/wp2-stub/src/fx.rs, StubRam::fx), with a copy of the
 //      screen they leave; stub header version 22
-pub const STUB_VERSION: u32 = 42;
+pub const STUB_VERSION: u32 = 43;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {
@@ -375,7 +376,7 @@ pub struct StubRam {
     pub volume: u8,
     // stub 38 (fw/wp2-stub/src/update.rs): the upgrade screen is up; millis() | 1 of the host's last frame, 0 = closed
     pub update_at: u32,
-    // stub 42: screen transitions (fw/wp2-stub/src/fx.rs, Cinder and Ember); the loader reads fx.api. They replaced
+    // stub 43: screen transitions (fw/wp2-stub/src/fx.rs, Cinder and Ember); the loader reads fx.api. They replaced
     // stub 17's and 19's: of the swipe_* and open_* fields only swipe_*, open_ready, opens and open_ms are still used
     pub fx: crate::fx::Fx,
     // the finger of swipe.rs: px/s, when it was read, the stock's input_dev_t it is read from
@@ -463,7 +464,7 @@ mod tests {
         // the loaders since stub 37 read it here
         assert_eq!(offset_of!(StubRam, volume), 0xD50);
         assert_eq!([36, 37, 38, 39, 40].map(has_volume), [false, true, false, true, true]);
-        // stub 42, fx.api is read by the loader, fx.phase by tests/test_open_anim_e2e.py
+        // stub 43, fx.api is read by the loader, fx.phase by tests/test_open_anim_e2e.py
         assert_eq!(offset_of!(StubRam, fx), 0xD58);
         assert_eq!(offset_of!(crate::fx::Fx, phase), 0x2A);
         assert!(size_of::<StubRam>() <= 0xE00);

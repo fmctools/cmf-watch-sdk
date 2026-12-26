@@ -1408,7 +1408,7 @@ emulator (`tests/test_cinder_swipe_e2e.py`).
 
 ## Back swipe: the previous screen underneath (stub 18, loader)
 
-Cinder and Ember since stub 42: "Transitions on the composer".
+Cinder and Ember since stub 43: "Transitions on the composer".
 
 Ghidra on the view manager (`0x1018B5xx…0x1018C698`), the view stack (`0x101891F8` jump, `0x101897FC` pop),
 `view_cache_init2` `0x1018A4E1`/`view_cache_deinit` `0x1018A6F1` and the `ui_view_*` message wrappers
@@ -1432,7 +1432,7 @@ Ghidra on the view manager (`0x1018B5xx…0x1018C698`), the view stack (`0x10189
 
 ## Open animation (stub 19, loader)
 
-Cinder and Ember since stub 42: "Transitions on the composer" (`open.rs` is gone).
+Cinder and Ember since stub 43: "Transitions on the composer" (`open.rs` is gone).
 
 Ghidra on the view stack's push `0x101898BC`, its helper `0x10189398` (push / replace top), the jump `0x101891F8`,
 pop `0x101897FC`, jump-to `0x101896B8` and reset `0x101895A0` with their callers; the `ui_service` view commands;
@@ -1454,7 +1454,7 @@ is deleted.
 | Cinder list → view 240 | the stub's slide waits for `StubRam.open_ready`, which the loader sets once its first screen is up (the app's first frame, or the menu, the sheet or an error); the app's frame is in the view before it moves | high (emulator) |
 | Not checked | a real watch: two live views for the 200 ms (memory, the corner copy per step), the screen going off mid-slide (the slide is timed, so it lands at its end on the next tick; not run), stock views whose presenter fills in later than 48 ms (they slide in with what they had) | — |
 
-## Transitions on the composer (stub 42, Cinder and Ember)
+## Transitions on the composer (stub 43, Cinder and Ember)
 
 Disassembly of the view stack (`0x101891F8` jump, `0x10189398` push, `0x101897FC` pop, `0x101895A0` reset), the view
 manager's post `0x1018CDF4` and the composer; the Actions SDK's `lvgl_input_dev.c`, `gesture.c`; emulator traces of each post
@@ -1483,6 +1483,8 @@ and older stubs.
 | Scaling hook | the composer sets a layer's pixels and frame to the same size, so it cannot scale. The driver's API word `0x101F6DC0` (compose, `0x2FFB35BD`: dev, inst, target, layers, count) goes to `wp2_de` (header 22, field `de`), which gives our layer the pixels that belong into the band; the driver scales when the two sizes differ. Layer there `{pixels *, colour, i16 x, y, w, h, u8 blending}` (stride `0x18`), pixels `{size, format, pitch, w, u16 h, _, _, address +0x18}` | high (static, emulator) |
 | The stock's boxes | messages, calls, the charger, questions: all are drawn into view 62 (record `0x100013D0`, presenter `0x100D8A61`), made for the first box and deleted with the last; its LAYOUT (3) and DELETE (4) come on the UI thread, the ids are at `0x3800FAF6` by then. `wp2_box` (header 22, field `boxes`) starts the zoom there. The screen below stays alive, paused, with its picture, so only a box that goes is copied. Not the AOD's (`0x113`, `0x136`) and the OTA's (`0x114`, `0x115`) | high (emulator) |
 | Colour layers | the driver sets the fill bit 28 of the layer's control word and writes the colour with its alpha, plane alpha 255. The emulator's model stopped at that bit (`unimplemented write at 0x4006c020`): these transitions need a QEMU with the fill in `emulator/hw/wp2_de.h` (cmf-watch-utils, branch `emu-de-fill`) | high (static); that the panel blends it: watch unmeasured |
+| Memory | the draft of stub 42 rebooted on the owner's watch now and then and seldom slid. Emulator, with part of the heap held as a heavy face would: `JHeap never returns NULL` above, so a copy that is alive while the face comes back (it takes all it had) ended in `MllcFailedHook`: with 1400 KB held it rebooted where the stub before survived, and 0.83 MB more was in use at the peak. And a slide asked for 1.9 MB free, the idle face leaves 2.08: 400 KB held, 2 slides of 7. Now the three `bl`s of the allocator (`0x10188538`, `0x10188564`, `0x101885CE`; header 22, field `heap`) come through `wp2_heap`: no block for the request, then the copies go first. Copies of what was over the face go before it comes back, and none is made when the face had less than 690 KB free. A slide asks for 0.93 MB. The loader's requests and the memory service do the same (`Api::room`) | high (emulator); that this was the watch's reboot: not proven |
+| Memory, the stock WP3 (1.0.1.77) | the same trap (its JHeap ends in `MllcFailedHook` `0x1015355C`, `udf`) and a smaller `ResFbHeap` (`0x636B00` against `0x676B80`). It takes less instead: `trans switch prepare` (`0x101A1F20`) keeps a reference to the old view's front buffer, no copy, and the view goes at once; the views fall to one buffer (`buf count 1`); the preload of the neighbours waits (`view serial load paused`/`resume`); the second buffer (`aloc trans buf`) and the old one are freed at `trans stop`; `surface_buffer_create` `0x1019CC40` waits up to 150 × 2 ms while 8 surface buffers live. Read from the code and the UART of the emulator, not on a watch |
 | Not checked | a real watch: the copy's time (434 KB PSRAM to PSRAM) and the display engine's bandwidth with two layers; the fill's alpha and the scaler on the real display engine | — |
 
 ## Page dots (stub 33, Cinder)

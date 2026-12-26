@@ -429,6 +429,11 @@ class FirmwareTest(unittest.TestCase):
                           for lit in (firmware.VIEW_START_LITERALS[0], firmware.VIEW_END_LITERALS[0]))
             views = {r[4]: r[2] for r in firmware.VIEW_RECORD.iter_unpack(d[table:end])}
             self.assertEqual(views[firmware.BOX_VIEW], presenter)
+        out = firmware.patch(STOCK, fake_stub(ember=(0,) * 8 + (hook,)))
+        for at in firmware.HEAP_CALLS:
+            i = at - 0x10000000
+            self.assertEqual((base[i:i + 4], out[i:i + 4]),
+                             (firmware.thumb_bl(at, firmware.STOCK_HEAP_ALLOC), firmware.thumb_bl(at, hook & ~1)))
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]

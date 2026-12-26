@@ -18,13 +18,16 @@
 //! - a box of the stock's (its view 62: a message, a call, a question) over any screen: the same zoom. The screen below
 //!   lives on, so only the box is copied, when it goes.
 //!
+//! The stock's allocator never fails: without a block for a request it stops the watch until the watchdog's reset. So
+//! each request comes through `wp2_heap` first, and the copies go when there is no room beside them.
+//!
 //! `compose` runs on lvglworkq and displayworkq, both of which preempt the UI thread; all else is on the UI thread.
 //! `phase` is written last there.
 
 use core::ffi::c_void;
 use core::mem::transmute;
 use core::sync::atomic::{compiler_fence, Ordering};
-use wp2_core::fx::{at, band, black, corner, dark, darken, slide_ms, under_x, zoom, Fx, Phase, Posted, Side, LO, W, ZOOM_MS};
+use wp2_core::fx::{Api, at, band, black, corner, dark, darken, slide_ms, under_x, zoom, Fx, Phase, Posted, Side, LO, W, ZOOM_MS};
 use wp2_core::heap::{self, FB, HEAP};
 use wp2_core::layout::{stub_ram, StubRam};
 use wp2_core::load::sync_psram;
@@ -51,11 +54,16 @@ const STILL_BOXES: [u16; 4] = [0x113, 0x136, 0x114, 0x115];
 const LAYOUT: u32 = 3;
 const DELETE: u32 = 4;
 
+const HEAP_ALLOC: usize = 0x1014_7125;
+const CURRENT_THREAD: u32 = 0x3804_45B8;
+
 const TICK_MS: u32 = 16;
 /// The loader's view is shown once its app's first screen is in it (StubRam open_ready), at the latest after this.
 const LOADER_MS: u32 = 700;
 /// An older copy of the face is not shown: its time is wrong.
 const FACE_S: u16 = 60;
+/// The composer lets go of a frame within this.
+const ROOM_MS: u32 = 160;
 /// A phase that waits for a view gives up after this.
 const WAIT_MS: u32 = 1500;
 
@@ -65,8 +73,10 @@ const REFS: u32 = 0x1C;
 /// The parts the composer cuts a frame of the round panel into.
 const PARTS: u32 = 7;
 const BYTES: u32 = (W * W * 2) as u32;
-/// What the heap keeps free beside a copy: the next view's two buffers and more.
-const SPARE: u32 = 0x18_0000;
+/// What the heap keeps free beside a copy.
+const SPARE: u32 = 0x8_0000;
+/// ... what the face leaves beside one when it is back
+const SPARE_FACE: u32 = 0x4_0000;
 /// ... and beside one that is kept while an app may run.
 const SPARE_KEPT: u32 = 0x30_0000;
 
@@ -105,17 +115,7 @@ pub fn idle() -> bool {
     phase(&stub_ram().fx) == Phase::Idle
 }
 
-/// What the loader calls (StubRam fx.api; all on the UI thread).
-#[repr(C)]
-pub struct Api {
-    /// the view `id` (the stack's top) is at x under a finger; false: it cannot move now
-    pub drag: extern "C" fn(u32, i32) -> bool,
-    /// the finger is gone: out (true) or home
-    pub release: extern "C" fn(bool),
-    pub phase: extern "C" fn() -> u32,
-}
-
-pub static API: Api = Api { drag, release, phase: phase_now };
+pub static API: Api = Api { drag, release, phase: phase_now, room };
 
 /// The loader finds the table once a screen was opened (its own is one).
 fn publish(fx: &mut Fx) {
@@ -492,32 +492,113 @@ fn grab(view: u16) -> u32 {
 
 /// The composer may still show it: freed by the timer once only our reference is left.
 fn discard(fx: &mut Fx, s: &mut Side) {
-    if s.block != 0 {
-        if let Some(j) = fx.junk.iter_mut().find(|j| **j == 0) {
-            *j = s.block;
-        } else if rd::<u32>(s.block + REFS) == 1 {
-            unsafe { heap::free(FB, s.block as *mut u8) };
-        } // ponytail: 3 at once would need four slides within the composer's queue; the fourth would leak
-    }
-    *s = Side::default();
+    let block = core::mem::take(s).block;
+    if block != 0 && !heap::locked(|| fx.junk.iter_mut().find(|j| **j == 0).map(|j| *j = block).is_some()) && unseen(block) {
+        unsafe { heap::free(FB, block as *mut u8) };
+    } // ponytail: 3 at once would need four slides within the composer's queue; the fourth would leak
+}
+
+/// The composer has nothing of the copy any more.
+fn unseen(block: u32) -> bool {
+    rd::<u32>(block + REFS) == 1
+}
+
+/// Takes one that can go out of `blocks`: under the heap's lock, for `room` runs on any thread.
+fn take<'a>(mut blocks: impl Iterator<Item = &'a mut u32>) -> u32 {
+    heap::locked(|| blocks.find(|b| **b != 0 && unseen(**b)).map_or(0, core::mem::take))
 }
 
 fn sweep(fx: &mut Fx) {
-    for j in &mut fx.junk {
-        if *j != 0 && rd::<u32>(*j + REFS) == 1 {
-            unsafe { heap::free(FB, *j as *mut u8) };
-            *j = 0;
+    loop {
+        let block = take(fx.junk.iter_mut());
+        if block == 0 {
+            return;
         }
+        unsafe { heap::free(FB, block as *mut u8) };
+    }
+}
+
+/// Replaces the stock's three `bl`s of its allocator (0x10147124: heap, type, size, align, two on the stack).
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp2_heap() {
+    core::arch::naked_asm!(
+        "push {{r0-r4, lr}}",
+        "mov r0, r2",
+        "mov r1, r3",
+        "bl {room}",
+        "pop {{r0-r4, lr}}",
+        "movw r12, #{lo}",
+        "movt r12, #{hi}",
+        "bx r12",
+        room = sym room,
+        lo = const HEAP_ALLOC & 0xFFFF,
+        hi = const HEAP_ALLOC >> 16,
+    )
+}
+
+/// Copies go until the heap has a block for `size`: the kept ones, then those of the transition that runs.
+extern "C" fn room(size: u32, align: u32) {
+    if used(&stub_ram().fx) {
+        make_room(size, align);
+    }
+}
+
+fn used(fx: &Fx) -> bool {
+    fx.a.block | fx.b.block | fx.junk.iter().chain(fx.kept.iter().map(|k| &k.block)).fold(0, |n, b| n | b) != 0
+}
+
+#[inline(never)]
+fn make_room(size: u32, align: u32) {
+    let isr: u32;
+    unsafe { core::arch::asm!("mrs {}, ipsr", out(reg) isr, options(nomem, nostack)) };
+    if isr & 0x1FF != 0 || heap::room(size, align) {
+        return;
+    }
+    let fx = &mut stub_ram().fx;
+    let spare = |fx: &mut Fx| {
+        let shown = [fx.a.block, fx.b.block];
+        loop {
+            let block = take(fx.junk.iter_mut().chain(fx.kept.iter_mut().map(|k| &mut k.block)).filter(|b| !shown.contains(b)));
+            if block == 0 {
+                return false;
+            }
+            unsafe { heap::free(FB, block as *mut u8) };
+            if heap::room(size, align) {
+                return true;
+            }
+        }
+    };
+    if spare(fx) || fx.a.block | fx.b.block == 0 || rd::<u32>(CURRENT_THREAD) != fx.ui {
+        return;
+    }
+    // the live side alone stays on the panel, and the tick clears up
+    let (mut a, mut b) = (fx.a, fx.b);
+    fx.x = if a.block != 0 { 0 } else { W as i16 };
+    (fx.a.block, fx.b.block, fx.keep_as) = (0, 0, 0);
+    if phase(fx) != Phase::Idle {
+        enter(fx, Phase::Done);
+        frame(fx);
+    }
+    for s in [&mut a, &mut b] {
+        if !fx.kept.iter().any(|k| k.block == s.block) {
+            discard(fx, s);
+        }
+    }
+    for _ in 0..ROOM_MS / 4 {
+        if spare(fx) || !used(fx) {
+            return;
+        }
+        stock!(OS_SLEEP, fn(u32) -> i32)(4);
     }
 }
 
 /// Copies of screens that are no longer below the top one go, and all of them when the heap runs short.
 fn prune(fx: &mut Fx) {
     for i in 0..fx.kept.len() {
-        let mut k = fx.kept[i];
-        if k.block != 0 && !underlay::below_top(k.view) {
+        if !underlay::below_top(fx.kept[i].view) {
+            let mut k = heap::locked(|| core::mem::take(&mut fx.kept[i]));
             discard(fx, &mut k);
-            fx.kept[i] = k;
         }
     }
 }
@@ -528,17 +609,22 @@ fn keep(fx: &mut Fx, mut s: Side) {
         return discard(fx, &mut s);
     }
     // the same view's older one, a free place, else the oldest
-    let i = fx.kept.iter().position(|k| k.view == s.view).or(fx.kept.iter().position(|k| k.block == 0)).unwrap_or(0);
-    let mut old = fx.kept[i];
+    let mut old = heap::locked(|| {
+        let i = fx.kept.iter().position(|k| k.view == s.view).or(fx.kept.iter().position(|k| k.block == 0)).unwrap_or(0);
+        fx.kept[i..].rotate_left(1);
+        core::mem::replace(&mut fx.kept[wp2_core::fx::KEEP - 1], s)
+    });
     discard(fx, &mut old);
-    fx.kept[i..].rotate_left(1);
-    fx.kept[wp2_core::fx::KEEP - 1] = s;
 }
 
-/// The kept copy of the screen `view`.
-fn copy_of(fx: &Fx, view: u16) -> Option<Side> {
-    let old = |k: &Side| view == CLOCK_VIEW && secs().wrapping_sub(k.made) > FACE_S;
-    fx.kept.iter().find(|k| k.block != 0 && k.view == view && !old(k)).copied()
+/// The kept copy of the screen `view`, as `a`: `room` leaves it.
+fn copy_of(fx: &mut Fx, view: u16) -> Option<Side> {
+    let now = secs();
+    let old = |k: &Side| view == CLOCK_VIEW && now.wrapping_sub(k.made) > FACE_S;
+    heap::locked(|| {
+        fx.a = fx.kept.iter().find(|k| k.block != 0 && k.view == view && !old(k)).copied()?;
+        Some(fx.a)
+    })
 }
 
 /// Seconds, for ages of less than 18 hours.
@@ -650,18 +736,24 @@ pub unsafe extern "C" fn wp2_push() {
 extern "C" fn push_c(old: *const u32, new: *const u32, push: u32) -> i32 {
     let ram = stub_ram();
     publish(&mut ram.fx); // only a firmware with this hook has the post's too
+    ram.fx.ui = rd(CURRENT_THREAD);
     finish(ram);
     let ((from, plain), (to, _)) = (entry(old), entry(new));
     // the owner's doing: a tap, or the button's app list and app; not a call, an alarm or a message
     let asked = rd::<u32>(INDEV_ACT) != 0 || matches!(to, LIST_VIEW | LOADER_VIEW);
     let on_top = focused();
+    if from == CLOCK_VIEW {
+        ram.fx.face_free = free_bytes();
+    }
     let block = if push == 1 && asked && ordinary(to) && from != to { grab(on_top) } else { 0 };
     ram.open_ready = 0;
+    // `room` may take it while the stock makes the view
+    ram.fx.a = Side { block, made: secs(), ..Side::default() };
     let res = jump(old, new);
-    if block == 0 {
+    let mut a = core::mem::take(&mut ram.fx.a);
+    if a.block == 0 {
         return res;
     }
-    let mut a = Side { block, made: secs(), ..Side::default() };
     if res != 0 {
         discard(&mut ram.fx, &mut a);
         timer(&mut ram.fx);
@@ -687,17 +779,32 @@ pub extern "C" fn wp2_pop(old: *const u32, new: *const u32) -> i32 {
         if !ordinary(id) || !ordinary(from) || to == 0 || from == to || focused() != from || rd::<u32>(underlay::node(from) as u32 + 8) != 0 {
             return jump(old, new);
         }
+        // the face takes all it had: the copies of what was over it go, and one more has to fit beside it
+        if to == CLOCK_VIEW {
+            let short = ram.fx.face_free != 0 && ram.fx.face_free < HEAD + BYTES + SPARE_FACE;
+            for i in 0..ram.fx.kept.len() {
+                if short || ram.fx.kept[i].view != to {
+                    let mut k = heap::locked(|| core::mem::take(&mut ram.fx.kept[i]));
+                    discard(&mut ram.fx, &mut k);
+                }
+            }
+            sweep(&mut ram.fx);
+            if short {
+                return jump(old, new);
+            }
+        }
         let b = Side { view: from, ..Side::default() };
         ram.fx.zoom = from == LIST_VIEW;
-        if let Some(a) = copy_of(&ram.fx, to) {
+        if let Some(a) = copy_of(&mut ram.fx, to) {
             begin(ram, Phase::Slide, a, b, 0, W);
         } else {
-            let block = grab(from);
+            ram.fx.b = Side { block: grab(from), ..Side::default() }; // `room` may take it
             let res = jump(old, new);
-            if block != 0 {
+            let b = core::mem::take(&mut ram.fx.b);
+            if b.block != 0 {
                 let id = rd::<u16>(JUMP_TO);
                 ram.fx.wait = id;
-                begin(ram, Phase::Wait, Side { view: id, ..Side::default() }, Side { block, ..Side::default() }, 0, W);
+                begin(ram, Phase::Wait, Side { view: id, ..Side::default() }, b, 0, W);
             }
             return res;
         }
@@ -788,7 +895,7 @@ extern "C" fn drag(view: u32, x: i32) -> bool {
             return false;
         }
         let below = underlay::stack_below();
-        let a = match copy_of(&ram.fx, below) {
+        let a = match copy_of(&mut ram.fx, below) {
             Some(k) => k,
             None => {
                 underlay::open(&mut ram.swipe_under, view);

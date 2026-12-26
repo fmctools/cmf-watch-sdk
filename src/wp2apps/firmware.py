@@ -96,10 +96,13 @@ STUB_HEADER_V21 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I5I")
 SLOT_FRAME = (0x100DD9DC, 0x1005A02C)
 # header version 22 adds the way back of the screen transitions (fx.rs): the `bl`s of the jump in the view stack's pop
 # and reset, the display engine driver's compose, a word of its API, and the presenter of the boxes' view (docs/recon.md "Transitions on the composer")
-STUB_HEADER_V22 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIIII3II5I2I8I")
+STUB_HEADER_V22 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIIII3II5I2I9I")
 DE_COMPOSE = (0x101F6DC0, 0x2FFB35BD)
 BOX_VIEW, BOX_PRESENTER = 0x3E, 0x100D8A61
 POP_JUMP_CALLS = (0x1018981E, 0x101895DC)
+# ... and every request to the heap that views, pictures and apps share, before its allocator stops the watch for lack
+# of a block (docs/recon.md "JHeap never returns NULL")
+HEAP_CALLS, STOCK_HEAP_ALLOC = (0x10188538, 0x10188564, 0x101885CE), 0x10147124
 NOTE_SITES = (
     (0x100D7496, 0x100E58D0),  # the popup's open
     (0x100E595A, 0x100E08B8),  # its vibration
@@ -571,14 +574,14 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
         popup, buzz, shade, font_open, accent, scroll_bar, slot_frame, pop, de, \
-        boxes = (*rest[5:], *(0,) * 39)[:39]
+        boxes, heap = (*rest[5:], *(0,) * 40)[:40]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
-             slot_frame, pop, de, boxes)
+             slot_frame, pop, de, boxes, heap)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
     if (magic != b"WP2S" or version not in range(1, 23) or not all(p & 1 for p in code)
@@ -686,6 +689,9 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     if pop:
         for at in POP_JUMP_CALLS:
             put(out, at, thumb_bl(at, STOCK_JUMP), thumb_bl(at, pop & ~1))
+    if heap:
+        for at in HEAP_CALLS:
+            put(out, at, thumb_bl(at, STOCK_HEAP_ALLOC), thumb_bl(at, heap & ~1))
     if de:
         put(out, DE_COMPOSE[0], struct.pack("<I", DE_COMPOSE[1]), struct.pack("<I", de))
     if post:

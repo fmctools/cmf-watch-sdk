@@ -128,6 +128,8 @@ pub struct StubHeader {
     pub de: Option<unsafe extern "C" fn(u32, u32, u32, *mut fx::Overlay, u32) -> i32>,
     /// ... and the presenter of the view the stock's boxes are in (62, fx.rs wp2_box)
     pub boxes: Option<extern "C" fn(u32, *mut c_void, u32, *mut c_void) -> i32>,
+    /// ... and the `bl`s of the stock's heap allocator (0x10188538, 0x10188564, 0x101885CE, fx.rs wp2_heap)
+    pub heap: Option<unsafe extern "C" fn()>,
 }
 
 /// Where link.ld puts `.header`.
@@ -194,6 +196,7 @@ pub const HEADER: StubHeader = StubHeader {
     pop: None,
     de: None,
     boxes: None,
+    heap: None,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.

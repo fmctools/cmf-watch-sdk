@@ -36,16 +36,19 @@ mod target {
         }
     }
 
-    pub fn alloc(ty: u32, size: u32, align: u32) -> *mut u8 {
-        let limit = stub_ram().alloc_limit;
-        if limit != 0 && size > limit {
-            return core::ptr::null_mut();
-        }
+    /// Nothing else runs meanwhile that takes from the heap or gives to it.
+    pub fn locked<R>(f: impl FnOnce() -> R) -> R {
+        let _guard = Basepri::raise();
+        f()
+    }
+
+    /// The stock's allocator has a block for this (it never returns NULL: without one it stops the watch).
+    pub fn room(size: u32, align: u32) -> bool {
         let _guard = Basepri::raise();
         let free = unsafe { *((HEAP + 8) as *const u32) };
         let mut node = unsafe { *((HEAP + 0x60) as *const u32) };
         let mut steps = 0;
-        let mut sizes = core::iter::from_fn(|| {
+        let sizes = core::iter::from_fn(|| {
             if node == 0 {
                 return None;
             }
@@ -57,9 +60,19 @@ mod target {
             node = unsafe { *(node as *const u32) };
             Some(s)
         });
-        let ok = fits(free, &mut sizes, size, align);
-        drop(sizes);
-        if steps > MAX_STEPS || !ok {
+        fits(free, sizes, size, align)
+    }
+
+    pub fn alloc(ty: u32, size: u32, align: u32) -> *mut u8 {
+        let limit = stub_ram().alloc_limit;
+        if limit != 0 && size > limit {
+            return core::ptr::null_mut();
+        }
+        if let (false, Some(fx)) = (room(size, align), crate::fx::api()) {
+            (fx.room)(size, align); // the stub's copies of screens make place
+        }
+        let _guard = Basepri::raise();
+        if !room(size, align) {
             return core::ptr::null_mut();
         }
         let f: extern "C" fn(u32, u32, u32, *const u8) -> *mut u8 =
@@ -77,7 +90,7 @@ mod target {
 }
 
 #[cfg(target_os = "none")]
-pub use target::{alloc, free};
+pub use target::{alloc, free, locked, room};
 
 #[cfg(test)]
 mod tests {

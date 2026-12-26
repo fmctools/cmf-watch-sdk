@@ -23,6 +23,7 @@ static HEADER: StubHeader = StubHeader {
     pop: Some(fx::wp2_pop),
     de: Some(fx::wp2_de),
     boxes: Some(fx::wp2_box),
+    heap: Some(fx::wp2_heap),
     // page dots while the face's pages move (docs/recon.md "Page dots")
     post: Some(dots::wp2_post),
     // our quick settings in place of the control centre, and Google Sans Flex in the stock UI, both after figOS

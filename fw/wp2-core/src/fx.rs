@@ -97,6 +97,29 @@ pub struct Fx {
     pub junk: [u32; 3],
     /// the frames posted last, the newest first
     pub posts: [Posted; 3],
+    /// the UI thread
+    pub ui: u32,
+    /// what the heap had free on the face when it was left: about what it leaves when it is back
+    pub face_free: u32,
+}
+
+/// What the loader calls (StubRam fx.api).
+#[repr(C)]
+pub struct Api {
+    /// the view `id` (the stack's top) is at x under a finger; false: it cannot move now. UI thread
+    pub drag: extern "C" fn(u32, i32) -> bool,
+    /// the finger is gone: out (true) or home. UI thread
+    pub release: extern "C" fn(bool),
+    pub phase: extern "C" fn() -> u32,
+    /// (size, align) is wanted from the heap: copies go until it fits. Any thread
+    pub room: extern "C" fn(u32, u32),
+}
+
+/// The table of a stub that has the transitions, once it has shown a screen.
+#[cfg(target_os = "none")]
+pub fn api() -> Option<&'static Api> {
+    let ram = crate::layout::stub_ram();
+    (ram.version() >= 43 && ram.fx.api != 0).then(|| unsafe { &*(ram.fx.api as *const Api) })
 }
 
 /// Ease-out: fast off the mark, long to settle. `t` 0..=1000 -> 0..=1000.
