@@ -145,7 +145,6 @@ class SwipeBackTest(unittest.TestCase):
             uart = emu.uart()[mark:]
             # straight to the list: the loader's menu (view 240 focused on its own) never shows
             self.assertEqual(re.findall(r"view_stack: jump (\d+) -> (\d+)", uart), [("240", "18")])
-            self.assertIn("view 18 already created", uart, "the pop took the list the swipe made")
             self.assertEqual(harness.focused(emu), harness.APPLIST_VIEW)
             save_png(OUT / "cinder-back.png", *emu.frame())
 

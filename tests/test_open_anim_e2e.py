@@ -1,8 +1,8 @@
-"""The open animation (docs/recon.md "Open animation"), the mirror of the back swipe: a new screen slides in from the
-right, cut to its circle, while the old one moves a quarter of the width to the left under it, then the old one goes.
-Cinder: a tap that pushes a stock view (fw/wp2-stub/src/open.rs, stub 19), the stock list into the loader's view
-(which waits for the app's first screen); a push that is no tap (gdb's OPEN_VIEW, the incoming-call box) stays
-instant. FMC: an app opened from the Custom Apps menu slides in over the menu (fw/wp2-loader/src/swipe.rs open).
+"""Screens slide in and out (docs/recon.md "Transitions on the composer"): a new screen comes in from the right, cut to
+its circle, while the old one moves a quarter of the width to the left under it; back is the mirror.
+Cinder, Ember (fw/wp2-stub/src/fx.rs, stub 41): a tap that pushes a view, the button's app list, the loader's view (which
+waits for the app's first screen); a push that is neither (gdb's OPEN_VIEW, the incoming-call box) stays instant.
+FMC: an app opened from the Custom Apps menu slides in over the menu (fw/wp2-loader/src/swipe.rs open).
 StubRam open_ms stretches the slide so frames in its middle can be caught. Frames go to runs/open/; the composer's
 fps during the slides is printed. Needs target/cinder/app-wp2.bin, target/app-wp2.bin, target/loader.wp2app, hello
 and lv-demo (scripts/build-fw, scripts/build-app)."""
@@ -19,11 +19,11 @@ from wp2apps import firmware, paths
 
 OUT = paths.ROOT / "runs" / "open"
 R = harness.STUB_RAM
-STATE, OPENS, OPEN_MS = R + 0xC14, R + 0xC20, R + 0xC24  # StubRam open_state, opens, open_ms (stub 19)
+STATE, OPENS, OPEN_MS = R + 0xD58 + 0x2A, R + 0xC20, R + 0xC24  # StubRam fx.phase (stub 41), opens, open_ms
 BACKS = R + 0xC00  # StubRam swipe_backs (stub 17)
 LIST, SETTINGS, APP_VIEW, LOADER, CLOCK = harness.APPLIST_VIEW, 0x44, 0xA0, 0xF0, 0x10
 SETTINGS_Y = 338  # the list scrolled to its end: Heart Rate, Music, Find My Phone, Settings
-SLIDE = 3  # open.rs State::Slide
+SLIDE = 2  # wp2_core::fx Phase::Slide
 
 
 def stretch(emu, ms):
@@ -96,6 +96,13 @@ class OpenAnimationTest(unittest.TestCase):
 
             # the stock list -> Settings -> App view: tapped, both slide
             harness.to_app_list(emu, bottom=True)
+            before = strip(emu, SETTINGS_Y)
+            self.cinder_slide(emu, "list-settings", 233, SETTINGS_Y, LIST, SETTINGS)
+            # and back: the list as it was, its last row on the curve too
+            emu.send(*(f"t 1 {x} 233" for x in (20, 60, 100, 160, 220, 280)), "t 0 280 233", pause=3)
+            self.assertEqual(harness.focused(emu), LIST)
+            save_png(OUT / "list-back.png", *harness.round_panel(*emu.frame()))
+            self.assertLess(changed(strip(emu, SETTINGS_Y), before), 0.01, "the list is not as it was")
             self.cinder_slide(emu, "list-settings", 233, SETTINGS_Y, LIST, SETTINGS)
             self.cinder_slide(emu, "settings-appview", 233, 290, SETTINGS, APP_VIEW)
 
@@ -106,24 +113,56 @@ class OpenAnimationTest(unittest.TestCase):
             self.assertEqual(harness.u32(emu, BACKS), backs + 1)
             self.assertEqual(harness.focused(emu), SETTINGS)
 
-            # a tap in the middle of the slide: the new view is there at once, the tap does nothing more
+            # back by the button: the App view and Settings slide out over what is under them
+            stretch(emu, 2000)
+            tap(emu, 233, 290)
+            emu.sleep(3)
+            self.assertEqual(harness.focused(emu), APP_VIEW)
+            emu.send(*(f"t 1 {x} 233" for x in (20, 60, 100, 160, 220, 280)), "t 0 280 233", pause=0.3)
+            shots = frames(emu, "back-appview", n=4, every=0.25)
+            self.assertTrue(any(both(f) for f in shots), "back: no frame with both screens")
+            stretch(emu, 0)
+            emu.sleep(2.5)
+            self.assertEqual((harness.focused(emu), state(emu)), (SETTINGS, 0))
+
+            # a slide holds nothing up: a tap in its middle is the new view's, here the App view's row
+            harness.to_app_list(emu, bottom=True)
             opens, mark = harness.u32(emu, OPENS), len(emu.uart())
             stretch(emu, 3000)
-            tap(emu, 233, 290)
-            emu.sleep(0.6)
-            self.assertEqual(state(emu), SLIDE)
-            tap(emu, 233, 233, pause=0.5)
-            self.assertEqual(state(emu), 0, "the tap did not end the slide")
+            tap(emu, 233, SETTINGS_Y)
+            emu.sleep(0.8)
+            self.assertEqual((state(emu), harness.focused(emu)), (SLIDE, SETTINGS))
+            tap(emu, 233, 290, pause=1)
             stretch(emu, 0)
             emu.sleep(2)
-            uart = emu.uart()[mark:]
-            self.assertEqual(re.findall(r"view_stack: jump (\d+) -> (\d+)", uart), [(str(SETTINGS), str(APP_VIEW))])
-            self.assertIn(f"view {SETTINGS} deleted", uart)
-            self.assertEqual(harness.focused(emu), APP_VIEW)
-            self.assertEqual(harness.u32(emu, OPENS), opens, "a cut slide counted as done")
+            jumps = re.findall(r"view_stack: jump (\d+) -> (\d+)", emu.uart()[mark:])
+            self.assertEqual(jumps, [(str(LIST), str(SETTINGS)), (str(SETTINGS), str(APP_VIEW))])
+            self.assertEqual((harness.focused(emu), state(emu)), (APP_VIEW, 0))
+            self.assertEqual(harness.u32(emu, OPENS), opens + 2)
             save_png(OUT / "tap-during.png", *harness.round_panel(*emu.frame()))
 
-            # pushes that are no tap stay instant: gdb's open of Settings, the incoming-call box over it
+            # before the first call: the stock's box alone leaves 80 bytes of displayworkq's stack
+            free = [harness.free_stack(emu, t) for t in (harness.DISPLAYWORKQ, harness.LVGLWORKQ)]
+            print("free stack", free)
+            self.assertGreater(min(free), 128, "displayworkq, lvglworkq: the post hook draws there")
+
+            # an incoming call in the middle: the box has the panel at once
+            harness.to_app_list(emu, bottom=True)
+            stretch(emu, 3000)
+            tap(emu, 233, SETTINGS_Y)
+            emu.sleep(0.8)
+            self.assertEqual(state(emu), SLIDE)
+            emu.call(MSGBOX_POPUP, BTCALL_MSGBOX, 0)
+            harness.wait_popup(emu, True)
+            stretch(emu, 0)
+            emu.sleep(1)
+            self.assertEqual((state(emu), harness.focused(emu)), (0, 62), "the call did not end the slide")
+            save_png(OUT / "call-during.png", *emu.frame())
+            emu.call(MSGBOX_CLOSE, BTCALL_MSGBOX, 0)
+            harness.wait_popup(emu, False)
+            stretch(emu, 0)
+
+            # a push that is no tap stays instant: gdb's open of Settings. The call's box over it zooms in and out
             harness.to_app_list(emu, bottom=False)
             opens, mark = harness.u32(emu, OPENS), len(emu.uart())
             emu.call(harness.OPEN_VIEW, SETTINGS, 0)
@@ -133,10 +172,17 @@ class OpenAnimationTest(unittest.TestCase):
             self.assertEqual(harness.focused(emu), SETTINGS)
             emu.call(MSGBOX_POPUP, BTCALL_MSGBOX, 0)
             harness.wait_popup(emu, True)
-            self.assertEqual(state(emu), 0)
-            save_png(OUT / "call-instant.png", *emu.frame())
+            emu.sleep(1)
+            self.assertEqual((state(emu), harness.focused(emu)), (0, 62))
+            save_png(OUT / "call-over.png", *emu.frame())
+            stretch(emu, 3000)
             emu.call(MSGBOX_CLOSE, BTCALL_MSGBOX, 0)
             harness.wait_popup(emu, False)
+            emu.sleep(0.5)
+            self.assertEqual(state(emu), SLIDE, "the box went at once")
+            stretch(emu, 0)
+            emu.sleep(1)
+            self.assertEqual((state(emu), harness.focused(emu)), (0, SETTINGS))
             self.assertEqual(harness.u32(emu, OPENS), opens, "a push without a tap slid")
 
             # the stock list -> hello in the loader's view: it slides in with hello's first screen, not a blank

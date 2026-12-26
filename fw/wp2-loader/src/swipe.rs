@@ -16,6 +16,9 @@
 //! has its first screen up (app::READY), then slides in from the right over the menu, cut to its circle, while the
 //! menu moves a quarter of the width to the left under it. The finger is not read meanwhile.
 //!
+//! Cinder and Ember (stub 41) move the whole view on the composer themselves (StubRam fx, fw/wp2-stub/src/fx.rs):
+//! where a back pops the stock view stack the finger's x goes there, and so does the slide after it.
+//!
 //! UI thread only.
 use core::ffi::c_void;
 use core::ptr::{addr_of_mut, null_mut};
@@ -71,6 +74,8 @@ struct Swipe {
     obj: Obj,
     // the view that moves instead of `obj` (Back::Pop), 0: `obj` moves
     view: u32,
+    // the stub moves `view`
+    fx: bool,
     menu: bool,
     // the frame is cut to its circle (Back::Menu): its own radius and clip_corner before
     cut: Option<[u32; 2]>,
@@ -92,6 +97,7 @@ static mut S: Swipe = Swipe {
     phase: Phase::Idle,
     obj: null_mut(),
     view: 0,
+    fx: false,
     menu: false,
     cut: None,
     under: Under { view: 0, top: 0, order: 0, lowered: 0, cache: 0, _pad: 0 },
@@ -163,9 +169,28 @@ fn cut(obj: Obj, to: Option<[u32; 2]>) -> Option<[u32; 2]> {
     Some(was)
 }
 
+/// The stub's transitions (fw/wp2-stub/src/fx.rs Api).
+struct Fx {
+    drag: extern "C" fn(u32, i32) -> bool,
+    release: extern "C" fn(bool),
+    phase: extern "C" fn() -> u32,
+}
+
+fn fx() -> Option<&'static Fx> {
+    if cfg!(feature = "wp3") {
+        return None;
+    }
+    let ram = crate::plat::stub_ram();
+    (ram.version() >= 41 && ram.fx.api != 0).then(|| unsafe { &*(ram.fx.api as *const Fx) })
+}
+
 fn place(x: i32) {
     let st = s();
     st.x = x.clamp(0, W as i32);
+    if let (true, Some(f)) = (st.fx, fx()) {
+        (f.drag)(st.view, st.x);
+        return;
+    }
     if st.view != 0 {
         stock!(SET_DRAG_POS, fn(u32, i32, i32) -> i32)(st.view, st.x, 0);
         #[cfg(not(feature = "wp3"))]
@@ -186,6 +211,10 @@ fn start(back: Back) {
     match back {
         Back::Pop => {
             st.view = crate::display::view();
+            st.fx = fx().is_some_and(|f| (f.drag)(st.view, 0));
+            if st.fx {
+                return;
+            }
             underlay::open(&mut st.under, st.view as u16);
         }
         Back::Menu => {
@@ -203,7 +232,7 @@ fn home() {
     let st = s();
     #[cfg(not(feature = "wp3"))]
     {
-        if st.view != 0 {
+        if st.view != 0 && !st.fx {
             stock!(SET_DRAG_POS, fn(u32, i32, i32) -> i32)(st.view, 0, 0);
             underlay::close(&mut st.under);
         }
@@ -214,7 +243,7 @@ fn home() {
             cut(st.obj, Some(was));
         }
     }
-    (st.view, st.menu, st.cut) = (0, false, None);
+    (st.view, st.fx, st.menu, st.cut) = (0, false, false, None);
 }
 
 /// The app's frame is held back: it shows when the open slides it in (lv.rs make_root, main.rs).
@@ -335,14 +364,24 @@ pub fn tick(now: u32, frame: Obj, back: Back) -> Step {
             }
             let out = goes_out(st.x, st.speed, W as i32);
             (st.phase, st.from, st.at) = (if out { Phase::Out } else { Phase::Home }, st.x, now);
+            if let (true, Some(f)) = (st.fx, fx()) {
+                (f.release)(out);
+            }
             Step::No
         }
         Phase::Out | Phase::Home => {
-            let k = ease(now.wrapping_sub(st.at) * 1000 / SLIDE_MS);
-            let to = if st.phase == Phase::Out { W as i32 } else { 0 };
-            place(st.from + (to - st.from) * k / 1000);
-            if k < 1000 {
-                return Step::No;
+            if let (true, Some(f)) = (st.fx, fx()) {
+                // the slide is the stub's
+                if (f.phase)() == wp2_core::fx::Phase::Slide as u32 {
+                    return Step::No;
+                }
+            } else {
+                let k = ease(now.wrapping_sub(st.at) * 1000 / SLIDE_MS);
+                let to = if st.phase == Phase::Out { W as i32 } else { 0 };
+                place(st.from + (to - st.from) * k / 1000);
+                if k < 1000 {
+                    return Step::No;
+                }
             }
             st.ended_at = now | 1;
             if st.phase == Phase::Out {
@@ -389,5 +428,5 @@ pub fn clear() {
     let st = s();
     #[cfg(not(feature = "wp3"))]
     underlay::settle(&mut st.under);
-    (st.indev, st.phase, st.ended_at, st.view, st.menu) = (null_mut(), Phase::Idle, 0, 0, false);
+    (st.indev, st.phase, st.ended_at, st.view, st.fx, st.menu) = (null_mut(), Phase::Idle, 0, 0, false, false);
 }

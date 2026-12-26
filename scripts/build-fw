@@ -7,8 +7,9 @@ shift || true
 out=$root/fw/target/thumbv7em-none-eabi/release
 mkdir -p "$root/target"
 # Ember carries the loader and puts it over one with a lower version (fw/wp2-stub/src/nand2.rs). Raise it when the
-# firmware needs the newer loader. 2 = apps on /NAND2:, 3 = the hour format for apps
-loader_version=${WP2_LOADER_VERSION:-3}
+# firmware needs the newer loader. 2 = apps on /NAND2:, 3 = the hour format for apps, 4 = the back
+# swipe on the composer
+loader_version=${WP2_LOADER_VERSION:-4}
 cd "$root"
 if [ -f "$root/fw/wp2-loader/Cargo.toml" ]; then
     (cd "$root/fw" && cargo build --release -p wp2-loader)

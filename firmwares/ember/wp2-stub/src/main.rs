@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{accent, applist, card, dots, font, frame, open, scrollbar, shade, swipe, view, StubHeader};
+use wp2_stub::{accent, applist, card, dots, font, frame, fx, scrollbar, shade, swipe, view, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 2 Heart Rate, 5 Activity, 12 Music, 23 Find My Phone, 24 Settings
@@ -18,8 +18,11 @@ static HEADER: StubHeader = StubHeader {
     // a right drag from the left edge moves the stock view with the finger (docs/recon.md "Cinder: interactive back
     // swipe")
     gesture: Some(&swipe::GESTURE),
-    // a new screen opened by a tap slides in over the old one (docs/recon.md "Open animation")
-    push: Some(open::wp2_push),
+    // screens slide in and out (docs/recon.md "Transitions on the composer")
+    push: Some(fx::wp2_push),
+    pop: Some(fx::wp2_pop),
+    de: Some(fx::wp2_de),
+    boxes: Some(fx::wp2_box),
     // page dots while the face's pages move (docs/recon.md "Page dots")
     post: Some(dots::wp2_post),
     // our quick settings in place of the control centre, and Google Sans Flex in the stock UI, both after figOS

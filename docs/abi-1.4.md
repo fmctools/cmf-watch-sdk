@@ -467,6 +467,11 @@ can't be read back. So the stub answers its own release:
   from the new files (`fw/wp2-stub/src/update.rs`). The Apps menu and an app opened from it stay `BUSY`, and so does
   `DELETE`. `StubRam` grows by `update_at`. Same frames, same statuses: hosts change nothing. The Watch 3 Pro stub is
   unchanged. Order: the OTA only.
+- Stub 41 (no ABI bump): Cinder's and Ember's screens slide on the composer (`docs/recon.md`, "Transitions on the
+  composer"). Stub header version 22 adds `pop`: `wp2apps firmware` points the jump's `bl`s in the view stack's pop
+  (`0x1018981E`) and reset (`0x101895DC`) at it; 0 in FMC. `StubRam` grows by `fx` (0xD58) and three `swipe_*` fields. The
+  loader (package version 4) hands a back drag of its view to the stub through `fx.api` when the stub is 41 or later and
+  set it. Order: any; with an older loader or stub the drag is the loader's own as before.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 

@@ -155,6 +155,8 @@ fn chain(cont: Obj, first: Obj, hidden: &[u8]) {
         align_to(r, prev, OUT_BOTTOM_LEFT, 0, 8);
         prev = r;
     }
+    // each align_to settles the row before it, nothing the last one: the fisheye would see its old place
+    stock!(OBJ_UPDATE_LAYOUT, fn(Obj) -> ())(cont);
     stock!(EVENT_SEND, fn(Obj, u32, *mut u8) -> u32)(cont, SCROLL, core::ptr::null_mut());
 }
 

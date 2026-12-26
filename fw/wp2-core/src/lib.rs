@@ -11,6 +11,7 @@ pub mod emoji;
 pub mod etc2;
 pub mod events;
 pub mod font8x8;
+pub mod fx;
 #[cfg(any(target_os = "none", test))]
 pub mod fs;
 pub mod gfx;

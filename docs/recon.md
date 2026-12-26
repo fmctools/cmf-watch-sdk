@@ -1409,6 +1409,8 @@ emulator (`tests/test_cinder_swipe_e2e.py`).
 
 ## Back swipe: the previous screen underneath (stub 18, loader)
 
+Cinder and Ember since stub 41: "Transitions on the composer".
+
 Ghidra on the view manager (`0x1018B5xx…0x1018C698`), the view stack (`0x101891F8` jump, `0x101897FC` pop),
 `view_cache_init2` `0x1018A4E1`/`view_cache_deinit` `0x1018A6F1` and the `ui_view_*` message wrappers
 (`0x101D72F5…0x101D7358`); the Actions SDK sources (`view_manager.h`, `view_stack.c`, `view_cache.c`,
@@ -1431,6 +1433,8 @@ Ghidra on the view manager (`0x1018B5xx…0x1018C698`), the view stack (`0x10189
 
 ## Open animation (stub 19, loader)
 
+Cinder and Ember since stub 41: "Transitions on the composer" (`open.rs` is gone).
+
 Ghidra on the view stack's push `0x101898BC`, its helper `0x10189398` (push / replace top), the jump `0x101891F8`,
 pop `0x101897FC`, jump-to `0x101896B8` and reset `0x101895A0` with their callers; the `ui_service` view commands;
 LVGL 8.3 `lv_indev.c`; emulator probes `runs/recon/open_probe.py`, `hello_probe.py`; `tests/test_open_anim_e2e.py`.
@@ -1450,6 +1454,37 @@ is deleted.
 | Loader menu (FMC) | the menu and the app's frame are on one LVGL display: on a tap on a row the app starts, its frame (image, or the LVGL root it makes) stays hidden until `app::READY` (its first `show()` or its first wait for an event: ABI calls are synchronous, so an LVGL app's tree is built by then; at most 400 ms), then it slides in from x = W with radius circle + `clip_corner`, the menu container behind it at `(x − W) / 4` (`fw/wp2-loader/src/swipe.rs` `open`). A touch meanwhile is eaten and puts the frame home at once | high (emulator) |
 | Cinder list → view 240 | the stub's slide waits for `StubRam.open_ready`, which the loader sets once its first screen is up (the app's first frame, or the menu, the sheet or an error); the app's frame is in the view before it moves | high (emulator) |
 | Not checked | a real watch: two live views for the 200 ms (memory, the corner copy per step), the screen going off mid-slide (the slide is timed, so it lands at its end on the next tick; not run), stock views whose presenter fills in later than 48 ms (they slide in with what they had) | — |
+
+## Transitions on the composer (stub 41, Cinder and Ember)
+
+Disassembly of the view stack (`0x101891F8` jump, `0x10189398` push, `0x101897FC` pop, `0x101895A0` reset), the view
+manager's post `0x1018CDF4` and the composer; the Actions SDK's `lvgl_input_dev.c`, `gesture.c`; emulator traces of each post
+(ms, x); `tests/test_open_anim_e2e.py`, `test_cinder_swipe_e2e.py`, `test_swipe_back_e2e.py`. Replaces what stubs 17 to
+19 did with live views in "Cinder: interactive back swipe" (`scroll`, `end`), "Back swipe: the previous screen
+underneath" and "Open animation" (`open.rs`); what those found of the stock holds. The loader keeps its own way for FMC
+and older stubs.
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Why the old way lagged | the moved views were placed by the UI thread, which makes the new view meanwhile (100 to 250 ms). Traced: a back drag Settings → list had no frame for 209 ms and then jumped to x 204, a step every 36 ms after that; list → Settings showed its first frame at x 352, a quarter of the way in; the crown's list and face did not move at all | high (emulator) |
+| Now | `fw/wp2-stub/src/fx.rs`: no view moves. The post hook (`wp2_post`, `0x1018D0BE`, on lvglworkq and displayworkq) hands the composer its own two layers at the x of that moment and asks for the next vsync's frame, so the UI thread cannot hold a slide up | high (emulator) |
+| Copies | a push copies the focused view's picture (434 KB, ResFbHeap) before the jump. It holds the panel until the new view has drawn itself (a layer with a cleanup carries a drawn frame; view 240 also waits for `open_ready`, 700 ms at most), then the new view slides in over it, 300 ms, ease-out. Up to 3 copies are kept for the way back while more than 3 MB stay free; one of the face counts for 60 s, its time would be wrong. A back drag shows the copy at once; without one the view below is made live (`wp2_core::underlay`) | high (emulator) |
+| Pop | hooks at the jump's `bl`s in the pop (`0x1018981E`) and the reset (`0x101895DC`). With a copy of the screen below: the top view slides out, the UI thread sleeps meanwhile (the view must live), then the stock jumps, and the copy stays until the view below has drawn itself. Without: the top view is copied, the stock jumps, the copy slides out | high (emulator) |
+| Which | a push slides when LVGL processes an input device (`0x3802AED4`) or it goes to the app list (0x12, the crown) or view 0xF0; not 100..105, 0x3E, ≥ 0xF8, the clock as a target. A view over the slide that is none of its two (a call, a message) ends it in that frame | high (emulator: call, tap, button) |
+| The finger | `lv_indev_get_point` stands still while the stock's gesture runs and `scroll` comes at every other report (36 ms); `ACT_X` of the gesture's `input_dev_t` moves with each, so a 10 ms timer reads that. Out: a third of the width, or a flick | high (emulator) |
+| Post deadline | a post later than about 1 ms after the vsync callback is shown one vsync later: every frame at 36 ms in place of 18. The round cut took 2 ms because it synced the PSRAM cache by row; a range op over the whole buffer (as the stock's GPU path does) takes none of the CPU's time | high (emulator), watch unmeasured |
+| When a frame is out | at once, or one or two posts after its own, by how many the composer's queue holds. The cut is made in b's buffer, the same in each frame, so it is made for the oldest frame that waits: the composer holds 7 references (graphic buffer `+0x1C`) per waiting frame, 1 is ours. Cut for the frame being posted, text along the edge was doubled | high (emulator) |
+| Frame gap (emulator) | 18 ms in every slide and drag (55 Hz); drag Settings → list: first moved frame 39 ms after the first point | high (emulator) |
+| Stacks, heap | never used after slides and zooms: displayworkq 192, lvglworkq 364; the deepest is the stock's own, the composer sending the next queued frame (`0x10101AB7` → driver → LCD), none of our frames are on it (the stock's incoming-call box alone takes displayworkq down to 80, on the build before this too); heap in an app 4.71 MB (5.10 before), biggest block 3.53 MB | high (emulator) |
+| List after a pop | `applist::chain` ran the fisheye before the last row was laid out, so a list scrolled to its end came back with that row off the curve; `lv_obj_update_layout` first | high (emulator) |
+| Apps with pages | Activity (121..123) and Heart Rate come as a view cache; they slide as the plain ones, and on the way back the page that has the focus does (the entry keeps the first page's id). The face's own pages stay as they are | high (emulator) |
+| The stock Watch 3 Pro (1.0.1.77) | measured in the emulator, frame by frame. App open: 11 frames, about 200 ms, the new screen from the right, the old one stands still and goes dark to 100/255. Crown, face to list: 9 frames, about 165 ms, the old one 1.0 to 0.5 and out, the new one 1.5 to 1.0 and in; the reverse on the way back. Dialogs: the same with 0.6 and 1.4 | high (emulator) |
+| Darkening | a black colour layer with alpha (blending 2) between the two screens, up to 19/32 where the old one is covered; the corners cut from the old screen are darkened by the same amount | high (emulator) |
+| Zoom | face to list and back: 240 ms, the old screen shrinks by a quarter into the dark, the new one comes out of it; the display engine scales one layer, so the two are never up together. Nothing is copied or redrawn for it | high (emulator) |
+| Scaling hook | the composer sets a layer's pixels and frame to the same size, so it cannot scale. The driver's API word `0x101F6DC0` (compose, `0x2FFB35BD`: dev, inst, target, layers, count) goes to `wp2_de` (header 22, field `de`), which gives our layer the pixels that belong into the band; the driver scales when the two sizes differ. Layer there `{pixels *, colour, i16 x, y, w, h, u8 blending}` (stride `0x18`), pixels `{size, format, pitch, w, u16 h, _, _, address +0x18}` | high (static, emulator) |
+| The stock's boxes | messages, calls, the charger, questions: all are drawn into view 62 (record `0x100013D0`, presenter `0x100D8A61`), made for the first box and deleted with the last; its LAYOUT (3) and DELETE (4) come on the UI thread, the ids are at `0x3800FAF6` by then. `wp2_box` (header 22, field `boxes`) starts the zoom there. The screen below stays alive, paused, with its picture, so only a box that goes is copied. Not the AOD's (`0x113`, `0x136`) and the OTA's (`0x114`, `0x115`) | high (emulator) |
+| Colour layers | the driver sets the fill bit 28 of the layer's control word and writes the colour with its alpha, plane alpha 255. The emulator's model stopped at that bit (`unimplemented write at 0x4006c020`): these transitions need a QEMU with the fill in `emulator/hw/wp2_de.h` (cmf-watch-utils, branch `emu-de-fill`) | high (static); that the panel blends it: watch unmeasured |
+| Not checked | a real watch: the copy's time (434 KB PSRAM to PSRAM) and the display engine's bandwidth with two layers; the fill's alpha and the scaler on the real display engine | — |
 
 ## Page dots (stub 33, Cinder)
 

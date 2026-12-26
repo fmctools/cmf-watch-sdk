@@ -15,7 +15,7 @@ pub mod key;
 pub mod msg;
 pub mod notes;
 pub mod nand2;
-pub mod open;
+pub mod fx;
 pub mod scrollbar;
 pub mod settings;
 pub mod shade;
@@ -73,7 +73,8 @@ pub struct StubHeader {
     /// version 8: the gesture callbacks the stock registers instead of its own table 0x101FD85C (swipe.rs); None keeps
     /// the stock's
     pub gesture: Option<&'static swipe::Gesture>,
-    /// version 9: replaces the view stack push's `bl` of the jump (0x101893EC, open.rs); None keeps the stock's
+    /// version 9: replaces the view stack push's `bl` of the jump (0x101893EC, fx.rs; it needs `post` too); None keeps
+    /// the stock's
     pub push: Option<unsafe extern "C" fn()>,
     /// version 10: the face's view (id 16) gets this proc in place of the stock presenter; None keeps the stock face
     pub face_proc: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
@@ -121,6 +122,12 @@ pub struct StubHeader {
     pub scroll_bar: Option<&'static scrollbar::Hooks>,
     /// version 21: the outline of a slot in the watch face editor (frame.rs); None keeps the face's own picture
     pub slot_frame: Option<extern "C" fn(*mut u8, *const u8)>,
+    /// version 22: replaces the `bl`s of the jump in the view stack's pop and reset (0x1018981E, 0x101895DC, fx.rs)
+    pub pop: Option<extern "C" fn(*const u32, *const u32) -> i32>,
+    /// ... and the display engine driver's compose, for the layers of ours it scales (0x101F6DC0, fx.rs)
+    pub de: Option<unsafe extern "C" fn(u32, u32, u32, *mut fx::Overlay, u32) -> i32>,
+    /// ... and the presenter of the view the stock's boxes are in (62, fx.rs wp2_box)
+    pub boxes: Option<extern "C" fn(u32, *mut c_void, u32, *mut c_void) -> i32>,
 }
 
 /// Where link.ld puts `.header`.
@@ -136,7 +143,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 21,
+    version: 22,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -184,6 +191,9 @@ pub const HEADER: StubHeader = StubHeader {
     accent: None,
     scroll_bar: None,
     slot_frame: None,
+    pop: None,
+    de: None,
+    boxes: None,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.

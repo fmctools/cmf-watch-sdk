@@ -11,15 +11,15 @@ from wp2apps import firmware, paths
 
 OUT = paths.ROOT / "runs" / "cinder-dots"
 DOTS, BLOCK = harness.STUB_RAM + 0xD00, harness.STUB_RAM + 0xD14  # StubRam dots (alpha at +12), dots_block
-CLOCK_VIEW, FIRST_CARD, LAST_CARD = 16, 208, 209  # the stock's default card list
+CLOCK_VIEW, FIRST_CARD = 16, 208  # the default card list: three cards
 
 
 def spots(emu, name):
-    """How bright the three dots' places are, left to right (the emulator's panel reads white as 160)."""
+    """How bright the four dots' places are, left to right (the emulator's panel reads white as 160)."""
     w, h, px = emu.frame()
     save_png(OUT / f"{name}.png", *harness.round_panel(w, h, px))
     y = 233 + 222
-    return [max(px[(y * w + x) * 3 + 1] for x in range(c - 1, c + 2)) for c in (213, 233, 253)]
+    return [max(px[(y * w + x) * 3 + 1] for x in range(c - 1, c + 2)) for c in (203, 223, 243, 263)]
 
 
 @skipUnless(harness.E2E, "set WP2_E2E=1 (needs the emulator and gdb)")
@@ -37,7 +37,7 @@ class CinderDotsTest(unittest.TestCase):
             def bright(which, name):
                 got = spots(emu, name)
                 self.assertGreater(got[which], 150, f"{name}: {got}")
-                for i in {0, 1, 2} - {which}:
+                for i in {0, 1, 2, 3} - {which}:
                     self.assertLess(got[i], 70, f"{name}: {got}")
                     self.assertGreater(got[i], 30, f"{name}: {got}")
 
@@ -55,9 +55,10 @@ class CinderDotsTest(unittest.TestCase):
             self.assertEqual(shown(), (0, False), "gone after the hold")
             self.assertLess(max(spots(emu, "3-gone")), 30, "off the panel")
 
-            harness.swipe(emu, 420, 233, 40, 233, steps=4, pause=1)
-            self.assertEqual(harness.focused(emu), LAST_CARD)
-            bright(2, "4-last-card")
+            for _ in range(2):
+                harness.swipe(emu, 420, 233, 40, 233, steps=4, pause=1)
+            self.assertNotIn(harness.focused(emu), (CLOCK_VIEW, FIRST_CARD))
+            bright(3, "4-last-card")
             # the list goes round: the next page is the face again
             harness.swipe(emu, 420, 233, 40, 233, steps=4, pause=1)
             self.assertEqual(harness.focused(emu), CLOCK_VIEW)

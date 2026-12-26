@@ -16,25 +16,28 @@ use wp2_core::layout::{stub_ram, StubRam};
 use wp2_core::load::sync_psram;
 use wp2_core::stock::{LV_TIMER_CREATE, LV_TIMER_DEL, SYS_CLOCK_TICK_GET};
 
+use crate::fx;
+
 /// ui_layer_t of this build; areas are x1, y1, x2, y2, both ends in.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Layer {
     /// graphic_buffer_t, 0 = `color`
-    buf: u32,
-    color: u32,
-    crop: [i16; 4],
-    frame: [i16; 4],
-    blending: u8,
-    _pad: [u8; 2],
+    pub buf: u32,
+    pub color: u32,
+    pub crop: [i16; 4],
+    pub frame: [i16; 4],
+    pub blending: u8,
+    pub _pad: [u8; 2],
     /// 0: the composer holds a reference to `buf` until the frame is out
-    resident: u8,
-    cleanup: u32,
-    data: u32,
+    pub resident: u8,
+    /// called with `data` when the frame is out: the view's surface may draw into the buffer again
+    pub cleanup: u32,
+    pub data: u32,
 }
 const _: () = assert!(core::mem::size_of::<Layer>() == 0x24);
 
-const NONE: Layer =
+pub const NONE: Layer =
     Layer { buf: 0, color: 0, crop: [0; 4], frame: [0; 4], blending: 0, _pad: [0; 2], resident: 0, cleanup: 0, data: 0 };
 const LAYERS: usize = 3;
 
@@ -47,7 +50,7 @@ const JOIN: usize = 0x101B_EC29; // ui_region_merge(to, a, b)
 const CACHE: u32 = 0x3804_398C;
 /// the view manager: +0 list head (drawn on top), +0x10 the dirty area, +0x44 the focused view, +0x5E bit 0 = post,
 /// +0x64 its mutex
-const VIEWS: u32 = 0x3804_39B4;
+pub const VIEWS: u32 = 0x3804_39B4;
 const CLOCK_VIEW: u16 = 0x10;
 
 const RGB565: u32 = 0x20;
@@ -99,6 +102,12 @@ fn pages() -> Option<(i32, i32)> {
 
 /// Replaces `bl display_composer_post` at 0x1018D0BE. Nothing of ours but this frame is on the stack below the stock's.
 pub extern "C" fn wp2_post(layers: *mut Layer, count: u32, flags: u32) -> i32 {
+    // a screen sliding in or out has the frame to itself (fx.rs): FIRST_ and LAST_POST_IN_FRAME, the whole panel
+    if let Some((layers, count)) = fx::compose(layers, count, flags & 2 != 0) {
+        let res = stock!(POST, fn(*const Layer, u32, u32) -> i32)(layers, count, flags | 3);
+        fx::posted();
+        return res;
+    }
     let more = u32::from(with_dots(layers, count));
     // the stock fills its array of 3 from the end, so there is room before `layers`
     let layers = layers.wrapping_sub(more as usize);
@@ -174,20 +183,19 @@ pub fn prepare() {
             return;
         }
         for i in 0..2 {
-            stock!(BUF_INIT, fn(*mut u8, u32, u32, u32, u32, u32, *mut u8) -> i32)(
-                unsafe { block.add(i * BUF_SIZE) },
-                w as u32,
-                h as u32,
-                RGB565,
-                USAGE,
-                w as u32,
-                unsafe { block.add(HEAD + i * 2 * len) },
-            );
+            buf_init(unsafe { block.add(i * BUF_SIZE) }, w, h, unsafe { block.add(HEAD + i * 2 * len) });
         }
         dots::mask(n, unsafe { core::slice::from_raw_parts_mut(block.add(HEAD + 4 * len) as *mut Px, len) });
         ram.dots_n = n as u8;
         ram.dots_block = block as u32; // last: a post may come at any time
     }
+}
+
+/// A graphic buffer at `buf` over w*h RGB565 pixels.
+pub fn buf_init(buf: *mut u8, w: i32, h: i32, pixels: *mut u8) {
+    stock!(BUF_INIT, fn(*mut u8, u32, u32, u32, u32, u32, *mut u8) -> i32)(
+        buf, w as u32, h as u32, RGB565, USAGE, w as u32, pixels,
+    );
 }
 
 /// Only our own reference is left on buffer `i`: no frame of the composer's queue shows it.
@@ -261,15 +269,13 @@ fn draw(ram: &mut StubRam, under: &[Layer], pos: i32) -> Option<Layer> {
     })
 }
 
-/// Asks the view manager for a frame of the dots' area, as view_set_drag_pos (0x1018BB04) asks for a moved view's.
-fn repaint(n: u8) {
-    let view: u32 = rd(VIEWS + 0x44);
+/// Asks the view manager for a frame of `area` on account of `view`, as view_set_drag_pos (0x1018BB04) asks for a
+/// moved view's.
+pub fn repaint(view: u32, area: [i16; 4]) {
     // laid out, not hidden or paused
     if view == 0 || rd::<u8>(view + 0x10) & 0xD != 8 {
         return;
     }
-    let (x, y, w, h) = dots::area(i32::from(n));
-    let area = [x as i16, y as i16, (x + w - 1) as i16, (y + h - 1) as i16];
     let or1 = |a: u32| unsafe { (a as *mut u8).write_volatile(rd::<u8>(a) | 1) };
     stock!(LOCK, fn(u32, i32) -> i32)(VIEWS + 0x64, -1);
     stock!(JOIN, fn(u32, u32, *const i16) -> ())(VIEWS + 0x10, VIEWS + 0x10, area.as_ptr());
@@ -289,6 +295,7 @@ extern "C" fn tick(_timer: *mut u8) {
             ram.dots_timer = 0;
         }
     } else if ram.dots.fading(t) || !ram.dots.showing() {
-        repaint(ram.dots_n);
+        let (x, y, w, h) = dots::area(i32::from(ram.dots_n));
+        repaint(rd(VIEWS + 0x44), [x as i16, y as i16, (x + w - 1) as i16, (y + h - 1) as i16]);
     }
 }
