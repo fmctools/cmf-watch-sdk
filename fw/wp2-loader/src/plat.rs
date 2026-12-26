@@ -102,6 +102,14 @@ mod wp3 {
     pub mod stock {
         use super::{opt, M};
         pub use wp2_core::stock::{LV_STYLE_ANIM_SPEED, LV_STYLE_BG_COLOR, LV_STYLE_BG_IMG_SRC, LV_STYLE_BG_OPA, LV_STYLE_PAD_BOTTOM, LV_STYLE_PAD_LEFT, LV_STYLE_RADIUS, LV_STYLE_TEXT_ALIGN, LV_STYLE_TEXT_COLOR, LV_STYLE_TEXT_FONT, LV_STYLE_TEXT_OPA, LV_STYLE_TRANSLATE_X, LV_STYLE_WIDTH};
+        pub const AUDIO_CFG: u32 = opt(M.audio_cfg);
+        pub const AUDIO_TRACK_CREATE: u32 = opt(M.audio_track_create);
+        pub const AUDIO_TRACK_DESTROY: u32 = opt(M.audio_track_destroy);
+        pub const AUDIO_TRACK_GET_STREAM: u32 = opt(M.audio_track_get_stream);
+        pub const AUDIO_TRACK_SET_VOLUME: u32 = opt(M.audio_track_set_volume);
+        pub const AUDIO_TRACK_START: u32 = opt(M.audio_track_start);
+        pub const AUDIO_TRACK_STOP: u32 = opt(M.audio_track_stop);
+        pub const AUDIO_TRACK_WRITE: u32 = opt(M.audio_track_write);
         pub const CMU_PWMCLK: u32 = opt(M.cmu_pwmclk); // not on this model: 0, callers check
         pub const FONT_32M: u32 = M.font_32m;
         pub const FONT_OPEN_STOCK: u32 = M.font_open_stock;
@@ -200,9 +208,18 @@ mod wp3 {
         pub const PROP_PHONE_LINK: u32 = M.prop_phone_link;
         pub const PROP_VIBRATE: u32 = M.prop_vibrate;
         pub const PROP_VOLUME: u32 = M.prop_volume;
+        pub const PS_ALLOC: u32 = opt(M.ps_alloc);
+        pub const PS_FREE: u32 = opt(M.ps_free);
         pub const PWM_DEVICE: u32 = opt(M.pwm_device); // not on this model: 0, callers check
+        pub const REC_CREATE: u32 = opt(M.rec_create);
+        pub const REC_DESTROY: u32 = opt(M.rec_destroy);
+        pub const REC_READ: u32 = opt(M.rec_read);
+        pub const REC_START: u32 = opt(M.rec_start);
+        pub const REC_STOP: u32 = opt(M.rec_stop);
+        pub const REC_STREAM: u32 = opt(M.rec_stream);
         pub const RETURN_CB: u32 = M.return_cb;
         pub const RETURN_CLOCK: u32 = M.return_clock;
+        pub const RING_STREAM: u32 = opt(M.ring_stream);
         pub const RTC_GET_TIME: u32 = opt(M.rtc_get_time); // not on this model: 0, callers check
         pub const SCENE_CLOSE: u32 = M.scene_close;
         pub const SCENE_IMGS: u32 = M.scene_imgs;
@@ -218,6 +235,9 @@ mod wp3 {
         pub const SPORT1_IMGS: u32 = opt(M.sport1_imgs); // not on this model: 0, callers check
         pub const SPORT1_SCENE: u32 = opt(M.sport1_scene); // not on this model: 0, callers check
         pub const SPORT1_TEXTS: u32 = opt(M.sport1_texts); // not on this model: 0, callers check
+        pub const STREAM_FREE: u32 = opt(M.stream_free);
+        pub const STREAM_GET_SPACE: u32 = M.stream_space;
+        pub const STREAM_LENGTH: u32 = opt(M.stream_length);
         pub const SYS_CLOCK_TICK_GET: u32 = M.sys_clock_tick_get;
         pub const TIME_ZONE: u32 = opt(M.time_zone); // not on this model: 0, callers check
         pub const UX2SYS_GET: u32 = M.ux2sys_get;
@@ -226,6 +246,7 @@ mod wp3 {
         pub const VIEW_LAYOUT: u32 = M.view_layout;
         pub const WAKE_LOCK: u32 = M.wake_lock;
         pub const WAKE_UNLOCK: u32 = M.wake_unlock;
+        pub use wp2_core::stock::AUDIO_STREAM_TYPE;
     }
 
     pub mod view {

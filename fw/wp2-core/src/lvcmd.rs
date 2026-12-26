@@ -931,9 +931,36 @@ pub fn audio_level(percent: u8, max: u8) -> u8 {
     ((u32::from(percent.min(100)) * u32::from(max)).div_ceil(100)) as u8
 }
 
+/// The gain for `percent` of full volume as a Q15 factor (32768 = unchanged), for a model whose stock volume table
+/// is flat for the loader's stream type (the Watch 3 Pro: all 16 levels of stream type 5 give the same DAC level), so
+/// the loader scales the samples itself. A square law: 50 % is a quarter of the amplitude (-12 dB), 10 % is -40 dB.
+pub fn audio_gain(percent: u8) -> u32 {
+    let p = u32::from(percent.min(100));
+    p * p * 32768 / 10_000
+}
+
+/// One 16-bit sample through `audio_gain`.
+pub fn audio_scale(sample: i16, gain: u32) -> i16 {
+    ((i32::from(sample) * gain as i32) >> 15) as i16
+}
+
 #[cfg(test)]
 mod audio_tests {
     use super::*;
+
+    #[test]
+    fn audio_gains() {
+        assert_eq!(audio_gain(100), 32768);
+        assert_eq!(audio_gain(200), 32768);
+        assert_eq!(audio_gain(50), 8192);
+        assert_eq!(audio_gain(0), 0);
+        assert!(audio_gain(1) > 0, "never muted above 0 %");
+        assert_eq!(audio_scale(i16::MIN, audio_gain(100)), i16::MIN);
+        assert_eq!(audio_scale(i16::MAX, audio_gain(100)), i16::MAX);
+        assert_eq!(audio_scale(12000, audio_gain(50)), 3000);
+        assert_eq!(audio_scale(-12000, audio_gain(50)), -3000);
+        assert_eq!(audio_scale(12000, audio_gain(0)), 0);
+    }
 
     #[test]
     fn audio_records() {
