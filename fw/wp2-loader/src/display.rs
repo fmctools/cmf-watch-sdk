@@ -111,9 +111,7 @@ pub fn suspended() -> bool {
 }
 
 pub fn can_open() -> Result<(), i32> {
-    if cfg!(feature = "wp3") {
-        Err(UNSUPPORTED)
-    } else if suspended() || app::event_paused() {
+    if suspended() || app::event_paused() {
         Err(PAUSED)
     } else {
         Ok(())
@@ -279,6 +277,15 @@ fn acquire(wait: bool) -> Result<u32, i32> {
 
 /// UI thread: the old source becomes writable after it has been detached and fenced.
 pub fn tick() {
+    // WP3 has no frame message. Consume at most one complete frame per UI tick.
+    #[cfg(feature = "wp3")]
+    if STATE.load(Ordering::Acquire) == QUEUED && !app::event_paused() && !suspended() {
+        let back = BACK.load(Ordering::Relaxed) as *const u8;
+        // SAFETY: QUEUED transfers the allocated back buffer to the UI thread
+        // until READY. Teardown runs on this same thread.
+        unsafe { ui::copy_frame(back) };
+        STATE.store(READY, Ordering::Release);
+    }
     #[cfg(not(feature = "wp3"))]
     {
         surface::restore();
