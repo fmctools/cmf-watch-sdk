@@ -1,16 +1,21 @@
 //! Cinder's interactive back swipe (header version 8, `gesture`; docs/recon.md "Cinder: interactive back swipe").
 //! `wp2apps firmware` points the literal the stock registers its gesture callbacks with (`0x10189144`, the stock
 //! table `0x101FD85C`) at `GESTURE`. A right drag that starts at the left edge, in a stock view the back key pops, is
-//! ours: the view follows the finger; let go past `BACK_AT` it slides out and gets the stock back key, else it slides
-//! back. Every other gesture goes to the stock callbacks, which keep the face, cards and control centre as they are.
-//! Stub 18: the stack's previous view is created under the dragged one and slides in with it (wp2_core::underlay).
+//! ours: the view follows the finger over the screen before it (fx.rs); let go past a third of the width, or flicked,
+//! it slides out and gets the stock back key, else it slides back. Every other gesture goes to the stock callbacks,
+//! which keep the face, cards and control centre as they are.
+//!
+//! The stock calls `scroll` at every other touch report only (28 a second), so a timer reads the finger itself.
 
 use core::ffi::c_void;
 use core::mem::transmute;
-use wp2_core::layout::stub_ram;
-use wp2_core::stock::{LV_TIMER_CREATE, LV_TIMER_DEL};
-use wp2_core::underlay;
-use wp2_core::view_swipe::{offset, step, State, BACK_AT, EDGE, TICK_MS, WAIT_TICKS};
+use wp2_core::fx::{Phase, W};
+use wp2_core::layout::{stub_ram, StubRam};
+use wp2_core::stock::{LV_TIMER_CREATE, LV_TIMER_DEL, SYS_CLOCK_TICK_GET};
+use wp2_core::swipe::goes_out;
+use wp2_core::view_swipe::{offset, speed, State, EDGE, TICK_MS, WAIT_TICKS};
+
+use crate::fx;
 
 #[repr(C)]
 pub struct Gesture {
@@ -26,10 +31,8 @@ const STOCK_BEGIN: usize = 0x1018_900D;
 const STOCK_SCROLL: usize = 0x101D_7D01;
 const STOCK_END: usize = 0x1018_8E69;
 // view manager
-const DISP_XRES: usize = 0x1018_E209;
 const FOCUSED: usize = 0x1018_C045;
 const DRAGGABLE: usize = 0x1018_C699; // (dir, *towards_screen) -> view id or 0
-const SET_DRAG_POS: usize = 0x1018_BFA9; // (view, x, y)
 const STACK_DEPTH: usize = 0x1018_949D;
 const STACK_TOP: usize = 0x1018_94A9;
 // msg_manager_send_async_msg("ui_service", &app_msg)
@@ -84,12 +87,15 @@ extern "C" fn begin(dev: *mut u8) -> i32 {
     let ram = stub_ram();
     let dir = unsafe { *(dev.add(DIR) as *const i8) };
     let x = rd16(dev, ACT_X) as i32;
-    if dir == DROP_RIGHT && x < EDGE && State::from(ram.swipe_state) == State::Idle && !crate::open::busy() {
+    if dir == DROP_RIGHT && x < EDGE && State::from(ram.swipe_state) == State::Idle && fx::idle() {
         let view = stock!(FOCUSED, fn() -> u32)() as u16;
-        if back_view(view) {
+        if back_view(view) && timer(ram) && (fx::API.drag)(view as u32, 0) {
             ram.swipe_view = view;
+            ram.swipe_dev = dev as u32;
             ram.swipe_start = x as i16;
             ram.swipe_x = 0;
+            ram.swipe_speed = 0;
+            ram.swipe_at = now();
             ram.swipe_state = State::Drag as u8;
             // the runtime as the stock's drop branch leaves it: this view alone, at its place
             for at in [PRE_VIEW, LAST_VIEW, RELATED_VIEW, LAST_SCROLL_OFF] {
@@ -98,29 +104,40 @@ extern "C" fn begin(dev: *mut u8) -> i32 {
             wr16(dev, VIEW, view);
             wr16(dev, CURRENT_VIEW, view);
             wr16(dev, SCROLL_START_X, x as u16);
-            underlay::open(&mut ram.swipe_under, view);
             return 0;
         }
     }
     stock!(STOCK_BEGIN, fn(*mut u8) -> i32)(dev)
 }
 
-/// the dragged view at `x`, the previous one under it
-fn move_to(ram: &mut wp2_core::layout::StubRam, x: i32) {
-    stock!(SET_DRAG_POS, fn(u32, i32, i32) -> i32)(ram.swipe_view as u32, x, 0);
-    underlay::place(&mut ram.swipe_under, x, stock!(DISP_XRES, fn() -> i32)());
+fn now() -> u32 {
+    stock!(SYS_CLOCK_TICK_GET, fn() -> u64)() as u32
+}
+
+fn timer(ram: &mut StubRam) -> bool {
+    if ram.swipe_timer == 0 {
+        ram.swipe_timer = stock!(LV_TIMER_CREATE, fn(extern "C" fn(*mut u8), u32, *mut c_void) -> *mut u8)(
+            tick,
+            TICK_MS,
+            core::ptr::null_mut(),
+        ) as u32;
+    }
+    ram.swipe_timer != 0
+}
+
+fn follow(ram: &mut StubRam, finger: i32) {
+    let x = offset(ram.swipe_start as i32, finger);
+    let t = now();
+    ram.swipe_speed = speed(ram.swipe_speed.into(), x - ram.swipe_x as i32, t.wrapping_sub(ram.swipe_at)) as i16;
+    (ram.swipe_x, ram.swipe_at) = (x as i16, t);
+    (fx::API.drag)(ram.swipe_view as u32, x);
 }
 
 extern "C" fn scroll(dev: *mut u8) {
-    let ram = stub_ram();
-    if State::from(ram.swipe_state) != State::Drag {
+    if State::from(stub_ram().swipe_state) != State::Drag {
         stock!(STOCK_SCROLL, fn(*mut u8) -> ())(dev);
-        return crate::dots::prepare();
+        crate::dots::prepare();
     }
-    let x = offset(ram.swipe_start as i32, rd16(dev, ACT_X) as i32);
-    ram.swipe_x = x as i16;
-    wr16(dev, LAST_SCROLL_OFF, x as u16);
-    move_to(ram, x);
 }
 
 extern "C" fn end(dev: *mut u8) {
@@ -128,74 +145,40 @@ extern "C" fn end(dev: *mut u8) {
     if State::from(ram.swipe_state) != State::Drag {
         return stock!(STOCK_END, fn(*mut u8) -> ())(dev);
     }
-    ram.swipe_state = if ram.swipe_x as i32 >= BACK_AT { State::Out } else { State::In } as u8;
-    if ram.swipe_timer == 0 {
-        let t = stock!(LV_TIMER_CREATE, fn(extern "C" fn(*mut u8), u32, *mut c_void) -> *mut u8)(
-            tick,
-            TICK_MS,
-            core::ptr::null_mut(),
-        );
-        ram.swipe_timer = t as u32;
-        if t.is_null() {
-            // no timer: put the view back at once rather than leave it half off screen
-            stock!(SET_DRAG_POS, fn(u32, i32, i32) -> i32)(ram.swipe_view as u32, 0, 0);
-            underlay::close(&mut ram.swipe_under);
-            ram.swipe_state = State::Idle as u8;
-        }
-    }
+    let out = goes_out(ram.swipe_x.into(), ram.swipe_speed.into(), W);
+    ram.swipe_state = if out { State::Out } else { State::Idle } as u8;
+    (fx::API.release)(out);
 }
 
-/// the slide after the finger is up, one step per LVGL timer tick on the UI thread
 extern "C" fn tick(_timer: *mut u8) {
     let ram = stub_ram();
-    let view = ram.swipe_view;
-    let x = ram.swipe_x as i32;
-    match State::from(ram.swipe_state) {
-        State::Out => {
-            let target = stock!(DISP_XRES, fn() -> i32)();
-            let next = step(x, target);
-            ram.swipe_x = next as i16;
-            move_to(ram, next);
-            if next == target {
-                ram.swipe_state = State::Wait as u8;
-                ram.swipe_wait = 0;
-                ram.swipe_backs = ram.swipe_backs.wrapping_add(1);
-                back_key();
-            }
+    let state = State::from(ram.swipe_state);
+    let phase = Phase::from(ram.fx.phase);
+    match state {
+        // a popup, a call or the button took the screen: the finger has nothing to move any more
+        State::Drag if phase != Phase::Drag => ram.swipe_state = State::Idle as u8,
+        State::Drag => follow(ram, rd16(ram.swipe_dev as *mut u8, ACT_X).into()),
+        State::Out if phase == Phase::Out => {
+            ram.swipe_state = State::Wait as u8;
+            ram.swipe_wait = 0;
+            ram.swipe_backs = ram.swipe_backs.wrapping_add(1);
+            back_key();
         }
+        State::Out if phase != Phase::Slide => ram.swipe_state = State::Idle as u8,
         State::Wait => {
-            if stock!(FOCUSED, fn() -> u32)() as u16 != view {
-                // popped: the view is gone with its offset, the one underneath is the stack's now
-                underlay::keep(&mut ram.swipe_under);
-                return done(ram);
-            }
             ram.swipe_wait += 1;
-            if ram.swipe_wait >= WAIT_TICKS {
-                ram.swipe_state = State::In as u8; // the view kept the key: bring it back
+            if stock!(FOCUSED, fn() -> u32)() as u16 != ram.swipe_view {
+                ram.swipe_state = State::Idle as u8; // popped
+            } else if ram.swipe_wait >= WAIT_TICKS {
+                ram.swipe_state = State::Idle as u8; // the view kept the key: bring it back
+                (fx::API.release)(false);
             }
         }
-        State::In => {
-            let next = step(x, 0);
-            ram.swipe_x = next as i16;
-            move_to(ram, next);
-            if next == 0 {
-                underlay::close(&mut ram.swipe_under);
-                done(ram);
-            }
-        }
-        State::Drag => {}
+        State::Out => {}
         State::Idle => {
-            underlay::close(&mut ram.swipe_under);
-            done(ram)
+            stock!(LV_TIMER_DEL, fn(*mut u8) -> ())(ram.swipe_timer as *mut u8);
+            ram.swipe_timer = 0;
         }
-    }
-}
-
-fn done(ram: &mut wp2_core::layout::StubRam) {
-    ram.swipe_state = State::Idle as u8;
-    if ram.swipe_timer != 0 {
-        stock!(LV_TIMER_DEL, fn(*mut u8) -> ())(ram.swipe_timer as *mut u8);
-        ram.swipe_timer = 0;
     }
 }
 

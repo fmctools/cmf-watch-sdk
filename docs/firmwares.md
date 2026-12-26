@@ -93,8 +93,8 @@ from `/NAND:/wp2apps` to `/NAND2:/wp2apps`. From then on installs, data and widg
 goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
 An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
-the stub puts it in place of an installed one with a lower package version, or of none. That version is 5: 2 came with
-the volume, 3 with the hour format, 5 with hiding stock apps (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+the stub puts it in place of an installed one with a lower package version, or of none. That version is 6: 2 came with
+the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them) (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
 
 Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`
@@ -106,13 +106,16 @@ copy failed, the next boot goes on). Flashing the stock or FMC writes the videos
 gone, and the next Ember or Cinder makes a new, empty one. Findings: docs/recon.md "res_e as a second FAT volume"; e2e:
 tests/test_nand2_e2e.py.
 
-## Interactive back swipe (Cinder)
+## Screens slide (Cinder, Ember)
 
-In Cinder a right drag that starts at the left edge moves the stock view with the finger (header version 8,
-`gesture: Some(&swipe::GESTURE)`): let go past 130 px and the view slides out and gets the stock back key, else it
-slides back. `wp2apps firmware` points the literal the stock registers its gesture callbacks with at the stub's
-table; every other gesture goes to the stock's callbacks. A right flick from mid-screen still pops at once, as in the
-stock. Findings: docs/recon.md "Cinder: interactive back swipe"; e2e: tests/test_cinder_swipe_e2e.py.
+A screen opened by a tap slides in from the right over the one it leaves, which goes dark; back is the mirror. The
+crown's app list comes out of the dark as the face shrinks into it, and the other way round (header field `de`), and so do
+the stock's boxes over any screen (`boxes`): messages, calls, the charger.
+A right drag that starts at the left edge moves the screen with the finger (`gesture: Some(&swipe::GESTURE)`): let go
+past a third of the width, or flicked, it slides out and gets the stock back key, else it slides back. Every other
+gesture goes to the stock's callbacks. Needs `push`, `pop` (header version 22) and `post` together
+(`fw/wp2-stub/src/fx.rs`). Findings: docs/recon.md "Transitions on the composer"; e2e: tests/test_open_anim_e2e.py,
+tests/test_cinder_swipe_e2e.py.
 
 ## Stock app list
 
@@ -132,7 +135,7 @@ hides the stock icons not in `keep`.
 
 ### Hidden stock apps
 
-Cinder and Ember, stub 43 with the App Loader inside them (package version 5). A long press on a kept stock row or icon
+Cinder and Ember, stub 43 with the App Loader inside them (package version 5 or later). A long press on a kept stock row or icon
 opens the loader's sheet: "Hide" takes the app off the list and the grid. "Hidden apps", the last row of the stock
 Settings, says how many there are and lists them; a tap on one shows it again. Settings itself cannot be hidden. Only the
 list changes: the app's widget cards and pages stay, and nothing is deleted.
@@ -157,7 +160,7 @@ offers only the newest `patched` record, so FMC users are never offered Cinder),
 
 ## Ember
 
-A copy of Cinder (the same deleted stock apps, app rows, back swipe, open animation, page dots) with figOS's look on
+A copy of Cinder (the same deleted stock apps, app rows, back swipe, slides, page dots) with figOS's look on
 the stock LVGL, without figOS's own renderer. Three hooks of header version 19, one of 20 and one of 21:
 
 - `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
