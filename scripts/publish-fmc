@@ -21,7 +21,7 @@
 Env: FMC_PUBLISHER_EMAIL, FMC_PUBLISHER_PASSWORD (a `publishers` account), FMC_URL (default prod),
 FMC_DESCRIPTION (markdown; empty keeps the live record's), FMC_NOTES (markdown; empty: generated), GITHUB_SHA,
 FMC_AUTO (a push to main: nothing new to release, no STUB_VERSION above the live one, the live loader or no commits
-since the live tag, prints nothing and exits 0 instead of refusing).
+since the live tag, prints nothing and exits 0 instead of refusing; so does a draft with a newer stub, a branch's).
 Watch 3 Pro: FMC_LIVE_PATCHED_WP3, FMC_LIVE_LOADER_WP3, the ids of its two live records (created once in the FMC
 admin UI, with a version such as 1.0.1.77-wp3.0 and stub 0); without them a wp3 draft is refused.
 Cinder: FMC_LIVE_PATCHED_CINDER, its live record (kind `custom`, so FMC Companion, which offers the newest `patched`
@@ -197,6 +197,9 @@ def draft(what, path, model="wp2"):
         else:
             stub = stub_version()
             new(stub > live["stub"], f"STUB_VERSION {stub} is not above the live record's stub {live['stub']}")
+            # a push doesn't take away a branch's draft that waits for its watch test
+            new(not os.environ.get("FMC_AUTO") or not old or stub >= old["stub"],
+                f"the draft {old and old['id']} has a newer stub than {stub}")
         board = data[0x60:0x60 + 28].split(b"\0")[0].decode(errors="replace")
         need(board == BOARD[model], f"the image is for board {board!r}, not {BOARD[model]}")
         verify = subprocess.run(["uv", "run", "--locked", "fwkit", "verify", path], cwd=ROOT, capture_output=True, text=True)
@@ -215,14 +218,16 @@ def draft(what, path, model="wp2"):
         new(not live["image"] or crc != int.from_bytes(file_of(live, token)[0x30:0x34], "little"),
             "the live App Loader is this same build")
         version = f"{datetime.date.today()}-{sha7}"
-    notes = os.environ.get("FMC_NOTES") or notes_since(kind, tag_of(live, model), model)
+    # before a firmware's first release there is no tag to count from: its draft's texts stay
+    first = old if kind == "patched" and not live["stub"] else None
+    notes = os.environ.get("FMC_NOTES") or (first and first["changelog"][0]["notes"]) or notes_since(kind, tag_of(live, model), model)
     new(notes, f"no release notes: no commits under {' '.join(PATHS[model][kind])} since {tag_of(live, model)}; "
                "set FMC_NOTES")
     print(f"release notes:\n{notes}", file=sys.stderr)
     rec = call("PATCH" if old else "POST", f"{RECORDS}/{old['id']}" if old else RECORDS, token, {
         "changelog": json.dumps(changelog(base if kind == "patched" else live, version, stub, notes), ensure_ascii=False),
         "name": f"{live['name']} (draft {sha7})", "summary": live["summary"],
-        "description": os.environ.get("FMC_DESCRIPTION") or live["description"],
+        "description": os.environ.get("FMC_DESCRIPTION") or (first or live)["description"],
         "version": version, "device": live["device"], "author": live["author"], "source": SOURCE[kind],
         "kind": live["kind"], "base": live["base"], "stub": stub, "published": "false", "tested": "emulator",
     }, (Path(path).name, data))

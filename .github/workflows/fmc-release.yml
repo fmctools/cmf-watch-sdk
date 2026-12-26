@@ -10,9 +10,8 @@
 # FMC_LIVE_PATCHED_WP3 / FMC_LIVE_LOADER_WP3, see scripts/publish-fmc) and its own tags (wp3-stub-vN, wp3-loader-...).
 # cinder: the Cinder firmware (firmwares/cinder) for the Watch Pro 2, firmware only (it takes the wp2 App Loader); its
 # record (kind custom) is FMC_LIVE_PATCHED_CINDER, its tags cinder-stub-vN.
-# ember: the Ember firmware (firmwares/ember), the same way: FMC_LIVE_PATCHED_EMBER, ember-stub-vN. By hand only:
-# neither `all` nor a push drafts it. ember-wp3: the same firmware for the Watch 3 Pro (it takes the wp3 App Loader):
-# FMC_LIVE_PATCHED_EMBER_WP3, ember-wp3-stub-vN.
+# ember: the Ember firmware (firmwares/ember), the same way: FMC_LIVE_PATCHED_EMBER, ember-stub-vN. ember-wp3: the same
+# firmware for the Watch 3 Pro (it takes the wp3 App Loader): FMC_LIVE_PATCHED_EMBER_WP3, ember-wp3-stub-vN.
 # figOS is released by the fmctools/figOS repository's own workflow (its .github/workflows/fmc-release.yml), with
 # this repository's scripts/publish-fmc from its submodule.
 name: FMC release
@@ -110,13 +109,11 @@ jobs:
             scripts/build-fw cinder --ota --version-code $((0x10000 + stub))  # with its own res_e: the App Loader
             mv target/cinder/fw-wp2.bin target/fw-cinder.bin
           fi
-          if [ "$MODEL" = ember ]; then
+          if [[ "$MODEL" =~ ^(ember|ember-wp3|all)$ ]]; then
             scripts/build-fw ember --ota --version-code $((0x10000 + stub))  # with its own res_e: the fonts
             mv target/ember/fw-wp2.bin target/fw-ember.bin
-          fi
-          if [ "$MODEL" = ember-wp3 ]; then
-            scripts/build-fw ember --ota --version-code $((0x10000 + stub))
-            mv target/ember/fw-wp3.bin target/fw-ember-wp3.bin
+            # not there without the 3 Pro stock image (model ember)
+            [ "$MODEL" = ember ] || mv target/ember/fw-wp3.bin target/fw-ember-wp3.bin
           fi
           if [ "$MODEL" = wp3 ] || [ "$MODEL" = both ] || [ "$MODEL" = all ]; then
             test -f target/app-wp3.bin  # build-fw skips it without the 3 Pro stock image
@@ -139,7 +136,7 @@ jobs:
         run: |
           FMC_DESCRIPTION=$(printf '%b' "$FMC_DESCRIPTION")
           FMC_NOTES=$(printf '%b' "$FMC_NOTES")
-          case $MODEL in both) models="wp2 wp3";; all) models="wp2 wp3 cinder";; *) models=$MODEL;; esac
+          case $MODEL in both) models="wp2 wp3";; all) models="wp2 wp3 cinder ember ember-wp3";; *) models=$MODEL;; esac
           has() { [[ " $models " == *" $1 "* ]]; }
           # the Watch 3 Pro records must exist before anything is uploaded (with `both`, a refusal after the wp2
           # drafts would leave those on FMC)
@@ -151,9 +148,6 @@ jobs:
               var=FMC_LIVE_PATCHED_${m^^}; var=${var//-/_}
               if [ -z "${!var}" ]; then
                 echo "refused: set the repository variable $var (scripts/publish-fmc)" >&2; exit 1
-              fi
-              if [ -z "$FMC_NOTES" ] && [ -z "$(git tag --list "$m-stub-*")" ]; then
-                echo "refused: the first $m release needs the notes input" >&2; exit 1
               fi
             fi
           done
