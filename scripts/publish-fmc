@@ -67,7 +67,7 @@ PATHS = {"wp2": {"patched": ["fw/wp2-stub", "fw/wp2-core", "firmwares/fmc/wp2-st
                  "loader": ["fw/wp2-loader", "fw/wp2-core"]},
          "wp3": {"patched": ["firmwares/fmc/wp3-stub", "fw/wp2-core", "firmwares/fmc/firmware.toml"],
                  "loader": ["fw/wp2-loader", "fw/wp2-core"]},
-         "cinder": {"patched": ["fw/wp2-stub", "fw/wp2-core", "firmwares/cinder/wp2-stub", "firmwares/cinder/firmware.toml"]},
+         "cinder": {"patched": ["fw/wp2-stub", "fw/wp2-core", "fw/wp2-loader", "firmwares/cinder/wp2-stub", "firmwares/cinder/firmware.toml"]},
          "ember": {"patched": ["fw/wp2-stub", "fw/wp2-core", "fw/wp2-loader", "firmwares/ember/wp2-stub", "firmwares/ember/firmware.toml",
                               "fw/fonts"]},
          "figos": {"patched": ["."]}}  # every commit of the figOS checkout (FMC_SOURCE)

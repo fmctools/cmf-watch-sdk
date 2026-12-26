@@ -75,15 +75,17 @@ repository's `Cargo.toml`, so `firmwares/*/wp2-stub` and `firmwares/*/wp3-stub` 
 
 ## Deleted stock apps (Cinder)
 
+See [Cinder storage](cinder-storage.md) for partition sizes, QEMU results and rollback limits.
+
 Cinder hides the stock rows outside `KEEP` and deletes those apps: `drop_views` gives every view of a deleted app the
 stub's `gone_view` proc (header version 7, `view::wp2_gone_view`), which pops the view again at once whatever opened
 it (a launch function, a popup, a shortcut); `keep_widgets` clears the registry slots of their widgets; and the
 stub's `cards_read` (`card::wp2_cards_read`) drops those widgets and the view cards of deleted views as the pager
-reads the card list, so no placeholder and no dead page shows. `empty_res_e` ships res_e as an empty SDFS (the release workflow: `ota-image --empty-res-e`): the OTA image
-is 18 MB instead of 57 MB and the watch overwrites the 59 MB of Exercise videos. res_e goes out as version 6 and Cinder's app.bin expects 6: app.bin checks each resource partition's version against its own table at boot, and the installer writes only a file whose version differs from the running app's table (docs/recon.md). The code of the deleted apps stays in
+reads the card list, so no placeholder and no dead page shows. `res_e` ships res_e with only the App Loader in it (below): the OTA image
+is 18 MB instead of 57 MB and the watch overwrites the 59 MB of Exercise videos. res_e goes out with a version made from its content (`firmware.res_e_version`) and Cinder's app.bin expects the same: app.bin checks each resource partition's version against its own table at boot, and the installer writes only a file whose version differs from the running app's table (docs/recon.md). The code of the deleted apps stays in
 `app.bin`, unreachable. Findings: docs/recon.md "Cinder: deleted stock apps".
 
-`nand2 = true` (Ember) turns the rest of res_e into `/NAND2:`, a 48 MiB FAT volume for the apps, with nothing to do for
+`nand2 = true` (Ember, Cinder) turns the rest of res_e into `/NAND2:`, a 48 MiB FAT volume for the apps, with nothing to do for
 the user: FatFs volume 3 is named `NAND2`, and the stub (37, `nand2.rs`) mounts it at the face's first load, makes the
 FAT when there is none, and moves every app slot's file (`<slot>.pkg`, `.dat`, `.wgt`, `.psh`, `.own`, `<slot>_<name>`)
 from `/NAND:/wp2apps` to `/NAND2:/wp2apps`. From then on installs, data and widgets live there (`layout::apps_dir`,
@@ -92,7 +94,7 @@ goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
 An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
 the stub puts it in place of an installed one with a lower package version, or of none. That version is 4: 2 came with
-the volume, 3 with the hour format, 4 with stub 41's slides (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+the volume, 3 with the hour format, 4 with stub 42's slides (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
 
 Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`
@@ -101,7 +103,7 @@ Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a l
 `wp2apps volume` tells the state: `none` (no volume in this firmware), `mounted`, `blocked` (res_e's SDFS reaches past
 the volume's start at 16 MiB, the stock's or FMC's videos: never touched), `blank` (it would not mount) or `pending` (a
 copy failed, the next boot goes on). Flashing the stock or FMC writes the videos over the volume: the apps on it are
-gone, and the next Ember makes a new, empty one. Findings: docs/recon.md "res_e as a second FAT volume"; e2e:
+gone, and the next Ember or Cinder makes a new, empty one. Findings: docs/recon.md "res_e as a second FAT volume"; e2e:
 tests/test_nand2_e2e.py.
 
 ## Screens slide (Cinder, Ember)

@@ -1327,18 +1327,18 @@ emulator: `GETVERSION:1.0.1.77-fmc`). Emulator (virtual BLE only): both models s
 
 ## Cinder: deleted stock apps
 
-Cinder (firmwares/cinder) hides the stock app list rows outside `KEEP` (2 Heart Rate, 5 Activity, 12 Music,
-23 Find My Phone, 24 Settings) and deletes those apps: their views, their widgets and the Exercise videos. Static work on the stock
-1.0.0.73 `app.bin` (capstone), checked in the emulator (`tests/test_cinder_delete_e2e.py`). The code of the deleted
-apps stays in `app.bin`; nothing can reach it.
+Cinder (firmwares/cinder) hides the stock app list rows outside `KEEP` (2 Heart Rate, 3 Blood Oxygen,
+4 Active Score, 5 Activity, 6 Sleep, 7 Stress, 12 Music, 23 Find My Phone, 24 Settings) and deletes those apps: their
+views, their widgets and the Exercise videos. Static work on the stock 1.0.0.73 `app.bin` (capstone), checked in the
+emulator (`tests/test_cinder_delete_e2e.py`). The code of the deleted apps stays in `app.bin`; nothing can reach it.
 
 | Item | Finding | Confidence |
 |---|---|---|
-| Row targets | `0x101EAF40` `{icon, label, target}`: a target ≤ `0xF4` is a view id, above it a launch function. Functions: row 1 opens `0x6D`/`0x6E` (Exercise records), 2 `0x101D7EF8(…, 0xB2)` app_heart, 4 `(…, 0xE8)` vitality data, 5 `(…, 0x79)` activity, 6 `(…, 0xE9)` sleep data, 7 `OPEN_VIEW(0x9B)` stress, 8 `0xDA`/`0xD9` cycles, 9 `0xEB` world clock connect, 14 `(…, 0x5A)` weather. `drop_views` in firmware.toml names every view of rows 0, 1, 3, 4, 6–11, 13–21 (63 views) | high (static) |
+| Row targets | `0x101EAF40` `{icon, label, target}`: a target ≤ `0xF4` is a view id, above it a launch function. Functions: row 1 opens `0x6D`/`0x6E` (Exercise records), 2 `0x101D7EF8(…, 0xB2)` app_heart, 4 `(…, 0xE8)` vitality data, 5 `(…, 0x79)` activity, 6 `(…, 0xE9)` sleep data, 7 `OPEN_VIEW(0x9B)` stress, 8 `0xDA`/`0xD9` cycles, 9 `0xEB` world clock connect, 14 `(…, 0x5A)` weather. `drop_views` in firmware.toml names every view of rows 0, 1, 8–11, 13–21 (49 views) | high (static) |
 | Missing view entry | with the entry taken out of the table, `OPEN_VIEW` refuses cleanly (`view(106) entry not registered`, returns −1), but the launch function `0x101D7EF8` (rows, widget taps) jumps the stack to the missing id (`jump 16 -> 233`): the face loses focus and touch does nothing until the crown resets to the clock. So the entries stay | high (emulator) |
 | `gone_view` (stub header 6) | a dropped entry keeps its id and name, its proc becomes the stub's `view::wp2_gone_view` (desc 0): at PRELOAD it starts a one-shot `lv_timer` on the stock pop `0x101897FD` and returns 0. Both paths come back where they started within a tick: `jump 16 -> 106`, `jump 106 -> 16`; `jump 16 -> 233`, `jump 233 -> 16` (launch function called on `ui_service`) | high (emulator) |
 | Other openers | a scan for `movs r0/r1, #id` before `OPEN_VIEW`/jump/`0x101D7EF8` finds the jumps to dropped ids (`0x45`, `0xD9`, `0xDE`) only inside dropped views' own code; `OPEN_VIEW(0xCD)` at `0x1005DCB0` is the launcher's side-key shortcut (Calculator); `OPEN_VIEW(0x6A)` at `0x1006C926` opens the Exercise list from outside. 22 call sites load the id another way (tables, presenters): `gone_view` covers them as well | medium (static) |
-| Widgets | `wgt_reg` slots of deleted apps (`keep_widgets` leaves `0x00`, `0x01`–`0x18` and `0x5D` activity, `0x19`–`0x1E` heart rate, `0x44`–`0x47`, `0x5C` music) are cleared. A card then draws a red placeholder with the id for each (`wgt_reg not found, wgt_id:46`), so the list itself is pruned: the stub replaces CardList's read of property 0x2F (`bl 0x100E096C` at `0x1009B7F8`) with `card::wp2_cards_read`, which drops widgets whose slot is empty and view cards whose view is missing or has `gone_view` (`wp2_core::cards::prune`), then empty cards. The emulator's default list (`93,97 | 25,46,35 | 92,4,90/2 | 72,81,83`) becomes activity alone, heart rate alone, the music and steps tiles (`CardList: 208 209 210`) | high (emulator) |
+| Widgets | `wgt_reg` slots of deleted apps (`keep_widgets` leaves `0x00`, `0x01`–`0x18` and `0x5D` activity, `0x19`–`0x1E` heart rate, `0x1F`–`0x24` blood oxygen, `0x25`–`0x2A` stress, `0x2B`–`0x30` sleep, `0x5E` active score, `0x44`–`0x47`, `0x5C` music) are cleared. A card then draws a red placeholder with the id for each (`wgt_reg not found, wgt_id:46`), so the list itself is pruned: the stub replaces CardList's read of property 0x2F (`bl 0x100E096C` at `0x1009B7F8`) with `card::wp2_cards_read`, which drops widgets whose slot is empty and view cards whose view is missing or has `gone_view` (`wp2_core::cards::prune`), then empty cards. The emulator's default list (`93,97 | 25,46,35 | 92,4,90/2 | 72,81,83`) becomes activity alone, heart rate with sleep and blood oxygen, the music and steps tiles (`CardList: 208 209 210`) | high (emulator) |
 | Widget tap actions | ids 1–24 activity views, 25–30 app_heart (`0x101D7EF8`), 31–36 SpO2 `0x73`, 37–42 stress `0x9B`, 43–48 sleep `0xE9`, 49–53 and 97–98 weather `0x5A`, 54–58 timer `0x63`, 59–62 breathing `0x8C`, 63, 65–67 stopwatch `0x1C`, 68–71 no action, 72–86 phone call views, 87–91 Exercise `0x6B`, 92 music `0x90`, 93 activity `0x79`, 94 vitality `0xE8`, 95–96 cycles `0xDA` | high (static) |
 | `/NAND:E` | the only path on it is `"/NAND:E/%d.ajs"` (`0x10218005`), read from three places between `sport_prepartion_view`'s desc and `sport_prompt_sel_view`'s (Exercise preparation, a dropped view); the other `"/NAND:E"` reference is the mount table (`0x101DF778`) | high (static) |
 | Empty res_e | `ota-image --empty-res-e` (firmware.toml `empty_res_e`): res_e is a 64-byte SDFS with no files, byte for byte the empty SDFS the stock fixture NAND holds at `0x5BE9000` (`"sdfs.bin"`, count 0, size `0x40`). ota.xml: `file_size` the stored bytes, `orig_size` 64, `checksum` CRC32 of the raw bytes (as the stock: `0xA8749CF2` is the CRC of the unpacked res_e), `version` 5 → 6. The image is 17.7 MB instead of 56.9 MB; `fwkit verify` ok | high (static) |
@@ -1352,8 +1352,7 @@ Background features of the deleted apps (static, recon only): their popups are m
 `drink_water_ability`, set over BLE with `linkFlag`); auto workout detection has its own switch (property read
 `sport_detection_sw`, Settings `sport_detection_switch_view`). A popup's button that opens a deleted app now lands on
 `gone_view` and comes back; the popup itself still shows. The sleep and activity algorithms (`algo_sedentary_*`,
-`algo_sleep_*`) keep running from the sensors; nothing on the watch shows their data any more. Turning these off
-needs their settings written (not done).
+`algo_sleep_*`) keep running from the sensors; the Activity, Sleep and Active Score apps show their data.
 
 Space (recon only): the OTA writes only partitions the watch's own table has (`cannt found part entry for file_id`,
 `file size > part max file size`); the table (NOR `0x1010…`: res_e 64 MB NAND at `0x2480000`, udisk 10 MB the
@@ -1365,7 +1364,7 @@ a brick risk if it goes wrong. A safer use of the freed area: res_e stays read-o
 ## res_e as a second FAT volume
 
 Static (Ghidra, capstone) on WP2 `1.0.0.73` and WP3 `1.0.1.77`, then the WP2 emulator (2026-12-21). Built as
-`/NAND2:` in Ember: `firmware.patch(nand2=True)`, stub `nand2.rs`, `wp2apps volume`; e2e `tests/test_nand2_e2e.py`.
+`/NAND2:` in Ember and Cinder: `firmware.patch(nand2=True)`, stub `nand2.rs`, `wp2apps volume`; e2e `tests/test_nand2_e2e.py`.
 No partition-table change: the FAT lives in res_e's own 64 MB, past the SDFS res_e still carries.
 
 | Item | Finding | Confidence |
@@ -1383,7 +1382,7 @@ No partition-table change: the FAT lives in res_e's own 64 MB, past the SDFS res
 | Watchdog | the stock's, about 11 s, trips when ui_service is stuck: `watchdog_clear` `0x10105210` (device `*0x38024A04`, api `+0xC`; called from 10 stock places). The move calls it before every 4 KiB | high (static) |
 | Apps on `/NAND2:` | stub 37: `boot` moves every app slot's file (`name_slot(name[0])`, then `.` or `_`) from `/NAND:/wp2apps` to `/NAND2:/wp2apps` (copy, then unlink, a batch per directory pass; `fs_opendir/readdir/closedir` `0x10107D08/0x10107E08/0x10107AE8`), then the App Loader from `/NAND:E/L.pkg` over an older one. `StubRam::volume` is `mounted` only when no file is left; `layout::apps_dir` (stub, loader through `wp2_apps_nand2`) builds every app slot's path from it | high (emulator e2e, also with resets in the move) |
 | Disk cache | under FatFs's diskio (`0x101251CC` read, `0x101252A0` write, worker thread `0x10124F1C`) sits one write-back cache of 4 sectors for all disks: `0x3802A694` `+0x24` flags (1 valid, 4 dirty), `+0x28` sector, `+0x2C` disk_info, `+0x30` disk name, `+0x34` data. A hit compares the disk, but the worker writes a dirty page it replaces to the disk **of the new request** (`0x1012504A` `vmov r0, s16`), at the old page's sector. Harmless with the stock's one disk; with two, `/NAND2:` data lands in `/NAND:` (faces, settings) and is missing in `/NAND2:` as soon as the two take turns. `firmware.NAND2_CACHE` loads the page's own name instead (`ldr.w r0, [r7, #0x30]`). Traced with gdb on `disk_access_write`; e2e `test_reads_between_writes`. Until 2026-12-24 this was taken for a loss in the spinand layer. The Watch 3 Pro's stock has two disks too, not looked at | high (static + emulator) |
-| Risks (watch) | an OTA with another res_e version rewrites res_e from its start: one bigger than 16 MiB (stock, FMC: 57 MB) destroys the FAT; back on Ember the boot makes an empty one. Real NAND wear, bad blocks and power loss during FAT writes are not tested; whether a factory reset clears the volume is unknown | medium |
+| Risks (watch) | an OTA with another res_e version rewrites res_e from its start: one bigger than 16 MiB (stock, FMC: 57 MB) destroys the FAT; back on Ember or Cinder the boot makes an empty one. Real NAND wear, bad blocks and power loss during FAT writes are not tested; whether a factory reset clears the volume is unknown | medium |
 
 ## Cinder: interactive back swipe
 
@@ -1409,7 +1408,7 @@ emulator (`tests/test_cinder_swipe_e2e.py`).
 
 ## Back swipe: the previous screen underneath (stub 18, loader)
 
-Cinder and Ember since stub 41: "Transitions on the composer".
+Cinder and Ember since stub 42: "Transitions on the composer".
 
 Ghidra on the view manager (`0x1018B5xx…0x1018C698`), the view stack (`0x101891F8` jump, `0x101897FC` pop),
 `view_cache_init2` `0x1018A4E1`/`view_cache_deinit` `0x1018A6F1` and the `ui_view_*` message wrappers
@@ -1433,7 +1432,7 @@ Ghidra on the view manager (`0x1018B5xx…0x1018C698`), the view stack (`0x10189
 
 ## Open animation (stub 19, loader)
 
-Cinder and Ember since stub 41: "Transitions on the composer" (`open.rs` is gone).
+Cinder and Ember since stub 42: "Transitions on the composer" (`open.rs` is gone).
 
 Ghidra on the view stack's push `0x101898BC`, its helper `0x10189398` (push / replace top), the jump `0x101891F8`,
 pop `0x101897FC`, jump-to `0x101896B8` and reset `0x101895A0` with their callers; the `ui_service` view commands;
@@ -1455,7 +1454,7 @@ is deleted.
 | Cinder list → view 240 | the stub's slide waits for `StubRam.open_ready`, which the loader sets once its first screen is up (the app's first frame, or the menu, the sheet or an error); the app's frame is in the view before it moves | high (emulator) |
 | Not checked | a real watch: two live views for the 200 ms (memory, the corner copy per step), the screen going off mid-slide (the slide is timed, so it lands at its end on the next tick; not run), stock views whose presenter fills in later than 48 ms (they slide in with what they had) | — |
 
-## Transitions on the composer (stub 41, Cinder and Ember)
+## Transitions on the composer (stub 42, Cinder and Ember)
 
 Disassembly of the view stack (`0x101891F8` jump, `0x10189398` push, `0x101897FC` pop, `0x101895A0` reset), the view
 manager's post `0x1018CDF4` and the composer; the Actions SDK's `lvgl_input_dev.c`, `gesture.c`; emulator traces of each post

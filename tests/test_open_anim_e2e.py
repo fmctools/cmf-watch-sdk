@@ -1,6 +1,6 @@
 """Screens slide in and out (docs/recon.md "Transitions on the composer"): a new screen comes in from the right, cut to
 its circle, while the old one moves a quarter of the width to the left under it; back is the mirror.
-Cinder, Ember (fw/wp2-stub/src/fx.rs, stub 41): a tap that pushes a view, the button's app list, the loader's view (which
+Cinder, Ember (fw/wp2-stub/src/fx.rs, stub 42): a tap that pushes a view, the button's app list, the loader's view (which
 waits for the app's first screen); a push that is neither (gdb's OPEN_VIEW, the incoming-call box) stays instant.
 FMC: an app opened from the Custom Apps menu slides in over the menu (fw/wp2-loader/src/swipe.rs open).
 StubRam open_ms stretches the slide so frames in its middle can be caught. Frames go to runs/open/; the composer's
@@ -19,7 +19,7 @@ from wp2apps import firmware, paths
 
 OUT = paths.ROOT / "runs" / "open"
 R = harness.STUB_RAM
-STATE, OPENS, OPEN_MS = R + 0xD58 + 0x2A, R + 0xC20, R + 0xC24  # StubRam fx.phase (stub 41), opens, open_ms
+STATE, OPENS, OPEN_MS = R + 0xD58 + 0x2A, R + 0xC20, R + 0xC24  # StubRam fx.phase (stub 42), opens, open_ms
 BACKS = R + 0xC00  # StubRam swipe_backs (stub 17)
 LIST, SETTINGS, APP_VIEW, LOADER, CLOCK = harness.APPLIST_VIEW, 0x44, 0xA0, 0xF0, 0x10
 SETTINGS_Y = 338  # the list scrolled to its end: Heart Rate, Music, Find My Phone, Settings

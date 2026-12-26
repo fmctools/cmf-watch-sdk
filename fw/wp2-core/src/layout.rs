@@ -84,10 +84,11 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 38 = BEGIN into the loader or the app of a face or page in view is no longer BUSY: the stock's upgrade screen covers
 //      it until the install ends (fw/wp2-stub/src/update.rs); the Watch 3 Pro stub is unchanged
 // 39 = both: 37 was Ember's alone, 38 every other firmware's without `volume`
-// 40 is left to an open change (the stock health apps)
-// 41 = Cinder, Ember: screens slide in and out on the composer (fw/wp2-stub/src/fx.rs, StubRam::fx), with a copy of the
+// 40 = Cinder and Ember: Blood Oxygen, Active Score, Sleep and Stress are back
+// 41 is left to an open change (Ember on the Watch 3 Pro)
+// 42 = Cinder, Ember: screens slide in and out on the composer (fw/wp2-stub/src/fx.rs, StubRam::fx), with a copy of the
 //      screen they leave; stub header version 22
-pub const STUB_VERSION: u32 = 41;
+pub const STUB_VERSION: u32 = 42;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {
@@ -121,7 +122,7 @@ pub const E_NOMEM: i32 = -12;
 
 // /NAND:A..K are read-only mounts; /NAND: is the writable FAT (docs/recon.md)
 pub const DIR: &[u8] = b"/NAND:/wp2apps\0";
-// the app slots' files on Ember once /NAND2: is mounted; the loader, shell and settings stay in DIR
+// the app slots' files on Ember and Cinder once /NAND2: is mounted; the loader, shell and settings stay in DIR
 pub const DIR2: &[u8] = b"/NAND2:/wp2apps\0";
 /// StubRam::volume: /NAND2: is mounted and no app slot's file is left on /NAND:
 pub const VOLUME_MOUNTED: u8 = 2;
@@ -374,7 +375,7 @@ pub struct StubRam {
     pub volume: u8,
     // stub 38 (fw/wp2-stub/src/update.rs): the upgrade screen is up; millis() | 1 of the host's last frame, 0 = closed
     pub update_at: u32,
-    // stub 41: screen transitions (fw/wp2-stub/src/fx.rs, Cinder and Ember); the loader reads fx.api. They replaced
+    // stub 42: screen transitions (fw/wp2-stub/src/fx.rs, Cinder and Ember); the loader reads fx.api. They replaced
     // stub 17's and 19's: of the swipe_* and open_* fields only swipe_*, open_ready, opens and open_ms are still used
     pub fx: crate::fx::Fx,
     // the finger of swipe.rs: px/s, when it was read, the stock's input_dev_t it is read from
@@ -461,8 +462,8 @@ mod tests {
         assert_eq!(offset_of!(StubRam, update_at), 0xD54);
         // the loaders since stub 37 read it here
         assert_eq!(offset_of!(StubRam, volume), 0xD50);
-        assert_eq!([36, 37, 38, 39].map(has_volume), [false, true, false, true]);
-        // stub 41, fx.api is read by the loader, fx.phase by tests/test_open_anim_e2e.py
+        assert_eq!([36, 37, 38, 39, 40].map(has_volume), [false, true, false, true, true]);
+        // stub 42, fx.api is read by the loader, fx.phase by tests/test_open_anim_e2e.py
         assert_eq!(offset_of!(StubRam, fx), 0xD58);
         assert_eq!(offset_of!(crate::fx::Fx, phase), 0x2A);
         assert!(size_of::<StubRam>() <= 0xE00);
