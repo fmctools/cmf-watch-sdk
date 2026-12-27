@@ -1,6 +1,6 @@
 """Alarms and notifications for apps (stub 28, docs/abi-1.4.md "Alarms") with the timer example: a one-minute timer
 rings from a dark watch face, while it is open itself, and over another app (which stays; a notification names the
-timer). Needs target/app-wp2.bin (scripts/build-fw), target/{timer,hello}.wp2app (scripts/build-app). Frames go to
+timer and the watch buzzes until it is closed), and after a reboot. Needs target/app-wp2.bin (scripts/build-fw), target/{timer,hello}.wp2app (scripts/build-app). Frames go to
 runs/alarm/."""
 import asyncio
 import re
@@ -21,6 +21,9 @@ POPUP = 0x3800FAF4  # u8 flags, u16 ids at +2 / +4 (docs/recon.md, set_popup_msg
 FACE = 0x10
 ALARM_IRQ = 0x101212F9  # the alarm8hz driver's callback (docs/recon.md, "Period tasks")
 ALARM_DEV = 0x100E5DDC  # literal: where period_task keeps the driver
+KEPT = b"/NAND:/wp2apps/alarm.cfg"
+UTC_NOW = 0x100C148D
+DND = 0x380077F8 + 0xEC  # all day
 ROW = lambda i: 180 + 128 * i
 
 
@@ -92,7 +95,7 @@ class AlarmTest(unittest.TestCase):
                 self.assertEqual(self.alarms(emu), ([0], 0), "it rang before the screen was off")
                 self.interrupt(emu)
                 self.wait_ring(emu, lambda: self.running(emu) == 0)
-                self.assertIn("display blanking off", emu.uart()[mark:], "the screen stayed dark")
+                self.wait_ring(emu, lambda: "display blanking off" in emu.uart()[mark:])
                 self.assertEqual(harness.focused(emu), 0xF0)
                 self.assert_rings_and_stops(emu, "dark")
             test_back_e2e.ScreenOffTest.blank_and_wake(emu, port, during=dark)
@@ -138,13 +141,56 @@ class AlarmTest(unittest.TestCase):
             save_png(OUT / "other.png", *emu.frame())
             self.assertEqual(self.running(emu), 1, "the alarm closed the running app")
             self.assertEqual(self.alarms(emu), ([], 1), "the timer still has to get it")
+            mark = len(emu.motor())
+            emu.sleep(6)
+            self.assertGreater(len(emu.motor()) - mark, 6, "it does not keep buzzing")
             harness.close_popup(emu)
             emu.sleep(1)
+            mark = len(emu.motor())
+            emu.sleep(3)
+            self.assertEqual(len(emu.motor()), mark, "still buzzing")
             self.assertEqual(self.running(emu), 1)
             emu.send("c 1", "c 0", pause=2)
-            self.assertEqual(self.running(emu), 0xFF, "a told alarm opened the timer by itself")
-            emu.send(f"t 1 200 {ROW(0)}", f"t 0 200 {ROW(0)}", pause=2)
-            self.assert_rings_and_stops(emu, "opened")
+            self.wait_ring(emu, lambda: self.alarms(emu) == ([], 0))
+            emu.sleep(1)
+            save_png(OUT / "told.png", *emu.frame())
+            self.assertEqual(self.running(emu), 0, "the timer did not get its alarm")
+            self.assertEqual(len(emu.motor()), mark, "it rang a second time")
+            self.assertEqual(harness.read_file(emu, KEPT, 4), bytes(4))
+            self.assertNotIn("FATAL", emu.uart().upper())
+
+    def test_do_not_disturb_over_another_app(self):
+        with harness.installed(["loader", "timer", "hello"], name="alarm-dnd") as (emu, _):
+            self.start_timer(emu)
+            emu.send("c 1", "c 0", pause=2)
+            emu.send(f"t 1 200 {ROW(1)}", f"t 0 200 {ROW(1)}", pause=2)
+            emu.poke(DND, struct.pack("<I", 1))
+            mark = len(emu.motor())
+            self.interrupt(emu)
+            emu.sleep(8)
+            save_png(OUT / "dnd.png", *emu.frame())
+            print("popup under do-not-disturb", emu.peek(POPUP, 1)[0] & 3)
+            self.assertGreater(len(emu.motor()) - mark, 6, "silent")
+
+    def test_a_reboot_keeps_it(self):
+        """Two reboots: one before the timer is due, one after it was (the time in the file is moved to the past)."""
+        with harness.installed(["loader", "timer"], name="alarm-reboot") as (emu, port):
+            self.start_timer(emu)
+            at = struct.unpack("<I", harness.read_file(emu, KEPT, 4))[0]
+            self.assertAlmostEqual(at, emu.call(UTC_NOW) + 55, delta=10)
+            harness.write_file(emu, KEPT, 0, struct.pack("<I", at + 3600))
+            harness.reboot(emu, port)
+            harness.ready(emu)
+            self.assertEqual(self.alarms(emu), ([0], 0), "the reboot lost the alarm")
+            harness.write_file(emu, KEPT, 0, struct.pack("<I", at - 3600))
+            harness.reboot(emu, port)
+            harness.ready(emu)
+            self.assertEqual(harness.read_file(emu, KEPT, 4), bytes(4), "a missed alarm gets one chance")
+            if self.running(emu) != 0:
+                self.assertEqual(self.alarms(emu)[0], [0], "the missed alarm is gone")
+                self.interrupt(emu)
+            self.wait_ring(emu, lambda: self.running(emu) == 0)
+            self.assert_rings_and_stops(emu, "missed-in-a-reboot")
 
 
 if __name__ == "__main__":

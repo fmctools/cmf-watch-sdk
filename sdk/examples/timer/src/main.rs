@@ -22,8 +22,8 @@ struct Ui {
     page: Option<Obj>,
 }
 
-/// The running timer, kept in the app's data: the alarm itself does not survive a reboot, so it is set again when the
-/// app is opened.
+/// The running timer, kept in the app's data for the countdown, and because a stub before 45 loses the alarm at a reboot:
+/// it is set again when the app is opened.
 #[derive(Clone, Copy)]
 struct Run {
     minutes: u8,
@@ -178,13 +178,20 @@ fn run(api: &Api, ui: &mut Ui) -> Result<i32, LvError> {
                 PAUSE => paused = true,
                 RESUME => paused = false,
                 ALARM => {
-                    ui.ring()?;
-                    if ring(api) {
-                        api.notify("Timer", "Time is up");
+                    let told = e.x == 1; // it rang over another app already
+                    if !told {
+                        ui.ring()?;
+                        if ring(api) {
+                            api.notify("Timer", "Time is up");
+                        }
                     }
                     api.alarm(0); // one set again above, if the clock was moved meanwhile
                     api.save(&[]);
-                    return Ok(0);
+                    if !told {
+                        return Ok(0);
+                    }
+                    timer = None;
+                    continue 'screen;
                 }
                 LV if timer.is_some() && e.x as u16 == first.0 => {
                     api.alarm(0);

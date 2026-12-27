@@ -803,12 +803,16 @@ not yet on hardware, deep sleep above all. Stock side: `docs/recon.md`, "Period 
 - ALARM record `[0x23, 4, 0, 0, <delay ms, u32 LE>]`, alone in a batch, answered on the app thread. One alarm per slot,
   at most 24 days ahead; a new one replaces it, 0 drops it. `0`; `-1` too long; `-95` a stub before 28 or the Watch 3
   Pro; `-22` an older loader.
-- The stub keeps the time in RAM (`StubRam.alarms`), so it outlives the app and the loader but **not a reboot**: an app
-  that must not lose one saves the time with `save` and sets it again when it is opened (`timer` does).
+- The stub keeps the time in RAM (`StubRam.alarms`), so it outlives the app and the loader, and from stub 45 also in
+  `/NAND:/wp2apps/alarm.cfg` (24 × u32 UTC seconds, 0 = none), so it outlives a reboot too. One that was due while the
+  watch was off rings 20 s after the boot, once. Not after an empty battery, while the clock is not set. On an older
+  stub a reboot loses it: an app saves the time with `save` and sets it again when it is opened (`timer` does).
 - Due: the screen goes on for 5 s (longer: `keep_screen_on`). The app runs (in front, as the face or as the page shown):
   it gets `ALARM`. Nothing runs, or a page is behind the face: view `0xF0` opens with the app, `ALARM` is its first
-  event. Another app runs: it stays, a notification with the timer app's name covers it, and the app gets `ALARM` when it is
-  opened next. A paused app gets it after `RESUME`.
+  event. Another app runs: it stays, a notification with the timer app's name covers it. From loader 7 the watch buzzes until
+  that is closed, 30 s at most (10 s when do-not-disturb keeps the notification away). The app is opened with `ALARM` as
+  soon as the other one is gone (before stub 45 and loader 7: when the user opens it); its `x` is 1 then, the user was
+  told: set the next alarm, do not ring again. A paused app gets it after `RESUME`.
 - Deleting the app drops its alarm. Do-not-disturb does not hold an alarm back, as with the stock's.
 - NOTIFY record `[0x24, n, 0, 0, <title length>, <title>, <text>]`: title 1..=59 B, text up to 180 B, UTF-8. Goes into
   the stock's message list with the popup of a phone message (vibration unless do-not-disturb); it covers the app

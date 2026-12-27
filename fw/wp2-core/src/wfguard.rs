@@ -85,7 +85,7 @@ pub const WP2: Device = Device {
     fs_read: crate::stock::FS_READ,
     fs_write: crate::stock::FS_WRITE,
     fs_unlink: crate::stock::FS_UNLINK,
-    utc_now: 0x100C_148D,
+    utc_now: crate::stock::UTC_NOW,
     power_prepare: 0x1014_A8FD,
     save_all: 0x100C_6235,
     para_size: 0x80,
@@ -172,7 +172,7 @@ pub fn at_boot(flag: Option<Watch>, active: u32) -> Option<Watch> {
 }
 
 /// 2020-01-01: the clock was never set before it
-const CLOCK_SET: u32 = 1_577_836_800;
+pub(crate) const CLOCK_SET: u32 = 1_577_836_800;
 
 /// The flag was set at `set_at` and the watch booted at `now` (UTC seconds): the face ran for SURVIVED_MS in between.
 /// Never with a clock that was not set or went back.

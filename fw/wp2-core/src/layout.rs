@@ -98,7 +98,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 44 = Cinder, Ember: screens slide in and out on the composer (fw/wp2-stub/src/fx.rs, StubRam::fx), with a copy of the
 //      screen they leave; stub header version 22
 // 45 = Watch Pro 2: the phone sees the watch's real battery and that it charges (bat.rs, header version 23), and a
-//      pushed widget record shows on a card that is already laid out (card.rs `update`). Both watches: a restart later
+//      pushed widget record shows on a card that is already laid out (card.rs `update`), an app's alarm outlives a
+//      reboot and opens its app once another one that ran is gone (alarm.rs). Both watches: a restart later
 //      than SURVIVED_MS after the face came up does not count against it (wfguard.rs)
 pub const STUB_VERSION: u32 = 45;
 
@@ -402,6 +403,8 @@ pub struct StubRam {
     // since the connect
     pub last_bas_ps: u16,
     pub last_hfp_bat: u8,
+    // stub 45 (alarm.rs view_gone): a bit per slot whose due alarm opened its app a second time already
+    pub alarm_again: u32,
 }
 
 pub const NO_FACE: u8 = 0xFF;

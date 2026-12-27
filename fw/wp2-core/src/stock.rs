@@ -189,12 +189,20 @@ pub const SESSION_KEY: u32 = 0x3800_29A6;
 pub const AUTHKEY: u32 = 0x3804_8E08;
 // (struct rtc_time *): {u8 sec, min, hour, mday, mon 1..12, wday 0 = Sunday, u16 year, u16 ms}, local time
 pub const RTC_GET_TIME: u32 = 0x100C14B5;
+// () -> u32: UTC seconds (the RTC less the zone); goes on over a reset
+pub const UTC_NOW: u32 = 0x100C148D;
 // () -> i32: zone offset in seconds (signed bytes h, m at 0x2FFB449C)
 pub const TIME_ZONE: u32 = 0x100C1459;
 // power supply properties: capacity %, status (3 charging, 4 full), DC5V present; negative on error
 pub const POWER_CAPACITY: u32 = 0x101CE6FD;
 pub const POWER_STATUS: u32 = 0x101CE703;
 pub const POWER_DC5V: u32 = 0x101CE70F;
+// the motor's pattern table in RAM, 10 entries of 6 u16 {on, off, count, gap, total ms, 0}; the last is empty and used
+// by nobody but us. PROP_MOTOR = an index plays it, 0xFFF stops (docs/recon.md "Message popup")
+pub const MOTOR_PATTERNS: u32 = 0x3802_35B0;
+pub const MOTOR_OURS: u32 = 9;
+pub const PROP_MOTOR: u32 = 0x26;
+pub const MOTOR_STOP: u32 = 0xFFF;
 // per-id screen wake lock (stock views lock their own view id). The last unlock restarts the auto-sleep timeout
 // (sys_wake_unlock stores the time); AT SETWAKELOCK 0 also calls 0x100C1739, which blanks at once if it ran out.
 pub const WAKE_LOCK: u32 = 0x101B59A9;

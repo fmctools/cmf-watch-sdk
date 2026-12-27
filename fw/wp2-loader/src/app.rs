@@ -163,7 +163,7 @@ pub fn stop_app() {
     motor::reset();
 }
 
-fn overlay() -> bool {
+pub fn overlay() -> bool {
     let (flags, ids) = unsafe {
         let p = POPUP_FLAGS as *const u8;
         (p.read_volatile(), [(p.add(2) as *const u16).read_volatile(), (p.add(4) as *const u16).read_volatile()])
@@ -297,6 +297,10 @@ extern "C" fn next_event(ev: *mut Event, timeout_ms: u32) -> bool {
         if let Some(mut e) = QUEUE.pop() {
             if e.kind == BUTTON {
                 CONSUMED.store(true, Ordering::Release);
+            }
+            #[cfg(not(feature = "wp3"))]
+            if e.kind == wp2_core::events::ALARM {
+                crate::alarm::taken();
             }
             if e.kind == TOUCH_MOVE {
                 // the next move may queue again; one from before a lift is skipped: MOVE_AT may be the next touch's
