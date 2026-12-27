@@ -230,6 +230,17 @@ pub fn app_open(slot: u8) -> i32 {
     }
 }
 
+/// UI thread: the running app's chip on the watch face, None = none (the stub's ongoing.rs draws it).
+pub fn ongoing(ring: Option<wp2_core::ongoing::Ring>) -> i32 {
+    let ram = stub_ram();
+    if ram.version() < 46 || ram.ongoing == 0 {
+        return -95;
+    }
+    let (total, left, kind) = ring.map_or((0, 0, 0), |r| (r.total, r.left, r.kind));
+    let f: extern "C" fn(u8, u32, u32, u32) -> i32 = unsafe { core::mem::transmute(ram.ongoing as usize) };
+    f(ram.running_slot, total, left, kind.into())
+}
+
 enum Blob {
     Missing,
     Bad,

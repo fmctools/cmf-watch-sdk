@@ -61,13 +61,18 @@ pub static G32: [[u32; 2]; 96] = [
     [0x14204484, 0xf8001913], [0x12704572, 0x11110], [0xec045fa, 0xfb011f0c], [0xa7046b4, 0xf8032204], [0xec046f8, 0xfb011f0c], [0x14e047b2, 0x7010712],
 ];
 
-pub static ICON44_PX: [u8; 5808] = *include_bytes!("icon44.a4");
-pub static ICON44: [[u32; 2]; 7] = [
+pub static ICON44_PX: [u8; 7744] = *include_bytes!("icon44.a4");
+pub static ICON44: [[u32; 2]; 9] = [
     [0, 0], [0x2c000000, 0x2c2c], [0x2c0003c8, 0x2c2c], [0x2c000790, 0x2c2c], [0x2c000b58, 0x2c2c], [0x2c000f20, 0x2c2c],
-    [0x2c0012e8, 0x2c2c],
+    [0x2c0012e8, 0x2c2c], [0x2c0016b0, 0x2c2c], [0x2c001a78, 0x2c2c],
 ];
 
-pub static ICON36_PX: [u8; 1296] = *include_bytes!("icon36.a4");
-pub static ICON36: [[u32; 2]; 3] = [
-    [0, 0], [0x24000000, 0x2424], [0x24000288, 0x2424],
+pub static ICON36_PX: [u8; 1944] = *include_bytes!("icon36.a4");
+pub static ICON36: [[u32; 2]; 4] = [
+    [0, 0], [0x24000000, 0x2424], [0x24000288, 0x2424], [0x24000510, 0x2424],
+];
+
+pub static ICON64_PX: [u8; 8192] = *include_bytes!("icon64.a4");
+pub static ICON64: [[u32; 2]; 5] = [
+    [0, 0], [0x40000000, 0x4040], [0x40000800, 0x4040], [0x40001000, 0x4040], [0x40001800, 0x4040],
 ];

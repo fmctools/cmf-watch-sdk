@@ -51,7 +51,7 @@ const OUT_RIGHT_MID: u32 = 0x14;
 pub(crate) const ICON: usize = 96;
 // The emulator's GPU model reads 3-byte pixels only behind this header (cmf-watch-utils acts_vg_resource_packed);
 // the firmware programs the GPU the same way for stock icons and ours.
-const HEAD: usize = 64;
+pub(crate) const HEAD: usize = 64;
 const CIRCLE: u16 = 0x2966;
 const GLYPH: u16 = 0xF79E;
 
@@ -230,6 +230,22 @@ fn stock_long_press(obj: Obj, i: u8) {
     if hidden::can_hide(i) {
         long_press(obj, LAUNCH_STOCK - 1 + i);
     }
+}
+
+pub(crate) const SMALL: usize = ICON / 2;
+
+/// The icon of the app in `slot` at half its size, as `image_block`.
+pub(crate) fn small_icon(slot: u8) -> Option<(*mut u8, *const ImgDsc)> {
+    let (big, _, _) = app_icon(slot)?;
+    let px = unsafe { core::slice::from_raw_parts(big.add(HEAD), ICON * ICON * 3) };
+    let made = image_block(SMALL, |out| {
+        for (rows, out) in px.chunks_exact(2 * ICON * 3).zip(out.chunks_exact_mut(SMALL * 3)) {
+            wp2_core::ongoing::halve(rows, out);
+        }
+        true
+    });
+    unsafe { heap::free(RES, big) };
+    made
 }
 
 fn app_user(slot: u8) -> *mut u8 {

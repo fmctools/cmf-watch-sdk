@@ -1,11 +1,11 @@
 //! timer: a kitchen timer that runs while the app is closed and the watch sleeps (`Api::alarm`, docs/abi-1.4.md
 //! "Alarms"). At zero the watch opens it and it buzzes until a tap or the crown; after RING_MS it stops and leaves a
-//! notification.
+//! notification. Meanwhile the watch face shows it as a chip whose ring runs out (`Api::ongoing`).
 #![no_std]
 #![no_main]
 
 use cmf_wp2_app::lv::{Align, Batch, Class, Ev, Lv, LvError, Obj, Prop, ROOT};
-use cmf_wp2_app::{stock, Api, Time, ALARM, BUTTON, LV, PAUSE, RESUME};
+use cmf_wp2_app::{stock, Api, Ongoing, Time, ALARM, BUTTON, LV, PAUSE, RESUME};
 
 cmf_wp2_app::entry!(main);
 cmf_wp2_app::app_icon!();
@@ -40,6 +40,18 @@ fn left(api: &Api, run: Run) -> Option<u32> {
     (1..=u32::from(run.minutes) * 60).contains(&left).then_some(left)
 }
 
+/// The chip on the watch face; without it (an older firmware) the timer rings all the same.
+fn chip(api: &Api, run: Run, left: u32) {
+    api.ongoing(Some(Ongoing::Countdown { total_ms: u32::from(run.minutes) * 60_000, left_ms: left * 1000 }));
+}
+
+/// Cancelled or rung.
+fn stop(api: &Api) {
+    api.alarm(0); // when it rang: one set again in `run`, if the clock was moved meanwhile
+    api.ongoing(None);
+    api.save(&[]);
+}
+
 fn load(api: &Api) -> Option<Run> {
     let mut d = [0u8; 5];
     let run = (api.load(&mut d) == 5).then(|| Run { minutes: d[0], end: u32::from_le_bytes([d[1], d[2], d[3], d[4]]) })?;
@@ -53,6 +65,7 @@ fn start(api: &Api, minutes: u8) -> Option<Run> {
         return None;
     }
     api.save(&[minutes, e[0], e[1], e[2], e[3]]);
+    chip(api, run, u32::from(minutes) * 60);
     Some(run)
 }
 
@@ -161,8 +174,9 @@ fn main(api: &'static Api) -> i32 {
 
 fn run(api: &Api, ui: &mut Ui) -> Result<i32, LvError> {
     let mut timer = load(api);
-    if let Some(s) = timer.and_then(|t| left(api, t)) {
+    if let Some((t, s)) = timer.and_then(|t| Some((t, left(api, t)?))) {
         api.alarm(s * 1000);
+        chip(api, t, s);
     }
     'screen: loop {
         let (label, first) = if timer.is_some() { ui.countdown()? } else { (ROOT, ui.list()?) };
@@ -185,8 +199,7 @@ fn run(api: &Api, ui: &mut Ui) -> Result<i32, LvError> {
                             api.notify("Timer", "Time is up");
                         }
                     }
-                    api.alarm(0); // one set again above, if the clock was moved meanwhile
-                    api.save(&[]);
+                    stop(api);
                     if !told {
                         return Ok(0);
                     }
@@ -194,8 +207,7 @@ fn run(api: &Api, ui: &mut Ui) -> Result<i32, LvError> {
                     continue 'screen;
                 }
                 LV if timer.is_some() && e.x as u16 == first.0 => {
-                    api.alarm(0);
-                    api.save(&[]);
+                    stop(api);
                     timer = None;
                     continue 'screen;
                 }

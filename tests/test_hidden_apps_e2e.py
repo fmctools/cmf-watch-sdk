@@ -1,4 +1,4 @@
-"""Hiding apps, stock (stub 43) and installed (stub 47) ones, in Cinder and Ember (docs/firmwares.md "Hidden apps"): a long
+"""Hiding apps, stock (stub 43) and installed (stub 48) ones, in Cinder and Ember (docs/firmwares.md "Hidden apps"): a long
 press on a row of the app list opens the loader's sheet, "Hide" writes /NAND:/wp2apps/hide.cfg and pops back to the list
 without the row; "Hidden apps" at the end of the stock Settings lists it: a tap there shows it again, a long press opens
 its sheet. Settings itself cannot be hidden. Needs target/<firmware>/app-wp2.bin (scripts/build-fw), target/loader.wp2app,

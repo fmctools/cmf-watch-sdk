@@ -6,7 +6,8 @@ pub use wp2_core::layout::stub_ram;
 pub use wp2_core::load::sync_psram;
 pub use wp2_core::stock::*;
 
-use wp2_core::{accent, fs, heap};
+use core::ffi::CStr;
+use wp2_core::{accent, fs, heap, lvcmd};
 
 /// wp2_core::accent's number of this model
 pub const MODEL: u8 = 0;
@@ -41,6 +42,31 @@ pub const PROP_AOD: u32 = 0x6D; // 0 off, 1 its hours, 2 while worn
 
 /// The view manager draws a view that got the focus by itself.
 pub fn ask_frame(_view: u32) {}
+
+// the player
+pub const FONT_TITLE: &CStr = c"/NAND:A/font32M.font";
+pub const FONT_ARTIST: &CStr = c"/NAND:A/font28M.font";
+pub const FONT_WIDE: &CStr = c"/NAND:C/sans32.font";
+
+/// The media command of a Quick Gestures key as the stock music view answers it (0x10074039): what the user set for
+/// it, bit 2 = next, else bit 3 = previous. 0 = taken, but nothing to send; None = not such a key, or off.
+pub fn quick_gesture(key: u32) -> Option<u8> {
+    let prop = match key {
+        0x2000_0036 => 0x8F,
+        0x1000_0036 => 0x90,
+        _ => return None,
+    };
+    let mut set = 0u32;
+    let read: extern "C" fn(u32, *mut u32, u32) -> i32 = unsafe { core::mem::transmute(PROP_READ) };
+    read(prop, &mut set, 4);
+    match set {
+        0 => None,
+        _ if set & 4 != 0 => Some(lvcmd::MEDIA_NEXT),
+        _ if set & 8 != 0 => Some(lvcmd::MEDIA_PREV),
+        _ => Some(0),
+    }
+}
+const PROP_READ: usize = 0x100E_096D; // (property, buffer, size)
 
 // LVGL
 pub const LV_OBJ_GET_STYLE_PROP: usize = 0x101C_6E07; // (object, part, property)

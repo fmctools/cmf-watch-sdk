@@ -1,6 +1,6 @@
-//! Apps the user hid from the app list (stub 43 the stock ones, 47 the installed ones too; Cinder and Ember,
+//! Apps the user hid from the app list (stub 43 the stock ones, 48 the installed ones too; Cinder and Ember,
 //! docs/firmwares.md "Hidden apps"): a u64, little-endian, in PATH; no file = none. Bit i < ROWS is a stock row
-//! (docs/firmwares.md "Stock app list"), bit `slot(n)` the app in slot n; stubs 43..45 know only the first four bytes. Written
+//! (docs/firmwares.md "Stock app list"), bit `slot(n)` the app in slot n; stubs 43..47 know only the first four bytes. Written
 //! by the loader (the sheet of a long press, the "Hidden apps" screen) and, when the slot's app goes, by the stub; read by the
 //! stub at every layout of the list.
 #[cfg(any(target_os = "none", test))]
@@ -66,7 +66,7 @@ pub const fn count_text(n: usize) -> [u8; 8] {
 }
 
 #[cfg(any(target_os = "none", test))]
-/// Watch Pro 2 only, as `fs`. A file of four bytes is a stub 43..45 one: stock rows alone; a shorter one (a reset in
+/// Watch Pro 2 only, as `fs`. A file of four bytes is a stub 43..47 one: stock rows alone; a shorter one (a reset in
 /// the write) hides nothing.
 pub fn read() -> u64 {
     let mut f: fs::File = [0; 0x2C];
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn slots_beside_the_stock_rows() {
         let m = with(with(0, 3, true), slot(0), true);
-        assert_eq!(m.to_le_bytes(), [8, 0, 0, 0, 1, 0, 0, 0], "stubs 43..45 read the first four bytes");
+        assert_eq!(m.to_le_bytes(), [8, 0, 0, 0, 1, 0, 0, 0], "stubs 43..47 read the first four bytes");
         assert!(is_hidden(m, slot(0)) && is_hidden(m, 3) && !is_hidden(m, slot(3)) && !is_hidden(m, 0));
         assert!(can_hide(slot(SLOTS_MAX - 1)) && !can_hide(slot(SLOTS_MAX)));
         for special in 0xF0..=0xFF {
