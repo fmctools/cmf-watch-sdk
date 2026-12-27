@@ -809,8 +809,9 @@ not yet on hardware, deep sleep above all. Stock side: `docs/recon.md`, "Period 
   stub a reboot loses it: an app saves the time with `save` and sets it again when it is opened (`timer` does).
 - Due: the screen goes on for 5 s (longer: `keep_screen_on`). The app runs (in front, as the face or as the page shown):
   it gets `ALARM`. Nothing runs, or a page is behind the face: view `0xF0` opens with the app, `ALARM` is its first
-  event. Another app runs: it stays, a notification with the timer app's name covers it. From loader 7 the watch buzzes until
-  that is closed: for a minute, and if nobody closes it twice more, 5 minutes apart (10 s in all when do-not-disturb keeps the notification away). The app is opened with `ALARM` as
+  event. Another app runs: it stays, a notification with the timer app's name covers it. From loader 7 the watch buzzes
+  until that is closed: for a minute, three times 5 minutes apart if nobody closes it (10 s in all when
+  do-not-disturb keeps the notification away). The app is opened with `ALARM` as
   soon as the other one is gone (before stub 45 and loader 7: when the user opens it); its `x` is 1 then, the user was
   told: set the next alarm, do not ring again. A paused app gets it after `RESUME`.
 - Deleting the app drops its alarm. Do-not-disturb does not hold an alarm back, as with the stock's.

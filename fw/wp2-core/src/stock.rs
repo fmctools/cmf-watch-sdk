@@ -191,6 +191,8 @@ pub const AUTHKEY: u32 = 0x3804_8E08;
 pub const RTC_GET_TIME: u32 = 0x100C14B5;
 // () -> u32: UTC seconds (the RTC less the zone); goes on over a reset
 pub const UTC_NOW: u32 = 0x100C148D;
+// () -> u64: ms at 8 Hz, counts through deep sleep; the period tasks' clock
+pub const CLOCK_MS: u32 = 0x100E5B59;
 // () -> i32: zone offset in seconds (signed bytes h, m at 0x2FFB449C)
 pub const TIME_ZONE: u32 = 0x100C1459;
 // power supply properties: capacity %, status (3 charging, 4 full), DC5V present; negative on error

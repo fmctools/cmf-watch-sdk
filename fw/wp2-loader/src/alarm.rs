@@ -4,8 +4,9 @@
 use crate::app;
 use crate::plat::stock::*;
 use crate::plat::stub_ram;
-use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use wp2_core::events::{Event, ALARM};
+use wp2_core::layout::SLOTS_MAX;
 use wp2_core::lvcmd::{self, NOTE_MAX, NOTE_TITLE};
 
 const E_NOTSUP: i32 = -95;
@@ -14,14 +15,14 @@ const NOTIFY_EVERY_MS: u32 = 5000;
 static NOTIFIED_AT: AtomicU32 = AtomicU32::new(0);
 
 /// An alarm over another app buzzes on under its notification until that is closed: the popup's own single buzz does
-/// not wake anybody. RING_MS, and again every AGAIN_MS, ROUNDS in all. OVER = millis() | 1 when the round began, 0 = none.
+/// not wake anybody. RING_MS, ROUNDS times, AGAIN_MS apart: the stub's timer brings the slot back and lights the screen. OVER = millis() | 1 at the popup, 0 = none.
 static OVER: AtomicU32 = AtomicU32::new(0);
-/// 0 = not yet, 1 = until the popup is closed, 2 = there is none to close, 3 = nobody closed it: until the next round
-static RINGING: AtomicU8 = AtomicU8::new(0);
-static ROUND: AtomicU8 = AtomicU8::new(0);
+static RINGING: AtomicBool = AtomicBool::new(false);
+/// how often each slot's alarm buzzed over another app; set() starts anew
+static RANG: [AtomicU8; SLOTS_MAX as usize] = [const { AtomicU8::new(0) }; SLOTS_MAX as usize];
 const ROUNDS: u8 = 3;
-const RING_MS: u16 = 60_000;
 const AGAIN_MS: u32 = 300_000;
+const RING_MS: u16 = 60_000;
 const RING_UNSEEN_MS: u16 = 10_000;
 /// the popup is up by then, and its own buzz began
 const RING_AFTER_MS: u32 = 800;
@@ -61,6 +62,9 @@ pub fn set(slot: u8, ms: u32) -> i32 {
     if ram.version() < 28 || ram.alarm == 0 {
         return E_NOTSUP;
     }
+    if let Some(n) = RANG.get(usize::from(slot)) {
+        n.store(0, Ordering::Relaxed);
+    }
     let f: extern "C" fn(u8, u32) = unsafe { core::mem::transmute(ram.alarm as usize) };
     f(slot, ms);
     0
@@ -84,30 +88,42 @@ fn ring_over() {
         return;
     }
     let motor = |v: u32| stock!(UX2SYS_SET_LEN, fn(u32, *const u32, u32) -> i32)(PROP_MOTOR, &v, 4);
-    let (ms, covered) = (app::millis().wrapping_sub(at), app::overlay());
-    let ringing = RINGING.load(Ordering::Relaxed);
-    if ringing == 0 {
-        let (how, total) = if covered { (1, RING_MS) } else { (2, RING_UNSEEN_MS) };
-        if ms >= if covered { RING_AFTER_MS } else { 4 * RING_AFTER_MS } {
-            motor(MOTOR_STOP);
-            let ours = (MOTOR_PATTERNS + 12 * MOTOR_OURS) as *mut [u16; 6];
-            unsafe { ours.write_volatile([500, 500, 5, 500, total, 0]) };
-            motor(MOTOR_OURS);
-            RINGING.store(how, Ordering::Relaxed);
+    let covered = app::overlay();
+    if !RINGING.load(Ordering::Relaxed) {
+        if app::millis().wrapping_sub(at) < if covered { RING_AFTER_MS } else { 4 * RING_AFTER_MS } {
+            return;
         }
-    } else if ringing == 3 && covered {
-        if ms > AGAIN_MS {
-            RINGING.store(0, Ordering::Relaxed);
-            OVER.store(app::millis() | 1, Ordering::Relaxed);
-        }
-    } else if (ringing != 2 && !covered) || ms > 4 * RING_AFTER_MS + u32::from(RING_MS) {
         motor(MOTOR_STOP);
-        let again = covered && ROUND.fetch_add(1, Ordering::Relaxed) + 1 < ROUNDS;
-        RINGING.store(if again { 3 } else { 0 }, Ordering::Relaxed);
-        if !again {
-            OVER.store(0, Ordering::Relaxed);
+        let ours = (MOTOR_PATTERNS + 12 * MOTOR_OURS) as *mut [u16; 6];
+        unsafe { ours.write_volatile([500, 500, 5, 500, if covered { RING_MS } else { RING_UNSEEN_MS }, 0]) };
+        motor(MOTOR_OURS);
+        RINGING.store(true, Ordering::Relaxed);
+    } else if !covered {
+        motor(MOTOR_STOP);
+    }
+    if !covered {
+        OVER.store(0, Ordering::Relaxed);
+        // The stock closes the popup itself after 71 s: only one that goes while it buzzes was closed by the user, or
+        // kept away by do-not-disturb. ponytail: a hand in the 10 s between means one buzz more
+        if app::millis().wrapping_sub(at) < u32::from(RING_MS) {
+            // every one the user was told of; a due alarm has no time but that of its next buzz
+            let ram = stub_ram();
+            let told = ram.alarm_due.load(Ordering::Acquire) & ram.alarm_told.load(Ordering::Acquire);
+            for (_, at) in ram.alarms.iter_mut().enumerate().filter(|(slot, _)| told & 1 << slot != 0) {
+                *at = 0;
+            }
         }
     }
+}
+
+/// The popup of `slot` is up. The stub's light is on for 5 s, and its timer looks at all times when that ends.
+fn over(slot: u8) {
+    let i = usize::from(slot);
+    if RANG[i].fetch_add(1, Ordering::Relaxed) + 1 < ROUNDS {
+        stub_ram().alarms[i] = (stock!(CLOCK_MS, fn() -> u64)() as u32).wrapping_add(AGAIN_MS) | 1;
+    }
+    RINGING.store(false, Ordering::Relaxed);
+    OVER.store(app::millis() | 1, Ordering::Relaxed);
 }
 
 /// UI tick. The running app's alarm goes to it as an event (x = 1: the user was told already, over another app);
@@ -117,8 +133,11 @@ pub fn tick(name: impl Fn(u8) -> Option<([u8; 24], u8)>) -> Option<u8> {
     if ram.version() < 28 {
         return None;
     }
-    ring_over();
     let due = ram.alarm_due.load(Ordering::Acquire);
+    let new = due & !ram.alarm_told.load(Ordering::Acquire);
+    if new == 0 {
+        ring_over(); // else the popup that went with the dark screen looks closed, just before it comes again
+    }
     if due == 0 {
         return None;
     }
@@ -138,7 +157,6 @@ pub fn tick(name: impl Fn(u8) -> Option<([u8; 24], u8)>) -> Option<u8> {
         STARTED.fetch_or(next & next.wrapping_neg(), Ordering::Relaxed);
         return (next != 0).then(|| next.trailing_zeros() as u8);
     }
-    let new = due & !ram.alarm_told.load(Ordering::Acquire);
     if new == 0 {
         return None;
     }
@@ -153,9 +171,7 @@ pub fn tick(name: impl Fn(u8) -> Option<([u8; 24], u8)>) -> Option<u8> {
         let mut note = [0; NOTE_MAX];
         if let Some(n) = lvcmd::notify(&rec[..10 + n], now(), &mut note) {
             show(&note[..n]);
-            RINGING.store(0, Ordering::Relaxed);
-            ROUND.store(0, Ordering::Relaxed);
-            OVER.store(app::millis() | 1, Ordering::Relaxed);
+            over(slot);
         }
     }
     None

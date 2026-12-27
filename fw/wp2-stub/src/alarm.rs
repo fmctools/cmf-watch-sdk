@@ -10,11 +10,10 @@ use core::sync::atomic::Ordering;
 use wp2_core::alarm::{due, next_ms, restore, TAKEN};
 use wp2_core::fs::{self, File};
 use wp2_core::layout::{stub_ram, SLOTS_MAX, VIEW_ID};
-use wp2_core::stock::{UTC_NOW, WAKE_LOCK, WAKE_UNLOCK};
+use wp2_core::stock::{CLOCK_MS, UTC_NOW, WAKE_LOCK, WAKE_UNLOCK};
 
 const OPEN_VIEW: usize = 0x1018_98BD;
 const REGISTER: usize = 0x101B_9F09;
-const CLOCK_MS: usize = 0x100E_5B59; // u64 ms, counts through deep sleep
 const LIGHT_ID: u32 = 0xF3; // ids 0xF0..0xF2 are the loader's
 const LIGHT_MS: u32 = 5000;
 const NONE: u8 = 0xFF;
@@ -94,10 +93,8 @@ pub fn view_gone() {
     }
     ram.alarm_again |= due;
     for slot in (0..crate::SLOTS).filter(|s| due & 1 << s != 0) {
-        let at = &mut ram.alarms[usize::from(slot)];
-        if *at == 0 {
-            *at = clock().wrapping_add(AGAIN_MS) | 1;
-        }
+        // a due one has no time of its own, at most the loader's next buzz over the app that is gone
+        ram.alarms[usize::from(slot)] = clock().wrapping_add(AGAIN_MS) | 1;
     }
     arm();
 }
@@ -139,7 +136,7 @@ fn arm() {
 }
 
 fn clock() -> u32 {
-    let ms: extern "C" fn() -> u64 = unsafe { transmute(CLOCK_MS) };
+    let ms: extern "C" fn() -> u64 = unsafe { transmute(CLOCK_MS as usize) };
     ms() as u32
 }
 
@@ -171,6 +168,10 @@ extern "C" fn process(now: u32, _: u32, _: *mut c_void) {
 
 fn ring(slot: u8, now: u32) {
     let ram = stub_ram();
+    if ram.loader_state == 1 && ram.running_slot != slot && ram.running_slot != NONE {
+        // still due: nobody closed its notification over another app, so it is told once more (loader 7)
+        ram.alarm_told.fetch_and(!(1 << slot), Ordering::AcqRel);
+    }
     ram.alarm_due.fetch_or(1 << slot, Ordering::AcqRel);
     if ram.alarm_light == 0 {
         lock(WAKE_LOCK);
