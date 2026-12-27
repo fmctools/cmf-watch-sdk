@@ -96,7 +96,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 43 = Cinder and Ember: a long press on a stock app hides it from the app list (hidden.rs), "Hidden apps" in the stock
 //      Settings brings it back; no new hook
 // 44 = Cinder, Ember: screens slide in and out on the composer (fw/wp2-stub/src/fx.rs, StubRam::fx), with a copy of the
-//      screen they leave; stub header version 22
+//      screen they leave; stub header version 22. Watch Pro 2, every firmware: a pushed widget record shows on a card
+//      that is already laid out (card.rs `update`)
 pub const STUB_VERSION: u32 = 44;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -356,8 +357,8 @@ pub struct StubRam {
     pub push_at_hi: [[u32; 2]; (SLOTS_MAX - SLOTS_STUB8) as usize],
     // stub 31: tick (ms | 1) of the last BLE disconnect alert, for 4-second debounce across the 3 hooks (ble.rs)
     pub disconn_tick: u32,
-    // stub 32: bumped after every write of a `.wgt` record (the stub's PUSH, the loader's save_widget). The Watch 3
-    // Pro keeps a card view alive across swipes to the face and back, so its card redraws on a change (update, 1 s)
+    // stub 32: bumped after every write of a `.wgt` record (the stub's PUSH, the loader's save_widget). Both watches
+    // keep a card view alive across swipes to the face and back, so the card redraws on a change (update, 1 s)
     pub widget_generation: u32,
     // stub 33: Cinder's page dots (fw/wp2-stub/src/dots.rs): when they show, their lv_timer, the block
     // with two graphic buffers (drawn into in turn) and the dots::mask for `dots_n` pages, 1 = they are on the panel
