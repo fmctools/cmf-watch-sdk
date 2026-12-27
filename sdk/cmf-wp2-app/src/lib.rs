@@ -292,6 +292,19 @@ pub struct Time {
     pub utc_offset_min: i16,
 }
 
+impl Time {
+    /// Local milliseconds since 2000-01-01, for a time that has to go on with the app closed: it runs through deep sleep
+    /// and a restart, [`Api::now`] through neither. It jumps when the watch's clock is set or changes its zone.
+    pub fn ms(&self) -> u64 {
+        let (y, m) = (u32::from(self.year.clamp(2000, 2130)) - 2000, u32::from(self.month.clamp(1, 12)));
+        // days before the month in a year that starts in March
+        let (y, m) = if m > 2 { (y + 1, m - 3) } else { (y, m + 9) };
+        let days = y * 365 + (y + 3) / 4 + (153 * m + 2) / 5 + u32::from(self.day.clamp(1, 31)) - 1 - 306;
+        let s = ((days * 24 + u32::from(self.hour)) * 60 + u32::from(self.minute)) * 60 + u32::from(self.second);
+        u64::from(s) * 1000 + u64::from(self.millis)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Battery {
     pub percent: u8,
@@ -413,6 +426,8 @@ impl Api {
         (self.motor)(duty_permille, freq_hz)
     }
 
+    /// Milliseconds since the watch started, wrapping. It may stand still in deep sleep: what has to go on with the
+    /// screen dark counts by [`Time::ms`].
     pub fn now(&self) -> u32 {
         (self.millis)()
     }
@@ -1185,6 +1200,24 @@ mod tests {
     extern crate std;
     use super::*;
     use std::boxed::Box;
+
+    #[test]
+    fn time_in_ms_goes_on_over_every_day() {
+        let at = |year, month, day| Time { year, month, day, ..Time::default() }.ms();
+        assert_eq!(at(2000, 1, 1), 0);
+        let mut want = 0;
+        for y in 2000..2060u16 {
+            for m in 1..=12u8 {
+                let days = [31, if y % 4 == 0 { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][usize::from(m) - 1];
+                for d in 1..=days {
+                    assert_eq!(at(y, m, d), want, "{y}-{m}-{d}");
+                    want += 86_400_000;
+                }
+            }
+        }
+        let t = Time { year: 2000, month: 1, day: 2, hour: 1, minute: 2, second: 3, millis: 4, ..Time::default() };
+        assert_eq!(t.ms(), 86_400_000 + 3_723_004);
+    }
 
     #[test]
     fn widget_record_truncates_at_char_boundary() {
