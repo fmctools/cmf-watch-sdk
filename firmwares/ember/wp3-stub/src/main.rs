@@ -23,10 +23,9 @@ mod shade;
 mod stock;
 
 /// The stock apps that stay in the list, a bit per entry of its table (docs/firmwares.md "Ember"): 3 Heart Rate, 4 Blood
-/// Oxygen, 5 Active Score, 6 Activity, 7 Sleep, 8 Stress, 12 Recorder, 15 Phone Call, 16 Music, 22 Timers, 23 Alarms,
-/// 27 Find My Phone, 28 Settings. An app has no alarm and no microphone on this model, so nothing could take the place
-/// of 12, 22 and 23.
-const KEEP: u32 = 0x1F8 | 1 << 12 | 1 << 15 | 1 << 16 | 3 << 22 | 3 << 27;
+/// Oxygen, 5 Active Score, 6 Activity, 7 Sleep, 8 Stress, 12 Recorder, 15 Phone Call, 16 Music, 21 Stopwatch, 22 Timers,
+/// 23 Alarms, 27 Find My Phone, 28 Settings. An app has no files on this model, so nothing could take the place of 12.
+const KEEP: u32 = 0x1F8 | 1 << 12 | 3 << 15 | 7 << 21 | 3 << 27;
 
 /// In the order src/wp2apps/firmware.py reads them (WP3_STUB_HEADER_EMBER).
 #[repr(C)]

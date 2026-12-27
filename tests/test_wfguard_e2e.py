@@ -206,6 +206,39 @@ class WatchFaceGuardTest(unittest.TestCase):
             print("wfguard dark run:", emu.run, "boots", 4, "faults", 0)
 
 
+@skipUnless(harness.E2E, "set WP2_E2E=1 (emulator, netsimd, gdb)")
+class GuardClockTest(unittest.TestCase):
+    """Stub 45: a reset 65 s or more after the flag was set is no death, though the lv_timer that drops it never ran."""
+
+    def test_a_late_reset_is_no_death(self):
+        def restart(emu, boot):
+            emu.qmp.request("system_reset")
+            end = harness.time.monotonic() + 120
+            while len(b := boots(emu.uart())) < boot or "launcher enter" not in b[-1]:
+                self.assertLess(harness.time.monotonic(), end, f"no boot {boot}")
+                harness.time.sleep(0.25)
+            emu.keep_awake()
+            emu.sleep(5)
+
+        with harness.Emu("wfguard-clock", nor=harness.patched_paired_nor()) as emu:
+            emu.wait_uart("launcher enter", 90)
+            emu.keep_awake()
+            emu.sleep(5)
+            self.assertEqual(guard_flag(emu), (273, LOADED, 0))
+            clock = struct.unpack("<I", harness.read_file(emu, FLAG, 12)[8:])[0]
+            now = emu.call(0x100C148D, thread=b"ui_s")
+            self.assertTrue(0 <= now - clock < 60, (now, clock))
+            restart(emu, 2)
+            self.assertEqual(guard_flag(emu), (273, LOADED, 1), "right after the load it counts")
+            for boot, ago, deaths in ((3, 1000, 0), (4, 0, 1)):  # an hour on the wrist, then a quick one again
+                if ago:
+                    clock = struct.unpack("<I", harness.read_file(emu, FLAG, 12)[8:])[0]
+                    harness.write_file(emu, FLAG, 8, struct.pack("<I", clock - ago))
+                restart(emu, boot)
+                self.assertEqual(guard_flag(emu), (273, LOADED, deaths), f"boot {boot}")
+            self.assertNotIn("FATAL", emu.uart())
+
+
 WP3_STUB = paths.ROOT / "target/wp3-stub.bin"
 WP3_ELF = paths.ROOT / "fw/target/thumbv7em-none-eabi/release/fmc-wp3-stub"
 WP3_APP = paths.ROOT / "target/app-wp3.bin"

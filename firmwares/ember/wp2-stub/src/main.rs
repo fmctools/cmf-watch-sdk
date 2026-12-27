@@ -5,8 +5,8 @@ use wp2_stub::{accent, applist, card, font, frame, fx, scrollbar, settings, shad
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 0 Exercise, 1 Exercise Records, 2 Heart Rate, 3 Blood Oxygen, 4 Active Score, 5 Activity, 6 Sleep, 7 Stress,
-// 11 Phone Call, 12 Music, 23 Find My Phone, 24 Settings
-const KEEP: [u8; 12] = [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 23, 24];
+// 11 Phone Call, 12 Music, 17 Stopwatch, 18 Timers, 19 Alarms, 23 Find My Phone, 24 Settings
+const KEEP: [u8; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 17, 18, 19, 23, 24];
 
 #[unsafe(link_section = ".header")]
 #[used]

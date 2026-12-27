@@ -16,7 +16,7 @@ RUNNING = harness.STUB_RAM + 6
 SETTINGS_VIEW, APP_VIEW_Y, GRID_VIEW_Y = 0x44, 290, 320  # Settings > App view (view 160) > Grid View
 # icon centres with the grid at the top: 96 px icons, row pitch 136, columns at x 29 / 185 / 341, 80 px padding
 CENTRE = ((233, 128), (77, 196), (389, 196), (233, 264), (77, 332))
-MUSIC_VIEW = 0x90
+OXYGEN_VIEW = 0x73
 
 
 def tap(emu, i):
@@ -81,12 +81,15 @@ class GridTest(unittest.TestCase):
         self.assertEqual(emu.peek(RUNNING, 1), b"\xff")
         self.assertEqual(harness.focused(emu), harness.APPLIST_VIEW)
         save_png(OUT / "cinder-back.png", *emu.frame())
-        # icon 2: Music, after Heart Rate; the other stock icons are hidden
+        # icon 2: Blood Oxygen, after Heart Rate (stub 40 has the health apps again)
         tap(emu, 2)
-        self.assertEqual(harness.focused(emu), MUSIC_VIEW)
-        # icon 4: Settings, the last one, on the left (5 icons: the stub's hidden neighbour after it)
+        self.assertEqual(harness.focused(emu), OXYGEN_VIEW)
+        # Settings, the last one, in the middle
         open_grid(emu)
-        tap(emu, 4)
+        for _ in range(3):
+            harness.swipe(emu, 233, 400, 233, 80, pause=2)
+        save_png(OUT / "cinder-end.png", *emu.frame())
+        emu.send("t 1 233 338", "t 0 233 338", pause=3)
         self.assertEqual(harness.focused(emu), SETTINGS_VIEW)
         self.healthy(emu)
 

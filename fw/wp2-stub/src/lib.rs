@@ -5,6 +5,7 @@
 pub mod accent;
 pub mod alarm;
 pub mod applist;
+pub mod bat;
 pub mod ble;
 pub mod card;
 pub mod dots;
@@ -131,6 +132,10 @@ pub struct StubHeader {
     pub boxes: Option<extern "C" fn(u32, *mut c_void, u32, *mut c_void) -> i32>,
     /// ... and the `bl`s of the stock's heap allocator (0x10188538, 0x10188564, 0x101885CE, fx.rs wp2_heap)
     pub heap: Option<unsafe extern "C" fn()>,
+    /// version 23: the extended BLE BAS table (0x2A19 + 0x2BED)
+    /// and the power manager's periodic check, which sends the battery on (0x1014A4FE); None keeps the stock's (bat.rs)
+    pub bas_attrs: Option<&'static [bat::BtGattAttr; 7]>,
+    pub bat_report: Option<extern "C" fn() -> i32>,
 }
 
 /// Where link.ld puts `.header`.
@@ -146,7 +151,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 22,
+    version: 23,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -198,6 +203,8 @@ pub const HEADER: StubHeader = StubHeader {
     de: None,
     boxes: None,
     heap: None,
+    bas_attrs: Some(&bat::BAS_ATTRS),
+    bat_report: Some(bat::wp2_bat_report),
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.
@@ -216,6 +223,7 @@ pub unsafe extern "C" fn wp2_boot() {
 extern "C" fn wp2_boot_c() {
     let ram = stub_ram();
     unsafe { core::ptr::write_bytes(ram as *mut StubRam, 0, 1) };
+    unsafe { core::ptr::write_bytes(wp2_core::layout::BAS_CCC as *mut u8, 0, wp2_core::layout::BAS_CCC_SIZE as usize) };
     ram.magic = 0x5750_3253;
     ram.running_slot = 0xFF;
     ram.face_app = wp2_core::layout::NO_FACE;
