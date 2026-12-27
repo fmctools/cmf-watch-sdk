@@ -1,5 +1,6 @@
-# Ember: a copy of Cinder (firmwares/cinder, same deleted stock apps) with figOS's look on the stock LVGL: our quick
-# settings in place of the control centre and Google Sans Flex in the stock UI (docs/firmwares.md "Ember").
+# Ember: a copy of Cinder (firmwares/cinder, same deleted stock apps, except Phone Call, which stays) with figOS's
+# look on the stock LVGL: our quick settings in place of the control centre and Google Sans Flex in the stock UI
+# (docs/firmwares.md "Ember").
 
 [wp2]
 stub = "ember-wp2-stub"  # firmwares/ember/wp2-stub
@@ -19,8 +20,7 @@ drop_views = [
     # 10 Reminder
     "todo_list_view", "todo_type_list2_view", "todo_type_list_view", "todo_type_detail2_view", "todo_type_detail_view",
     "todo_no_message_view",
-    # 11 Phone Call (the incoming call box is a popup, not one of these)
-    "call_tag_view", "call_dial_view", "call_contacts_view", "call_records_view",
+    # 11 Phone Call stays (the incoming call box is a popup over these views)
     # 13 Camera Remote
     "photograph_view",
     # 14 Weather
@@ -35,12 +35,13 @@ drop_views = [
     "alarm_clock_edit_repeat_view", "calc_view", "calendar_view",
 ]
 # The only stock widgets cards still show (docs/recon.md "Widget cards"): 0x01..0x18 and 0x5D activity, 0x19..0x1E heart
-# rate, 0x1F..0x24 blood oxygen, 0x25..0x2A stress, 0x2B..0x30 sleep, 0x5E active score, 0x5C music and 0x00, 0x44..0x47
-# (no tap action). The others open deleted apps; their registry slots are cleared.
+# rate, 0x1F..0x24 blood oxygen, 0x25..0x2A stress, 0x2B..0x30 sleep, 0x5E active score, 0x5C music, 0x48..0x56 phone
+# call (72..86) and 0x00, 0x44..0x47 (no tap action). The others open deleted apps; their registry slots are cleared.
 keep_widgets = [
     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13,
     0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
-    0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x44, 0x45, 0x46, 0x47, 0x5C, 0x5D, 0x5E,
+    0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E,
+    0x4F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x5C, 0x5D, 0x5E,
 ]
 # res_e: the stock's text fonts with Google Sans letters (scripts/font-bake), in place of 19 Exercise videos (59 MB, read
 # only by the deleted Exercise views). font.rs opens them (docs/firmwares.md "Ember")
@@ -51,8 +52,8 @@ res_e = { "L.pkg" = "target/loader.wp2app" }
 nand2 = true
 
 # The Watch 3 Pro: the same quick settings, scroll bar, page dots, slot frame, accent and fonts on the FMC stub, and the
-# same deleted apps, but Alarms, Timers and the Recorder stay: an app has no alarm and no microphone there. No nand2:
-# this watch has 31 MB for apps (docs/firmwares.md "Ember").
+# same deleted apps (Phone Call stays here too), but Alarms, Timers and the Recorder stay: an app has no alarm and no
+# microphone there. No nand2: this watch has 31 MB for apps (docs/firmwares.md "Ember").
 [wp3]
 stub = "ember-wp3-stub"  # firmwares/ember/wp3-stub
 drop_views = [
@@ -72,8 +73,7 @@ drop_views = [
     # 14 Reminder
     "todo_list_view", "todo_type_list2_view", "todo_type_list_view", "todo_type_detail2_view", "todo_type_detail_view",
     "todo_no_message_view",
-    # 15 Phone Call (the incoming call box is a popup, not one of these)
-    "call_tag_view", "call_dial_view", "call_contacts_view", "call_records_view",
+    # 15 Phone Call stays (the incoming call box is a popup over these views)
     # 17 Camera Remote
     "photograph_view",
     # 18 Weather
@@ -83,7 +83,8 @@ drop_views = [
     # 21 Stopwatch, 24 Calculator, 25 Calendar; 26 Flashlight and 29 User guide stay for the key and Settings (no row)
     "stopwatch_view", "calc_view", "calendar_view", "calendar_week_view", "calendar_day_list_view",
 ]
-# 1 heart rate, 2 blood oxygen, 3 stress, 4 active score, 16 alarm, 17 timer; 0 and 20 have no tap action
-keep_widgets = [0, 1, 2, 3, 4, 16, 17, 20]
+# 1 heart rate, 2 blood oxygen, 3 stress, 4 active score, 11 call records, 12 call contacts, 13 call dial,
+# 16 alarm, 17 timer; 0 and 20 have no tap action
+keep_widgets = [0, 1, 2, 3, 4, 11, 12, 13, 16, 17, 20]
 # res_e: the same fonts, in place of 19 stretching videos (47 MB, read only by the deleted Exercise and AI Coach)
 fonts = "fw/fonts"

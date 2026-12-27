@@ -160,8 +160,9 @@ offers only the newest `patched` record, so FMC users are never offered Cinder),
 
 ## Ember
 
-A copy of Cinder (the same deleted stock apps, app rows, back swipe, slides, page dots) with figOS's look on
-the stock LVGL, without figOS's own renderer. Three hooks of header version 19, one of 20 and one of 21:
+A copy of Cinder (the same deleted stock apps except Phone Call, which stays, app rows, back swipe, slides, page
+dots) with figOS's look on the stock LVGL, without figOS's own renderer. Three hooks of header version 19, one of
+20 and one of 21:
 
 - `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
   pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
@@ -191,11 +192,11 @@ scroll bar, the page dots, the slot frame and the text fonts, out of the same so
 stub's own `stock.rs`. `[wp3]` in `firmware.toml` takes `drop_views`, `keep_widgets`, `res_e` and `fonts` as `[wp2]` does.
 What is different there:
 
-- The same stock apps are deleted, but Alarms, Timers and the Recorder stay: on this watch the app API has no alarm, no
-  microphone and no files (docs/abi-1.4.md "Watch models"), so no app could take their place. Left are Heart Rate,
-  Blood Oxygen, Active Score, Activity, Sleep, Stress, Recorder, Music, Timers, Alarms, Find My Phone and Settings, in
-  the List and in the Grid, where the installed apps have their icons too (`KEEP` in the stub, `applist::app_rows` and
-  `app_grid` in FMC's).
+- The same stock apps are deleted, but Phone Call, Alarms, Timers and the Recorder stay: on this watch the app API
+  has no alarm, no microphone and no files (docs/abi-1.4.md "Watch models"), so no app could take their place. Left are
+  Heart Rate, Blood Oxygen, Active Score, Activity, Sleep, Stress, Recorder, Phone Call, Music, Timers, Alarms, Find
+  My Phone and Settings, in the List and in the Grid, where the installed apps have their icons too (`KEEP` in the stub,
+  `applist::app_rows` and `app_grid` in FMC's).
 - Messages are in `sans36` at 2 bits a pixel, made of `font36`'s letters.
 - No `/NAND2:`: this watch has 31 MB for apps already, and its stock has a `/NAND2:` of its own, the Recorder's. No
   loader in res_e: the App Loader comes over BLE.
