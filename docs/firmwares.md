@@ -93,8 +93,8 @@ from `/NAND:/wp2apps` to `/NAND2:/wp2apps`. From then on installs, data and widg
 goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
 An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
-the stub puts it in place of an installed one with a lower package version, or of none. That version is 7: 2 came with
-the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+the stub puts it in place of an installed one with a lower package version, or of none. That version is 8: 2 came with
+the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms, 8 with ongoing activities (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
 
 Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`
@@ -198,9 +198,9 @@ scroll bar, the page dots, the slot frame and the text fonts, out of the same so
 stub's own `stock.rs`. `[wp3]` in `firmware.toml` takes `drop_views`, `keep_widgets`, `res_e` and `fonts` as `[wp2]` does.
 What is different there:
 
-- The same stock apps are deleted, but Alarms, Timers and the Recorder stay: on this watch the app API has no alarm, no
-  microphone and no files (docs/abi-1.4.md "Watch models"), so no app could take their place. Left are Heart Rate,
-  Blood Oxygen, Active Score, Activity, Sleep, Stress, Recorder, Music, Timers, Alarms, Find My Phone and Settings, in
+- The same stock apps are deleted, but the Recorder stays: on this watch the app API has no files (docs/abi-1.4.md
+  "Watch models"), so no app could take its place. Left are Heart Rate,
+  Blood Oxygen, Active Score, Activity, Sleep, Stress, Recorder, Music, Stopwatch, Timers, Alarms, Find My Phone and Settings, in
   the List and in the Grid, where the installed apps have their icons too (`KEEP` in the stub, `applist::app_rows` and
   `app_grid` in FMC's).
 - Messages are in `sans36` at 2 bits a pixel, made of `font36`'s letters.

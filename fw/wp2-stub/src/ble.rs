@@ -380,6 +380,7 @@ fn msg(ram: &mut StubRam, slot: u8, data: &[u8]) -> Status {
 
 fn drop_data(slot: u8) {
     crate::alarm::wp2_alarm(slot, 0);
+    stub_ram().ongoing_gone.fetch_or(1 << slot, core::sync::atomic::Ordering::AcqRel);
     // stub 27: a deleted face app leaves the face to the stock
     if crate::view::face_slot(false) == slot {
         fs::unlink(FACE_PATH);

@@ -210,7 +210,7 @@ class EmberWp3Test(unittest.TestCase):
 
     def test_stock_apps(self):
         """The deleted ones are gone from the List and the Grid (frames), and their views go back at once."""
-        emu, (gone, kept) = self.emu, ((0x6A, 0xCD), (0xF6, 0x81, 0x61))
+        emu, (gone, kept) = self.emu, ((0x6A, 0xCD), (0xF6, 0x81, 0x61, 0x1C))
         self.button()
         self.on(LIST_VIEW)
         self.shot("0-list")

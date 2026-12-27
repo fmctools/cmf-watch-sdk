@@ -476,6 +476,8 @@ can't be read back. So the stub answers its own release:
   (`0x1018981E`) and reset (`0x101895DC`) at it; 0 in FMC. `StubRam` grows by `fx` (0xD58) and three `swipe_*` fields. The
   loader (package version 6) hands a back drag of its view to the stub through `fx.api` when the stub is 44 or later and
   set it. Order: any; with an older loader or stub the drag is the loader's own as before.
+- Stub 46 (no ABI bump, no header change): ongoing activities, the chip on the watch face ("Ongoing activity" below).
+  `StubRam.ongoing` is its function for the loader (package version 8), 0 on the Watch 3 Pro.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 
@@ -819,6 +821,28 @@ not yet on hardware, deep sleep above all. Stock side: `docs/recon.md`, "Period 
   the stock's message list with the popup of a phone message (vibration unless do-not-disturb); it covers the app
   (`PAUSE`). `0`; `-11` within 5 s of the last one; `-22` malformed or an older loader; `-95` on the Watch 3 Pro.
 
+## Ongoing activity (stub 46, loader 8, Watch Pro 2, no ABI bump)
+
+SDK: `Api::ongoing(Option<Ongoing>) -> i32`. Examples: `sdk/examples/timer` (a countdown), `ongoing-probe` (unknown
+length). Proof: `tests/test_ongoing_e2e.py` (emulator); not yet on hardware.
+
+An app that leaves something running shows it on the watch face after it is closed: a chip at 6 o'clock, figOS's look,
+with the app's own package icon in a ring. A tap opens the app.
+
+- Record `[0x27, 9, 0, 0, <total u32>, <left u32>, <kind u8>]`, LE, alone in a batch. `left` of `total` of the ring is
+  lit. Kind 0 stands until the next call; 1 runs out by itself, both are ms (24 days at most); 2 is an arc that turns.
+  `total` 0 takes the chip off. `0`; `-1` out of range; `-12` no memory; `-22` an unknown kind or an older loader; `-95` a
+  stub before 46 or the Watch 3 Pro.
+- It outlives the app and the loader but **not a reboot** (RAM; an alarm does from stub 45 on): set it again when the app is opened. A
+  countdown goes at its end, the other two 12 hours after the last call; deleting the app takes it off.
+- It is a picture only: the end makes no sound and starts nothing, that is `Api::alarm`'s.
+- One per app, four at once (a fifth pushes the oldest out). The face shows the newest, and none for the app that is
+  the face itself. Not in the always-on display that a face app draws.
+- The ring is Ember's accent there, the stock's orange elsewhere. The turning arc is drawn 30 times a second while the
+  face is lit: prefer the other two when the app knows how far it is.
+- The stub (`fw/wp2-stub/src/ongoing.rs`) puts it on the stock face's LVGL screen as two images. The disc with its
+  ring is drawn by `wp2_core::ongoing::draw`: the stock's `lv_arc` has no smooth edges.
+
 ## Notifications (stub 36, Watch Pro 2, no ABI bump)
 
 The stock keeps the last ten messages in RAM. An app that writes the file `ncfg` (`Api::file_write`) has the stub do
@@ -917,7 +941,7 @@ for it and leaves the feature off its screen.
 |---|---|---|
 | `gyroscope` | `-95` (no gyroscope) | yes |
 | `steps` | yes | `-95` |
-| `alarm`, `notify` | yes | `-95` |
+| `alarm`, `notify`, `ongoing` | yes | `-95` |
 | `Class::Music` (the music tile) | yes | `-95` |
 | AUDIO, MIC | yes | yes |
 | FILE (`file_read`, `file_write`, `file_delete`) | yes | yes |

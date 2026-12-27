@@ -135,7 +135,8 @@ fn arm() {
     register(&OPS, 0, 0);
 }
 
-fn clock() -> u32 {
+/// ms of the stock's 8 Hz clock
+pub fn clock() -> u32 {
     let ms: extern "C" fn() -> u64 = unsafe { transmute(CLOCK_MS as usize) };
     ms() as u32
 }
