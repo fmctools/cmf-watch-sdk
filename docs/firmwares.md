@@ -160,9 +160,11 @@ offers only the newest `patched` record, so FMC users are never offered Cinder),
 
 ## Ember
 
-A copy of Cinder (the same deleted stock apps except Phone Call, which stays, app rows, back swipe, slides, page
-dots) with figOS's look on the stock LVGL, without figOS's own renderer. Three hooks of header version 19, one of
-20 and one of 21:
+A copy of Cinder (the same deleted stock apps except Phone Call (both watches) and Exercise and Exercise Records
+(Watch Pro 2 only), which stay, app rows, back swipe, slides, page dots) with figOS's look on the stock LVGL,
+without figOS's own renderer. Exercise returns without its 19 `.ajs` animation videos (59 MB): `res_e` still carries
+only the fonts and the App Loader, `sport_prepartion_view` finds no `/NAND:E/<n>.ajs` and carries on, and `/NAND2:`
+keeps its space. Three hooks of header version 19, one of 20 and one of 21:
 
 - `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
   pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
