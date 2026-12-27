@@ -13,7 +13,7 @@ const KEEP: [u8; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 17, 18, 19, 23, 24];
 static HEADER: StubHeader = StubHeader {
     applist_layout: layout,
     applist_grid_layout: grid,
-    // "Hidden apps" in the stock Settings: the stock apps a long press in the list hid (wp2_core::hidden)
+    // "Hidden apps" in the stock Settings: the apps a long press in the list hid (wp2_core::hidden)
     settings_layout: Some(settings::wp2_settings_layout_hidden),
     // the cards drop the widgets and views of the deleted stock apps (firmware.toml drop_views, keep_widgets)
     cards_read: Some(card::wp2_cards_read),

@@ -388,6 +388,8 @@ fn drop_data(slot: u8) {
     fs::unlink(&data_path(slot, true));
     fs::unlink(&widget_path(slot));
     fs::unlink(&blob_path(slot));
+    // stub 47: the next app in the slot shows in the app list
+    wp2_core::hidden::set(wp2_core::hidden::slot(slot), false);
 }
 
 // Stub 8: the phone sets an app's widget record or start blob, running or not (docs/widget-push.md). The same bytes

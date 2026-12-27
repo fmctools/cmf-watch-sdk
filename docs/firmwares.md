@@ -133,17 +133,21 @@ Grid View (Settings > App view, the stock waterfall style) has the same 25 icons
 `applist::grid_apps(data, keep)` (a firmware's own `applist_grid_layout`) puts an icon per installed app first and
 hides the stock icons not in `keep`.
 
-### Hidden stock apps
+### Hidden apps
 
-Cinder and Ember, stub 43 with the App Loader inside them (package version 5 or later). A long press on a kept stock row or icon
-opens the loader's sheet: "Hide" takes the app off the list and the grid. "Hidden apps", the last row of the stock
-Settings, says how many there are and lists them; a tap on one shows it again. Settings itself cannot be hidden. Only the
-list changes: the app's widget cards and pages stay, and nothing is deleted.
+Cinder and Ember: the stock apps from stub 43, the installed ones from stub 47 with the App Loader inside it (package
+version 9 or later). A long press on a row or icon of the list opens the loader's sheet: "Hide" takes the app off the
+list and the grid. "Hidden apps", the last row of the stock Settings, says how many there are and lists them; a tap on
+one shows it again, a long press opens its sheet, with "Show" in place of "Hide" (an installed app's widget, page, watch
+face and delete are there too). Settings itself cannot be hidden. Only the list changes: the app's widget cards and
+pages stay, nothing is deleted, and the double press still starts it.
 
-The state is a bit per stock row in `/NAND:/wp2apps/hide.cfg` (`wp2_core::hidden`), written by the loader and read by the
-stub at every layout of the list. There is no new hook: `app_rows` and `grid_apps` filter `keep`, and a firmware takes the
-Settings row with `settings_layout: Some(settings::wp2_settings_layout_hidden)`. The loader takes the icons and the names
-(in the watch's language) from the stock list's own scene. FMC and the Watch 3 Pro do not have it. e2e:
+The state is a u64 in `/NAND:/wp2apps/hide.cfg` (`wp2_core::hidden`): a bit per stock row, from bit 32 on a bit per app slot
+(stubs 43 to 45 read and write only the first four bytes). The loader writes it, the stub reads it at every layout of the
+list. An update of an app keeps it hidden; when it is deleted, or another app takes its slot, the bit goes (`ble.rs`
+`drop_data`, the loader's Delete). There is no new hook: `app_rows` and `grid_apps` leave the hidden ones out, and a firmware
+takes the Settings row with `settings_layout: Some(settings::wp2_settings_layout_hidden)`. The loader takes the stock icons
+and names (in the watch's language) from the stock list's own scene. FMC and the Watch 3 Pro do not have it. e2e:
 tests/test_hidden_apps_e2e.py.
 
 Watch 3 Pro (FMC, stub 21): the List style always shows a row per installed app first, with its package icon and its
