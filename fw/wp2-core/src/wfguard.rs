@@ -4,6 +4,9 @@
 // - a boot that finds the flag at "loading" means the face took the watch down while it loaded: fall back now;
 // - at "loaded" (LOADED_MS passed) only the MAX_DEATHS-th death in a row falls back. lv_timers stand still while the
 //   screen is off, so this stage can last until the next wake and one unrelated reset must not cost the user's face;
+// - a flag set SURVIVED_MS ago or earlier by the clock is no death at all: the face ran that long, only the timers
+//   stood still (glances of a few seconds never add up to SURVIVED_MS). A hung face does not get there, the stock's
+//   watchdog resets the watch after 11 s;
 // - power off, the menu reboot and the OTA reboot drop the flag.
 // One set of hooks for both models; `Device` holds what differs (WP2 1.0.0.73 and Watch 3 Pro 1.0.1.77).
 use core::ffi::c_void;
@@ -53,6 +56,8 @@ pub struct Device {
     pub fs_read: u32,
     pub fs_write: u32,
     pub fs_unlink: u32,
+    /// () -> UTC seconds of the RTC, which a reset does not stop
+    pub utc_now: u32,
     /// called on every power off and menu reboot, factory reset included
     pub power_prepare: u32,
     /// save_all_data, called by the OTA's forced reboot
@@ -80,6 +85,7 @@ pub const WP2: Device = Device {
     fs_read: crate::stock::FS_READ,
     fs_write: crate::stock::FS_WRITE,
     fs_unlink: crate::stock::FS_UNLINK,
+    utc_now: 0x100C_148D,
     power_prepare: 0x1014_A8FD,
     save_all: 0x100C_6235,
     para_size: 0x80,
@@ -103,6 +109,7 @@ pub const WP3: Device = Device {
     fs_read: 0x1011_6121,
     fs_write: 0x1011_617D,
     fs_unlink: 0x1011_6639,
+    utc_now: 0x100B_3CCD,
     power_prepare: 0x1015_70C1,
     save_all: 0x100B_A94D,
     para_size: 0xF0,
@@ -164,6 +171,15 @@ pub fn at_boot(flag: Option<Watch>, active: u32) -> Option<Watch> {
     }
 }
 
+/// 2020-01-01: the clock was never set before it
+const CLOCK_SET: u32 = 1_577_836_800;
+
+/// The flag was set at `set_at` and the watch booted at `now` (UTC seconds): the face ran for SURVIVED_MS in between.
+/// Never with a clock that was not set or went back.
+pub fn outlived(set_at: u32, now: u32) -> bool {
+    set_at >= CLOCK_SET && now.checked_sub(set_at).is_some_and(|s| s >= SURVIVED_MS / 1000)
+}
+
 fn id_at(para: &[u8], i: usize) -> u32 {
     let o = ENTRIES + i * 16;
     u32::from_le_bytes([para[o], para[o + 1], para[o + 2], para[o + 3]])
@@ -201,23 +217,33 @@ macro_rules! call {
     };
 }
 
-fn read_flag(dev: &Device) -> Option<Watch> {
+/// The flag file: the Watch, then the clock when it was set (stub 45; 0 in an older stub's 8 bytes).
+const FLAG_SIZE: usize = 12;
+
+fn read_flag_at(dev: &Device) -> Option<(Watch, u32)> {
     let mut file = [0u8; FILE_SIZE];
     if call!(dev.fs_open, fn(*mut u8, *const u8, u8) -> i32)(file.as_mut_ptr(), FLAG.as_ptr(), FS_READ) < 0 {
         return None;
     }
-    let mut raw = [0u8; 8];
-    let n = call!(dev.fs_read, fn(*mut u8, *mut u8, u32) -> i32)(file.as_mut_ptr(), raw.as_mut_ptr(), 8);
+    let mut raw = [0u8; FLAG_SIZE];
+    let n = call!(dev.fs_read, fn(*mut u8, *mut u8, u32) -> i32)(file.as_mut_ptr(), raw.as_mut_ptr(), FLAG_SIZE as u32);
     call!(dev.fs_close, fn(*mut u8) -> i32)(file.as_mut_ptr());
-    if n == 8 { Watch::decode(&raw) } else { None }
+    let set_at = if n == FLAG_SIZE as i32 { u32::from_le_bytes([raw[8], raw[9], raw[10], raw[11]]) } else { 0 };
+    if n >= 8 { Watch::decode(&raw[..8]).map(|w| (w, set_at)) } else { None }
 }
 
-// always 8 bytes from offset 0, so an existing file needs no truncate
+fn read_flag(dev: &Device) -> Option<Watch> {
+    read_flag_at(dev).map(|(w, _)| w)
+}
+
+// always the same length from offset 0 (an older stub's file only grows), so an existing file needs no truncate
 fn write_flag(dev: &Device, watch: Watch) {
     let mut file = [0u8; FILE_SIZE];
     if call!(dev.fs_open, fn(*mut u8, *const u8, u8) -> i32)(file.as_mut_ptr(), FLAG.as_ptr(), FS_WRITE_CREATE) >= 0 {
-        let raw = watch.encode();
-        call!(dev.fs_write, fn(*mut u8, *const u8, u32) -> i32)(file.as_mut_ptr(), raw.as_ptr(), 8);
+        let mut raw = [0u8; FLAG_SIZE];
+        raw[..8].copy_from_slice(&watch.encode());
+        raw[8..].copy_from_slice(&call!(dev.utc_now, fn() -> u32)().to_le_bytes());
+        call!(dev.fs_write, fn(*mut u8, *const u8, u32) -> i32)(file.as_mut_ptr(), raw.as_ptr(), FLAG_SIZE as u32);
         call!(dev.fs_close, fn(*mut u8) -> i32)(file.as_mut_ptr());
     }
 }
@@ -247,7 +273,8 @@ pub unsafe fn boot(dev: &Device, para: *mut u8, timers: Timers) -> i32 {
         return rc;
     }
     let active = id_at(p, usize::from(p[5]) % n);
-    let watch = match at_boot(read_flag(dev), active) {
+    let flag = read_flag_at(dev).filter(|&(_, set_at)| !outlived(set_at, call!(dev.utc_now, fn() -> u32)()));
+    let watch = match at_boot(flag.map(|(w, _)| w), active) {
         Some(watch) => watch,
         None => {
             let Some(i) = fall_back(p, dev.builtin) else { return rc };
@@ -457,6 +484,16 @@ mod tests {
         // picked over BLE with the screen off, reset before the next wake
         let flag = Watch { id: 0x335, stage: Stage::Picked, deaths: 0 };
         assert_eq!(at_boot(Some(flag), 0x335), Some(Watch { stage: Stage::Loading, ..flag }));
+    }
+
+    #[test]
+    fn a_reset_long_after_the_load_is_no_death() {
+        let t = 1_798_000_000; // 2026-12
+        assert!(outlived(t, t + 65) && outlived(t, t + 9 * 3600));
+        assert!(!outlived(t, t + 64) && !outlived(t, t));
+        assert!(!outlived(t, t - 100), "the clock went back");
+        assert!(!outlived(0, t), "an older stub's flag, or set before the clock");
+        assert!(!outlived(30, 200), "a clock that was never set");
     }
 
     #[test]

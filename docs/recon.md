@@ -1022,7 +1022,8 @@ handler's own storage flush (`0x100C6234`) hits, so the first fault is masked.
 | Persistence | the mirror is inside data_storage type 1 (`0x3800ACD0`, 0x12F8 B, NOR ring at 0x488000, table `0x101F2C78`). `0x101B5A6E(type, -1)` writes a record. Type 1 is written only by `0x100C6234` (power-off `0x10148C60`, menu reboot `0x10148CF4`, `0x101CE678`, the fatal handler) and the factory reset. `AT REBOOT` and a watchdog reset go straight to `0x100EEFF4` and lose a list change: in the emulator a `0x9055` unlist was gone after `AT REBOOT` | high (static + emulator) |
 
 The guard (wp2-core `wfguard.rs`, the same code for both models; stub header version 2, fields 9..13) keeps
-`/NAND:/wp2wfgrd`: 8 B `'G', stage, deaths, 0, u32 id`, for the active face only.
+`/NAND:/wp2wfgrd`: 12 B `'G', stage, deaths, 0, u32 id, u32 clock` (UTC seconds when it was set; 8 B without it before
+stub 45), for the active face only.
 
 | Stage | Set by | A boot that finds it for the active face |
 |---|---|---|
@@ -1030,6 +1031,11 @@ The guard (wp2-core `wfguard.rs`, the same code for both models; stub header ver
 | 1 loading | boot, or the parser getting a picked face | falls back at once |
 | 2 loaded | `lv_timer` 3 s after "loading" | a death; the 3rd in a row falls back |
 | no file | `lv_timer` 65 s after "loading" (covers the first minute tick); power off, menu reboot, OTA reboot | loading |
+
+Since stub 45 a flag that was set 65 s ago or earlier by the RTC counts as no file, whatever its stage: glances of a
+few seconds never let the 65 s `lv_timer` run out, so three unrelated restarts in as many days used to cost the face
+(issue #123). A clock that was never set or went back, and an older stub's flag, keep the table's rules. The clock is
+`0x100C148C()` (Watch 3 Pro `0x100B3CCC()`). A hung face cannot pass as one that ran: the watchdog resets after 11 s.
 
 A flag of another id is stale (the change to that face was lost with the reset) and is replaced. A fallback makes the
 next listed built-in after the bad one active, round the list (with none listed the active entry becomes the next of
@@ -1075,8 +1081,8 @@ Not covered:
   list editor preview;
 - the photo face and new content under the id that is already active: picked at run time they are not armed by the
   parser and cost one more fault;
-- three hard resets in a row within 65 s of screen-on time fall back without need, and so does one reset in the 3 s
-  after a load;
+- three hard resets in a row, each within 65 s of the last load, fall back without need, and so does one reset in the
+  3 s after a load; a clock set forward in that time spares a bad face one death;
 - `AT REBOOT` counts as a death (kept on purpose: it is a way out of a hung face);
 - if NAND does not take the flag there is no guard;
 - four of the nine sites never ran in the e2e, on either model (checked against the stock bytes only): power off and

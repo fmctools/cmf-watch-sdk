@@ -96,9 +96,11 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 43 = Cinder and Ember: a long press on a stock app hides it from the app list (hidden.rs), "Hidden apps" in the stock
 //      Settings brings it back; no new hook
 // 44 = Cinder, Ember: screens slide in and out on the composer (fw/wp2-stub/src/fx.rs, StubRam::fx), with a copy of the
-//      screen they leave; stub header version 22. Watch Pro 2, every firmware: a pushed widget record shows on a card
-//      that is already laid out (card.rs `update`)
-pub const STUB_VERSION: u32 = 44;
+//      screen they leave; stub header version 22
+// 45 = Watch Pro 2: the phone sees the watch's real battery and that it charges (bat.rs, header version 23), and a
+//      pushed widget record shows on a card that is already laid out (card.rs `update`). Both watches: a restart later
+//      than SURVIVED_MS after the face came up does not count against it (wfguard.rs)
+pub const STUB_VERSION: u32 = 45;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {
@@ -122,6 +124,10 @@ pub const WASM_SLOT: u8 = 0xFB;
 pub const VOLUME_SLOT: u8 = 0xFA;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
+/// The Watch Pro 2's last words of it, past StubRam (up to 0xE00) and msg.rs's buffer: the subscription to the battery's
+/// power state, the stack's struct _bt_gatt_ccc (bat.rs; zeroed at boot)
+pub const BAS_CCC_SIZE: u32 = 0x38;
+pub const BAS_CCC: u32 = STUB_RAM + STUB_RAM_SIZE - BAS_CCC_SIZE;
 // stub 11: 128 KiB. A budget, not a reserve: the stub allocates exactly the image from ResFbHeap, and only while the
 // loader's view is open. Stubs up to 10 take 64 KiB and refuse a bigger loader (END Invalid).
 pub const LOADER_SIZE: u32 = 0x2_0000;
@@ -392,6 +398,10 @@ pub struct StubRam {
     pub swipe_speed: i16,
     pub swipe_at: u32,
     pub swipe_dev: u32,
+    // stub 45 (fw/wp2-stub/src/bat.rs): the last power state sent and the last percent + 1 sent over HFP, 0 = none
+    // since the connect
+    pub last_bas_ps: u16,
+    pub last_hfp_bat: u8,
 }
 
 pub const NO_FACE: u8 = 0xFF;
