@@ -193,7 +193,7 @@ What is different there:
 
 - The same stock apps are deleted, but the Recorder stays: on this watch the app API has no files (docs/abi-1.4.md
   "Watch models"), so no app could take its place. Left are Heart Rate,
-  Blood Oxygen, Active Score, Activity, Sleep, Stress, Recorder, Music, Timers, Alarms, Find My Phone and Settings, in
+  Blood Oxygen, Active Score, Activity, Sleep, Stress, Recorder, Music, Stopwatch, Timers, Alarms, Find My Phone and Settings, in
   the List and in the Grid, where the installed apps have their icons too (`KEEP` in the stub, `applist::app_rows` and
   `app_grid` in FMC's).
 - Messages are in `sans36` at 2 bits a pixel, made of `font36`'s letters.

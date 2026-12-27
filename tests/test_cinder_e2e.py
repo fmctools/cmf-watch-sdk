@@ -1,6 +1,6 @@
 """Cinder's app list (firmwares/cinder, docs/firmwares.md "Stock app list"): a row per installed app at the top of the
 stock list, then only the kept stock rows (Heart Rate, Blood Oxygen, Active Score, Activity, Sleep, Stress,
-Music, Timers, Alarms, Find My Phone, Settings); a tap starts the app, its end comes back to the list. Needs
+Music, Stopwatch, Timers, Alarms, Find My Phone, Settings); a tap starts the app, its end comes back to the list. Needs
 target/cinder/app-wp2.bin (scripts/build-fw cinder), target/loader.wp2app and hello (scripts/build-app). Frames go
 to runs/cinder/."""
 import unittest
@@ -57,7 +57,8 @@ class CinderAppListTest(unittest.TestCase):
             save_png(OUT / "sheet-back.png", *emu.frame())
 
             # the kept stock rows after hello and Heart Rate; the stock rows between them are hidden
-            for row, (name, view) in enumerate((*HEALTH, ("music", MUSIC_VIEW), ("timers", 0x61), ("alarms", 0x81)), start=2):
+            for row, (name, view) in enumerate((*HEALTH, ("music", MUSIC_VIEW), ("stopwatch", 0x1C),
+                                                   ("timers", 0x61), ("alarms", 0x81)), start=2):
                 harness.to_app_list(emu, bottom=False)
                 up = max(0, row - 3)  # rows to scroll: a drag that stops before it lets go, so the list does not glide
                 for n in [4] * (up // 4) + [up % 4] * (up % 4 > 0):  # 4 rows fit on the screen

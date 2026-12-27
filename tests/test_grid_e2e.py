@@ -84,12 +84,12 @@ class GridTest(unittest.TestCase):
         # icon 2: Blood Oxygen, after Heart Rate (stub 40 has the health apps again)
         tap(emu, 2)
         self.assertEqual(harness.focused(emu), OXYGEN_VIEW)
-        # Settings, the last one, on the right
+        # Settings, the last one, in the middle
         open_grid(emu)
         for _ in range(3):
             harness.swipe(emu, 233, 400, 233, 80, pause=2)
         save_png(OUT / "cinder-end.png", *emu.frame())
-        emu.send("t 1 378 338", "t 0 378 338", pause=3)
+        emu.send("t 1 233 338", "t 0 233 338", pause=3)
         self.assertEqual(harness.focused(emu), SETTINGS_VIEW)
         self.healthy(emu)
 
