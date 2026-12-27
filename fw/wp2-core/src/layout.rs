@@ -100,7 +100,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 45 = Watch Pro 2: the phone sees the watch's real battery and that it charges (bat.rs, header version 23), and a
 //      pushed widget record shows on a card that is already laid out (card.rs `update`), an app's alarm outlives a
 //      reboot and opens its app once another one that ran is gone (alarm.rs). Both watches: a restart later
-//      than SURVIVED_MS after the face came up does not count against it (wfguard.rs)
+//      than SURVIVED_MS after the face came up does not count against it (wfguard.rs). Cinder, Ember: the stock
+//      Stopwatch, Timers and Alarms are back in the list
 pub const STUB_VERSION: u32 = 45;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
