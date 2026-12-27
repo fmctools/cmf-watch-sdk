@@ -207,6 +207,46 @@ Release: as Cinder's, with the model `ember`, the variable `FMC_LIVE_PATCHED_EMB
 a push to main drafts it too. The Watch 3 Pro's is the model `ember-wp3` (`FMC_LIVE_PATCHED_EMBER_WP3`, `ember-wp3-stub-vN`; the App Loader is the wp3 one). Findings: docs/recon.md "Quick
 settings"; e2e: tests/test_ember_e2e.py.
 
+## Flint
+
+Ember with two stock apps back: **Phone Call** on both watches, and **Exercise + Exercise Records** on the Watch
+Pro 2 only — without Exercise's 19 `.ajs` animation videos. About shows `<version>-flint`. Everything else is
+Ember's: Cinder's deleted apps (minus those two), app rows (24 slots), back swipe, slides, page dots, quick
+settings, Google Sans fonts, accent, scroll bar, slot frame and `/NAND2:` on the Watch Pro 2. The stub crates are
+copies of Ember's (`firmwares/flint/wp{2,3}-stub`, packages `flint-wp2-stub` / `flint-wp3-stub`); the shared hooks
+stay in `fw/wp2-stub`.
+
+What differs from Ember, by `firmware.toml` and the stubs' `KEEP`:
+
+- **Phone Call (both watches)**: `call_tag_view`, `call_dial_view`, `call_contacts_view` and `call_records_view`
+  leave `drop_views`; row 11 (WP2) / bit 15 (WP3) join `KEEP`; widgets 72-86 (WP2) / 11-13 (WP3, the stock tap
+  targets `call_records_view` / `call_contacts_view` / `call_dial_view`) join `keep_widgets`. The incoming-call
+  box (`btcall_view`, msgbox 246) is a popup over these views and lands on them for answer/reject.
+- **Exercise (Watch Pro 2 only)**: the ten sport views leave `drop_views`; rows 0/1 join `KEEP`; widgets 87-91
+  join `keep_widgets`. The videos stay out: `res_e` is unchanged (fonts + `L.pkg`, ~9.7 MB, nothing over the
+  16 MiB `/NAND2:` reserve), and `sport_prepartion_view` finds no `/NAND:E/<n>.ajs` and carries on
+  (docs/recon.md "/NAND:E") — the GO screen renders without its animation, and the 48 MB app volume keeps its
+  space. On the Watch 3 Pro Exercise (and AI Coach) stay deleted: its row pulls in AI Coach and its stretching
+  videos.
+- Size: identical to Ember's. The deleted apps' code was never removed from `app.bin` (only unreachable); Flint
+  flips the view-table entries back to the stock procs, so `app-*.bin`, `fw-*.bin`, `res_e-*.bin` and the stubs
+  are byte-for-byte the same sizes as Ember's.
+
+Build: `scripts/build-fw flint` (loader + `target/flint/app-<model>.bin`), `scripts/build-fw flint --ota` for
+`fw-<model>.bin`. Flashing to a physical watch goes through the stock OTA client (`tools/ota_client.py` in
+cmf-watch-utils) with the full `fw-flint-*.bin`, or `cmf-watch-utils ota actions` with a TEMP-only image
+(`wp2apps ota-image --temp-only`).
+
+Release: as Ember's, with the models `flint` (Watch Pro 2) and `flint-wp3` (Watch 3 Pro), the variables
+`FMC_LIVE_PATCHED_FLINT` / `FMC_LIVE_PATCHED_FLINT_WP3` and tags `flint-stub-vN` / `flint-wp3-stub-vN` in
+`.github/workflows/fmc-release.yml`. Until those records exist the workflow refuses a Flint draft; the firmware
+builds and flashes without them.
+
+Testing: verified on a physical **Watch Pro 2** (2026-12-27): boots, app list shows Exercise, Exercise Records
+and Phone Call; Exercise list, preparation/GO screen (no `.ajs` shipped) and Records render; Phone Call opens
+Recents/Contacts/Keypad. **Not tested on the Watch 3 Pro**: the WP3 build is emulator/static-checked only (view
+tables and `res_e` verified, no hardware boot, no connected-call check). See the PR for details.
+
 ## Page dots (Cinder)
 
 While the face and its card pages move, and 2 s after, a dot per page shows at 6 o'clock over them (header version 16,

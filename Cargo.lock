@@ -31,6 +31,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "flint-wp2-stub"
+version = "0.1.0"
+dependencies = [
+ "wp2-core",
+ "wp2-stub",
+]
+
+[[package]]
+name = "flint-wp3-stub"
+version = "0.1.0"
+dependencies = [
+ "fmc-wp3-stub",
+ "wp2-core",
+]
+
+[[package]]
 name = "fmc-wp2-stub"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,15 @@
+[package]
+name = "flint-wp3-stub"
+description = "Flint's stub for the Watch 3 Pro: Ember's shell with Phone Call restored"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+wp2-core = { path = "../../../fw/wp2-core" }
+fmc-wp3-stub = { path = "../../fmc/wp3-stub" }
+
+[[bin]]
+name = "flint-wp3-stub"
+test = false
+bench = false

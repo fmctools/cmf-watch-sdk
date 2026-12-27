@@ -1,0 +1,15 @@
+[package]
+name = "flint-wp2-stub"
+description = "Flint's stub for the Watch Pro 2: Ember's shell with Phone Call and Exercise restored"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+wp2-core = { path = "../../../fw/wp2-core" }
+wp2-stub = { path = "../../../fw/wp2-stub" }
+
+[[bin]]
+name = "flint-wp2-stub"
+test = false
+bench = false
