@@ -101,7 +101,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      pushed widget record shows on a card that is already laid out (card.rs `update`), an app's alarm outlives a
 //      reboot and opens its app once another one that ran is gone (alarm.rs). Both watches: a restart later
 //      than SURVIVED_MS after the face came up does not count against it (wfguard.rs)
-pub const STUB_VERSION: u32 = 45;
+// 46 = the ongoing activity chip (PR #130)
+// 47 = Ember: our player in place of the stock music screen (music.rs, header version 24; 0x11 on the Watch 3 Pro)
+pub const STUB_VERSION: u32 = 47;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {
@@ -405,6 +407,8 @@ pub struct StubRam {
     pub last_hfp_bat: u8,
     // stub 45 (alarm.rs view_gone): a bit per slot whose due alarm opened its app a second time already
     pub alarm_again: u32,
+    // Ember's player (fw/wp2-stub/src/music.rs): its state while view 0x90 is laid out, 0 = it is not
+    pub music: u32,
 }
 
 pub const NO_FACE: u8 = 0xFF;

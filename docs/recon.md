@@ -1708,6 +1708,22 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 | Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
 | Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |
 
+## Music screen (Ember, stub header 24)
+
+JX402 1.0.0.73 and jx402_08 1.0.1.77, disassembly, then the emulator with a phone made of RAM stubs (2026-12-28;
+tests/test_player_e2e.py, tests/test_ember_wp3_e2e.py `test_player`). Our proc: `fw/wp2-stub/src/music.rs`.
+
+| Item | Watch Pro 2 | Watch 3 Pro | Confidence |
+|---|---|---|---|
+| View | `0x90` `music_main_view`, presenter `0x10073F59`, descriptor `0x101ED228` | `0x90`, presenter `0x10060A81`, descriptor `0x10218564` | high |
+| Properties | link `0x31`, media there `0x4C`, playing `0x4D`, command `0x4E`, info `0x4F`, volume `0x50` | `0x34`, `0x53`, `0x54`, `0x55`, `0x56`, `0x57` | high |
+| Info, volume, commands | title at 0, artist at `0x41`, 0x41 bytes each; `{u8 most, u8 now}`; 1 play, 2 pause, 3 previous, 4 next, 5 louder, 6 quieter | the same | high |
+| Repaint | the phone's media message posts event `0xD3`; the launcher (table at `0x1005E054`, entry 8, `0x1005E3F9`) posts PAINT to `0x90`, `0x91` and `0x64` through `0x101AD11E(view)`. Nothing repaints it by a timer | launcher table at `0x10045A78`, `0x10045FB9`: `0x1019DD58(5, …, {0x90, 0x10A, 0x91}, 3)`; one view: `0x101D5720(view)` | high (static); the post itself: emulator |
+| Keys | message 13, data `{u32 key, u8 taken}`. Quick Gestures `0x20000036`, `0x10000036`: properties `0x8F`, `0x90`, bit 2 next, bit 3 previous | the same keys: property `0xBB` asked with 2 or 3 in its first byte, +0 u8 on, +0x1A u16 action (1 play or pause, 2 previous, 3 next, 4 louder, 5 quieter). The user's button `0x40000001`: asked with 0, three slots of 8 bytes from +9 `{u8 kind, u16 action}`, kind 2 is music | high (static), emulator with faked settings |
+| On the cards | widget `0x5C` (class 3, tap `0x90`, entry in `wgt_reg`): create `0x100A3165`, update `0x100A2FF5` every second, title and three pictures, no artist | no music widget in `wgt_reg`; view `0x10A` `card_music_main_view`, presenter `0x10060A9D`, descriptor `0x10218534`: the music screen as a card | high |
+| Volume popup | hides after 2 s; the crown sends a step every 6 events and buzzes (property `0x26` = 8) | the same | high (static) |
+| Not checked | a real phone: how fast the answers come, long titles, the volume of an Android phone | | — |
+
 ## Watch 3 Pro: Ember (jx402_08 1.0.1.77, stub header 0x10)
 
 The same features as on the Watch Pro 2, re-derived by matching functions and proven in the emulator

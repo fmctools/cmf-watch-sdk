@@ -1,9 +1,11 @@
 #!/usr/bin/env -S uv run --locked --with freetype-py python
-"""scripts/font-bake FIGOS GOOGLESANS: Ember's letters and icons, from a figOS checkout (components/figos: Google Sans
+"""scripts/font-bake FIGOS [GOOGLESANS]: Ember's letters and icons, from a figOS checkout (components/figos: Google Sans
 Flex, SIL OFL 1.1, and the Material Symbols of fig_icons.h, Apache-2.0) and Google Sans for the scripts Flex has not
 (OFL 1.1, github.com/google/fonts ofl/googlesans/GoogleSans[GRAD,opsz,wght].ttf). Writes
-- fw/fonts/*.font: the letters `wp2apps build` puts into the stock's text fonts (src/wp2apps/bitfont.py);
-- fw/wp2-stub/src/font/*.a4 and tables.rs: the quick settings' own (font.rs), in LVGL 8.3's fmt_txt layout."""
+- fw/fonts/*.font: the letters `wp2apps build` puts into the stock's text fonts (src/wp2apps/bitfont.py), only with
+  GOOGLESANS;
+- fw/wp2-stub/src/font/*.a4 and tables.rs: the own ones of the quick settings and the player (font.rs), in LVGL 8.3's
+  fmt_txt layout."""
 from pathlib import Path
 import re
 import struct
@@ -17,7 +19,7 @@ from wp2apps import bitfont  # noqa: E402
 
 OUT = ROOT / "fw/wp2-stub/src/font"
 FONTS = ROOT / "fw/fonts"
-FIGOS, SANS = Path(sys.argv[1]) / "components/figos", sys.argv[2]
+FIGOS, SANS = Path(sys.argv[1]) / "components/figos", (sys.argv[2:] or [None])[0]
 # size (px an em) -> instance (weight, width, optical size), extra px between letters: figOS's own type scale
 TEXT = {18: ("w500-wd104-op10", 0), 24: ("w500-wd110-op12", 0.8), 28: ("w550-wd110-op14", 0.8),
         30: ("w500-wd110-op15", 0.6), 32: ("w550-wd110-op16", 0.6), 34: ("w500-wd110-op18", 0.4),
@@ -30,8 +32,10 @@ ALL = [*CODES, *range(0xA0, 0x250), *range(0x370, 0x530), *range(0x591, 0x5F5), 
        *range(0x1E00, 0x1F00), *range(0x2010, 0x2016), *range(0x2018, 0x2023), 0x2026, 0x2030, 0x2039, 0x203A,
        *range(0x20A0, 0x20C0), 0x2116, 0x2122]
 SANS_WEIGHT, SANS_STRETCH = 550, 1.06  # Google Sans beside Flex at width 110: its strokes, most of its width
-ICONS = ["LIGHT_MODE", "LIGHTBULB", "DO_NOT_DISTURB", "SMARTPHONE", "WATCH", "SETTINGS"]  # U+E000.., 44 px
-SMALL_ICONS = ["BATTERY", "BOLT"]  # U+E100.., 36 px
+ICONS = ["LIGHT_MODE", "LIGHTBULB", "DO_NOT_DISTURB", "SMARTPHONE", "WATCH", "SETTINGS", "VOLUME_DOWN",
+         "VOLUME_UP"]  # U+E000.., 44 px
+SMALL_ICONS = ["BATTERY", "BOLT", "MUSIC_NOTE"]  # U+E100.., 36 px
+BIG_ICONS = ["SKIP_PREVIOUS", "PLAY", "PAUSE", "SKIP_NEXT"]  # U+E200.., 64 px
 SUB = 8  # samples a pixel, each way
 
 
@@ -137,7 +141,10 @@ for size in SHADE:
     out.append(table(f"G{size}", *text(size, *TEXT[size])))
 out.append(table("ICON44", *icons(ICONS, 44)))
 out.append(table("ICON36", *icons(SMALL_ICONS, 36)))
+out.append(table("ICON64", *icons(BIG_ICONS, 64)))
 (OUT / "tables.rs").write_text("\n".join(out))
+if not SANS:
+    sys.exit()
 FONTS.mkdir(exist_ok=True)
 for size, (name, tracking) in TEXT.items():
     (FONTS / f"font{size}.font").write_bytes(letters(size, name, tracking, 4))

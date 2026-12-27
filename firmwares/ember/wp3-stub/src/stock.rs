@@ -3,7 +3,8 @@
 
 use wp2_core::layout::StubRam;
 use wp2_core::model::WP3 as M;
-use wp2_core::{accent, heap, port};
+use core::ffi::CStr;
+use wp2_core::{accent, heap, lvcmd, port};
 
 /// wp2_core::accent's number of this model
 pub const MODEL: u8 = 1;
@@ -54,6 +55,47 @@ pub fn ask_frame(view: u32) {
     unsafe { core::mem::transmute::<usize, extern "C" fn(u32) -> i32>(VIEW_UPDATE)(view) };
 }
 
+// the player
+pub const PROP_PHONE_LINK: u32 = M.prop_phone_link;
+pub const PROP_MEDIA_AVAILABLE: u32 = M.prop_media_available;
+pub const PROP_MEDIA_PLAYING: u32 = M.prop_media_playing;
+pub const PROP_MEDIA_CMD: u32 = M.prop_media_cmd;
+pub const PROP_MEDIA_INFO: u32 = M.prop_media_info;
+pub const PROP_VOLUME: u32 = M.prop_volume;
+pub const PROP_VIBRATE: u32 = M.prop_vibrate;
+pub const FONT_OPEN_STOCK: u32 = M.font_open_stock;
+pub const LVGL_BITMAP_FONT_CLOSE: u32 = M.lvgl_bitmap_font_close;
+pub const FONT_TITLE: &CStr = c"/NAND:B/font32M.font";
+pub const FONT_ARTIST: &CStr = c"/NAND:A/font28M.font";
+pub const FONT_WIDE: &CStr = c"/NAND:C/sans36.font";
+
+/// The media command of a Quick Gestures key as the stock music view answers it (0x10060B81): what the user set for
+/// it, 1 play or pause, 2 previous, 3 next, 4 and 5 volume up and down. 0 = taken, but nothing to send; None = not such
+/// a key, or off.
+pub fn quick_gesture(key: u32) -> Option<u8> {
+    const PROP_GESTURE: u32 = 0xBB; // asked with the gesture in the first byte: +0 u8 on, +0x1A u16 action
+    let mut set = [0u32; 126];
+    set[0] = match key {
+        0x2000_0036 => 2,
+        0x1000_0036 => 3,
+        0x4000_0001 => 0, // the user's button: three of {u8 kind, u16 action} from +9, 8 bytes each; kind 2 is music
+        _ => return None,
+    };
+    let gesture = set[0] != 0;
+    let get: extern "C" fn(u32, *mut u32) -> i32 = unsafe { core::mem::transmute(UX2SYS_GET as usize) };
+    get(PROP_GESTURE, set.as_mut_ptr());
+    let slot = if gesture {
+        Some(set[6]).filter(|_| set[0] as u8 != 0)
+    } else {
+        [set[2], set[4], set[6]].into_iter().find(|w| (w >> 8) as u8 == 2)
+    };
+    Some(match slot? >> 16 {
+        1 => lvcmd::MEDIA_PLAY,
+        action @ 2..=5 => action as u8 + 1,
+        _ => 0,
+    })
+}
+
 // LVGL
 pub const LV_DISP_GET_SCR_ACT: u32 = M.lv_disp_get_scr_act;
 pub const LV_OBJ_CREATE: u32 = M.lv_obj_create;
@@ -70,6 +112,7 @@ pub const LV_OBJ_GET_CHILD: u32 = M.lv_obj_get_child;
 pub const LV_OBJ_GET_SCROLL_Y: u32 = M.lv_obj_get_scroll_y;
 pub const LV_OBJ_SET_LOCAL_STYLE_PROP: u32 = M.lv_obj_set_local_style_prop;
 pub const LV_EVENT_GET_CODE: u32 = M.lv_event_get_code;
+pub const LV_EVENT_GET_PARAM: u32 = M.lv_event_get_param;
 pub const LV_EVENT_GET_TARGET: u32 = M.lv_event_get_target;
 pub const LV_EVENT_GET_USER_DATA: u32 = M.lv_event_get_user_data;
 pub const LV_LABEL_CREATE: u32 = M.lv_label_create;
@@ -80,7 +123,7 @@ pub const LV_TIMER_DEL: u32 = M.lv_timer_del;
 pub const SYS_CLOCK_TICK_GET: u32 = M.sys_clock_tick_get;
 // the style ids are the Watch Pro 2's: the setters at 0x101E6480 on
 pub use wp2_core::stock::{
-    LV_STYLE_BG_COLOR, LV_STYLE_BG_OPA, LV_STYLE_RADIUS, LV_STYLE_TEXT_ALIGN, LV_STYLE_TEXT_COLOR, LV_STYLE_TEXT_FONT,
+    LV_STYLE_ANIM_SPEED, LV_STYLE_BG_COLOR, LV_STYLE_BG_OPA, LV_STYLE_RADIUS, LV_STYLE_TEXT_ALIGN, LV_STYLE_TEXT_COLOR, LV_STYLE_TEXT_FONT,
     LV_STYLE_TEXT_OPA, LV_STYLE_WIDTH,
 };
 pub const LV_OBJ_GET_STYLE_PROP: usize = 0x101E_5F09; // (object, part, property)

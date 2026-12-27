@@ -14,6 +14,8 @@ pub mod font;
 pub mod frame;
 pub mod key;
 pub mod msg;
+pub mod music;
+pub mod music_widget;
 pub mod notes;
 pub mod nand2;
 pub mod fx;
@@ -136,6 +138,10 @@ pub struct StubHeader {
     /// and the power manager's periodic check, which sends the battery on (0x1014A4FE); None keeps the stock's (bat.rs)
     pub bas_attrs: Option<&'static [bat::BtGattAttr; 7]>,
     pub bat_report: Option<extern "C" fn() -> i32>,
+    /// version 24: the proc of the music view (0x90), our player (music.rs); None keeps the stock's
+    pub music: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
+    /// and the wgt_reg entry in place of the stock music widget's (music_widget.rs)
+    pub music_widget: Option<&'static music_widget::Widget>,
 }
 
 /// Where link.ld puts `.header`.
@@ -151,7 +157,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 23,
+    version: 24,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -205,6 +211,8 @@ pub const HEADER: StubHeader = StubHeader {
     heap: None,
     bas_attrs: Some(&bat::BAS_ATTRS),
     bat_report: Some(bat::wp2_bat_report),
+    music: None,
+    music_widget: None,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.
