@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{accent, applist, card, font, frame, fx, scrollbar, settings, shade, swipe, view, StubHeader};
+use wp2_stub::{accent, applist, card, font, frame, fx, music, music_widget, scrollbar, settings, shade, swipe, view, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 2 Heart Rate, 3 Blood Oxygen, 4 Active Score, 5 Activity, 6 Sleep, 7 Stress, 12 Music, 17 Stopwatch, 18 Timers,
@@ -38,6 +38,9 @@ static HEADER: StubHeader = StubHeader {
     scroll_bar: Some(&scrollbar::HOOKS),
     // figOS's dashes around a slot in the watch face editor
     slot_frame: Some(frame::wp2_slot_frame),
+    // and its player in place of the stock music screen and widget
+    music: Some(music::wp2_music),
+    music_widget: Some(&music_widget::WIDGET),
     ..wp2_stub::HEADER
 };
 

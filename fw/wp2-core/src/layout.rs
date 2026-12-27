@@ -104,7 +104,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      Stopwatch, Timers and Alarms are back in the list
 // 46 = Watch Pro 2: ongoing activities, a chip on the watch face for what an app left running (fw/wp2-stub/src/ongoing.rs,
 //      StubRam.ongoing); no new hook
-pub const STUB_VERSION: u32 = 46;
+// 47 = Ember: our player in place of the stock music screen (music.rs, header version 24; 0x11 on the Watch 3 Pro)
+pub const STUB_VERSION: u32 = 47;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {
@@ -415,6 +416,8 @@ pub struct StubRam {
     pub ongoing_state: u32,
     pub ongoing_screen: u32,
     pub ongoing_gone: core::sync::atomic::AtomicU32,
+    // Ember's player (fw/wp2-stub/src/music.rs): its state while view 0x90 is laid out, 0 = it is not
+    pub music: u32,
 }
 
 pub const NO_FACE: u8 = 0xFF;

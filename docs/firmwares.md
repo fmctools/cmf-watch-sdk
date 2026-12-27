@@ -161,7 +161,7 @@ offers only the newest `patched` record, so FMC users are never offered Cinder),
 ## Ember
 
 A copy of Cinder (the same deleted stock apps, app rows, back swipe, slides, page dots) with figOS's look on
-the stock LVGL, without figOS's own renderer. Three hooks of header version 19, one of 20 and one of 21:
+the stock LVGL, without figOS's own renderer. Three hooks of header version 19, one each of 20, 21 and 24:
 
 - `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
   pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
@@ -184,10 +184,17 @@ the stock LVGL, without figOS's own renderer. Three hooks of header version 19, 
 - `slot_frame: Some(frame::wp2_slot_frame)`: in the watch face editor ("Function") a slot has figOS's dashes in the
   accent in place of the face's own red frame, a circle or a rectangle as that frame is (`fw/wp2-core/src/dashes.rs`,
   docs/recon.md "Face slots"). A frame of another shape (a half disc) stays the stock's.
+- `music: Some(music::wp2_music)`: our player is the music view (`0x90`), opened from the lists or as a page next to the
+  face, with the stock's own phone link: title and artist, previous, play or pause, next, two volume buttons and the
+  level. The crown turns the volume in the stock popup's steps, and the Quick Gestures (on the Watch 3 Pro the user's
+  button too) work as on the stock screen. The volume popup is gone. e2e: tests/test_player_e2e.py.
+- `music_widget: Some(&music_widget::WIDGET)`: the same in the music widget on the cards (`0x5C`, 344 x 166): title,
+  artist, previous, play or pause, next; a tap past the buttons opens the player. The Watch 3 Pro has no music widget:
+  its music card is a view of its own (`0x10A`), which gets the player.
 
-On the Watch 3 Pro (`wp3-stub`, stub header 0x10) it is FMC's Watch 3 Pro stub plus the quick settings, the accent, the
+On the Watch 3 Pro (`wp3-stub`, stub header 0x11) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
 scroll bar, the page dots, the slot frame and the text fonts, out of the same sources as on the Watch Pro 2:
-`fw/wp2-stub/src/{shade,accent,scrollbar,dots,frame,font}.rs` take everything that differs between the watches from the
+`fw/wp2-stub/src/{shade,music,accent,scrollbar,dots,frame,font}.rs` take everything that differs between the watches from the
 stub's own `stock.rs`. `[wp3]` in `firmware.toml` takes `drop_views`, `keep_widgets`, `res_e` and `fonts` as `[wp2]` does.
 What is different there:
 
