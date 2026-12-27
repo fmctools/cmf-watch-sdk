@@ -67,7 +67,11 @@ def cmd_firmware(args):
             out.write(firmware.patch_wp3(paths.stock_app_wp3(), stub, label=None if args.no_label else args.label))
         return
     motor = None if args.motor == 1000 else args.motor
-    data = firmware.patch(paths.stock_app(), stub, motor=motor, reserve=not args.motor_only, weak=None if args.motor_only else args.weak or None,
+    if args.steps and args.motor_only:
+        raise ValueError("--steps takes no --motor-only")
+    data = firmware.patch(paths.stock_app(), stub, motor=motor, reserve=not args.motor_only,
+                          weak=None if args.motor_only or args.steps else args.weak or None,
+                          steps=args.steps and not args.motor_only,
                           label=None if args.no_label or args.motor_only else args.label)
     with args.output.open("xb") as out:
         out.write(data)
@@ -467,6 +471,8 @@ def parser():
                     help="stock vibrations at this share of their strength (default 1000: stock)")
     fw.add_argument("--weak", type=int, default=350, metavar="PERMILLE",
                     help="a fourth vibration level in Settings at this share (default 350; 0: none)")
+    fw.add_argument("--steps", action="store_true",
+                    help="Settings > Vibration as Off, 10%..100% in 10% steps (replaces --weak)")
     fw.add_argument("--motor-only", action="store_true",
                     help="only the motor patch: no heap reservation, no stub, no label, stock app.bin size")
     fw.add_argument("--label", default="fmc", metavar="NAME",

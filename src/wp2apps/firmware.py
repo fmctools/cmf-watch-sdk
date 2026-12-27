@@ -294,6 +294,26 @@ SETLIST_SUBTITLE = 0x100B54B2  # add.w r3, r4, r3, lsl #3
 SETLIST_SUBTITLE_ADD = 0x100B54B8  # add.w r3, r3, #0x1ac
 STOCK_SUBTITLE = bytes.fromhex("04ebc303"), bytes.fromhex("03f5d673")
 NOP_W = bytes.fromhex("aff30080")
+# steps_row: the same roller as Off, 10%..100% (11 rows). Stored levels keep their stock meaning and gain the
+# ladder: 0 = Strong 255, 1 = Standard 250, 2 = Off, 3 = Weak 89 (255*350//1000), 4..12 = 10%..90% of 255
+# (rounded). Roller index <-> level is permuted at the setvib boundary so Off stays level 2 (phone sync):
+# index 0 (Off) <-> level 2, index 10 (100%) <-> level 0, indices 1..9 <-> levels 4..12; old settings map
+# Strong/Standard -> 100%, Weak -> 30% (index 3), Off -> Off. Preview patterns scale with strength: level 0
+# (100%) keeps pattern 2 (700 ms), levels 1..4 (Standard, Weak, 10%) get pattern 0 (300 ms), levels 5..12
+# (20%..90%) pattern 1 (500 ms). The layout fills the zero gap past MOTOR_HOOK (which is why steps cannot
+# combine with `motor`), ending before the ksdfs tail at GAP_END.
+STEPS_TABLE = 0x10259E60  # earlier in the gap than WEAK_TABLE: the literal labels below need the room
+STEPS_STRENGTHS = (255, 250, 0, 89, 26, 51, 77, 102, 128, 153, 179, 204, 230)
+STEPS_FORMAT = STEPS_TABLE + 4 * len(STEPS_STRENGTHS)
+STEPS_LABELS = ("100%", "100%", "Off", "30%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%")
+# the roller format carries the labels literally (three %s would read past the caller's three arguments)
+STEPS_ROLLER = b"Off\n10%%\n20%%\n30%%\n40%%\n50%%\n60%%\n70%%\n80%%\n90%%\n100%%\0"
+GAP_END = 0x1025A000
+# property 0x25's getter (0x100E17CC): level 0 -> pattern 2, any other level -> pattern 0, strength from LEVELS;
+# the pattern block is replaced by a branch to steps_row's hook, which rejoins at the uxth
+PATTERN_SET = 0x100E17DA  # itet eq; moveq r1, #2; movne r1, #0; moveq r0, #0xff
+PATTERN_SET_STOCK = bytes.fromhex("0abf02210021ff20")
+PATTERN_JOIN = 0x100E17E2  # uxth r0, r0
 
 
 def sum32(data: bytes) -> int:
@@ -342,6 +362,82 @@ def thumb_bl(at: int, target: int) -> bytes:
 
 def thumb_b_w(at: int, target: int) -> bytes:
     return _thumb_branch(at, target, 0x9000)
+
+
+class _Thumb:
+    """16-bit Thumb assembler for steps_row's hooks: labels and fixups resolved against the hook's address.
+    Only the encodings steps_row needs (cmp/movs/adds/subs imm8, b<cond>, b, adr, lsls imm, adds reg)."""
+
+    def __init__(self, base: int):
+        self.base, self.buf, self.labels, self.fix = base, bytearray(), {}, []
+
+    @property
+    def pc(self) -> int:
+        return self.base + len(self.buf)
+
+    def label(self, name: str) -> None:
+        self.labels[name] = self.pc
+
+    def emit(self, data: bytes) -> None:
+        self.buf += data
+
+    def u16(self, value: int) -> None:
+        self.buf += struct.pack("<H", value)
+
+    def bcond(self, cond: int, label: str) -> None:
+        self.fix.append((len(self.buf), label, cond))
+        self.buf += b"\0\0"
+
+    def b(self, label: str) -> None:
+        self.fix.append((len(self.buf), label, None))
+        self.buf += b"\0\0"
+
+    def adr(self, rd: int, label: str) -> None:
+        self.fix.append((len(self.buf), label, -1 - rd))  # negative extra marks an adr to rd
+        self.buf += b"\0\0"
+
+    def bl(self, target: int) -> None:
+        self.buf += thumb_bl(self.pc, target)
+
+    def bw(self, target: int) -> None:
+        self.buf += thumb_b_w(self.pc, target)
+
+    def done(self) -> bytes:
+        for pos, label, extra in self.fix:
+            at = self.base + pos
+            if label not in self.labels:
+                raise ValueError(f"steps_row: unknown label {label!r}")
+            offset = self.labels[label] - (at + 4)
+            if extra is None:
+                if offset % 2 or not -(1 << 11) <= offset // 2 < 1 << 11:
+                    raise ValueError(f"steps_row: branch to {label!r} out of range")
+                struct.pack_into("<H", self.buf, pos, 0xE000 | offset // 2 & 0x7FF)
+            elif extra >= 0:
+                if offset % 2 or not -(1 << 7) <= offset // 2 < 1 << 7:
+                    raise ValueError(f"steps_row: branch to {label!r} out of range")
+                struct.pack_into("<H", self.buf, pos, 0xD000 | extra << 8 | offset // 2 & 0xFF)
+            else:
+                imm = (self.labels[label] - ((at + 4) & ~3)) // 4
+                if not 0 <= imm <= 0xFF:
+                    raise ValueError(f"steps_row: adr to {label!r} out of range")
+                struct.pack_into("<H", self.buf, pos, 0xA000 | (-1 - extra) << 8 | imm)
+        return bytes(self.buf)
+
+
+def _cmp_imm(rn: int, imm: int) -> int:
+    return 0x2800 | rn << 8 | imm
+
+
+def _movs_imm(rd: int, imm: int) -> int:
+    return 0x2000 | rd << 8 | imm
+
+
+def _adds_imm(rd: int, imm: int) -> int:
+    return 0x3000 | rd << 8 | imm
+
+
+def _subs_imm(rd: int, imm: int) -> int:
+    return 0x3800 | rd << 8 | imm
 
 
 # The resource versions app.bin checks at boot (ver_chk 0x1015A84C; a mismatch opens the "upgrade again" screen) and the
@@ -464,6 +560,117 @@ def weak_row(out: bytearray, permille: int) -> int:
     return end
 
 
+def steps_row(out: bytearray) -> int:
+    """The Off, 10%..100% ladder: a 13-entry strength table, an 11-row roller format, index <-> level hooks, a
+    preview-pattern hook and a setlist subtitle table, all in the zero gap. Stored levels keep their stock
+    meaning (see STEPS_STRENGTHS) so old settings and phone sync survive the relayout. Returns the end."""
+    eq, ne, lo, hi, ls = 0, 1, 3, 8, 9
+    fmt = STEPS_ROLLER
+    data = struct.pack(f"<{len(STEPS_STRENGTHS)}I", *STEPS_STRENGTHS) + fmt
+    put(out, STEPS_TABLE, bytes(len(data)), data)
+    for lit in LEVELS_LITERALS:
+        put(out, lit, struct.pack("<I", LEVELS), struct.pack("<I", STEPS_TABLE))
+    for at in LEVELS_BOUNDS:
+        put(out, at, bytes.fromhex("022b"), bytes.fromhex("0c2b"))  # cmp r3, #12
+    for lit in ROLLER_FORMAT_LITERALS:
+        put(out, lit, struct.pack("<I", ROLLER_FORMAT), struct.pack("<I", STEPS_FORMAT))
+    put(out, CROWN_MAX, bytes.fromhex("0129"), bytes.fromhex("0929"))  # cmp r1, #9: crown stops at 100% (index 10)
+
+    at = (STEPS_FORMAT + len(fmt) + 3) & ~3
+    # get_level: level -> roller index (push/bl, migrate, pop)
+    a = _Thumb(at)
+    a.emit(b"\x08\xb5")  # push {r3, lr}
+    a.bl(STOCK_GET_LEVEL)
+    a.u16(_cmp_imm(0, 2)); a.bcond(hi, "hi")
+    a.u16(_cmp_imm(0, 2)); a.bcond(eq, "off")
+    a.u16(_movs_imm(0, 10)); a.b("done")  # Strong/Standard -> 100%
+    a.label("hi")
+    a.u16(_cmp_imm(0, 3)); a.bcond(eq, "done")  # Weak (level 3) -> index 3, the 30% row
+    a.u16(_cmp_imm(0, 12)); a.bcond(ls, "mid")
+    a.u16(_movs_imm(0, 10)); a.b("done")  # anything unknown -> 100%
+    a.label("mid")
+    a.u16(_subs_imm(0, 3)); a.b("done")  # levels 4..12 -> indices 1..9
+    a.label("off")
+    a.u16(_movs_imm(0, 0))
+    a.label("done")
+    a.emit(b"\x08\xbd")  # pop {r3, pc}
+    get_level = at
+    put(out, at, bytes(len(a.buf)), a.done())
+    at = (at + len(a.buf) + 3) & ~3
+
+    def permute(target: int) -> tuple[int, int]:
+        # roller index -> stored level, then tail-call the stock function
+        h = _Thumb(at)
+        h.u16(_cmp_imm(0, 0)); h.bcond(eq, "off")
+        h.u16(_cmp_imm(0, 10)); h.bcond(ne, "mid")
+        h.u16(_movs_imm(0, 0)); h.b("done")  # 100% -> level 0
+        h.label("mid")
+        h.u16(_adds_imm(0, 3)); h.b("done")  # indices 1..9 -> levels 4..12
+        h.label("off")
+        h.u16(_movs_imm(0, 2))  # Off -> level 2
+        h.label("done")
+        h.bw(target)
+        addr = at
+        put(out, at, bytes(len(h.buf)), h.done())
+        return addr, (at + len(h.buf) + 3) & ~3
+
+    set_level, at = permute(STOCK_SET_LEVEL)
+    preview, at = permute(STOCK_PREVIEW)
+    for call in GET_LEVEL_CALLS:
+        put(out, call, thumb_bl(call, STOCK_GET_LEVEL), thumb_bl(call, get_level))
+    for call in SET_LEVEL_CALLS:
+        put(out, call, thumb_bl(call, STOCK_SET_LEVEL), thumb_bl(call, set_level))
+    for call, kind in PREVIEW_CALLS:
+        enc = thumb_bl if kind == "bl" else thumb_b_w
+        put(out, call, enc(call, STOCK_PREVIEW), enc(call, preview))
+
+    # property 0x25's pattern choice (r3 = level in, r1 = pattern out), rejoining at the stock uxth
+    h = _Thumb(at)
+    h.u16(_cmp_imm(3, 0)); h.bcond(eq, "p700")
+    h.u16(_cmp_imm(3, 5)); h.bcond(lo, "p300")
+    h.u16(_movs_imm(1, 1)); h.b("done")
+    h.label("p300")
+    h.u16(_movs_imm(1, 0)); h.b("done")
+    h.label("p700")
+    h.u16(_movs_imm(1, 2))
+    h.label("done")
+    h.bw(PATTERN_JOIN)
+    pattern = at
+    put(out, at, bytes(len(h.buf)), h.done())
+    put(out, PATTERN_SET, PATTERN_SET_STOCK, thumb_b_w(PATTERN_SET, pattern) + b"\0\0\0\0")
+    at = (at + len(h.buf) + 3) & ~3
+
+    # setlist_view's subtitle: level -> its own records (level 2 keeps the stock scene texts for Off);
+    # repeated labels ("100%", "30%") share one string so the layout ends before the ksdfs tail
+    deduped = list(dict.fromkeys(STEPS_LABELS))
+    strings = b"".join(s.encode() + b"\0" for s in deduped)
+    recs = at + 24  # the hook below is 22 bytes; its records start at the next 4-aligned address past it
+    strpos = {s: recs + 8 * len(STEPS_LABELS) + sum(len(t) + 1 for t in deduped[:deduped.index(s)])
+              for s in deduped}
+    records = b"".join(struct.pack("<II", strpos[s], 0) for s in STEPS_LABELS)
+    h = _Thumb(at)
+    h.u16(_cmp_imm(3, 2)); h.bcond(eq, "stock")
+    h.u16(3 << 6 | 3 << 3 | 3)  # lsls r3, r3, #3
+    h.labels["recs"] = recs
+    h.adr(1, "recs")
+    h.u16(0x1800 | 1 << 6 | 3 << 3 | 3)  # adds r3, r3, r1
+    h.emit(b"\x70\x47")  # bx lr
+    h.label("stock")
+    h.emit(b"".join(STOCK_SUBTITLE))
+    h.emit(b"\x70\x47")  # bx lr
+    hook = h.done()
+    if len(hook) != 22 or (at + 22 + 3) & ~3 != recs:
+        raise ValueError("steps_row: subtitle hook size changed; fix the records address")
+    sub_data = hook + bytes(recs - at - len(hook)) + records + strings  # pad so the records sit at `recs`
+    put(out, at, bytes(len(sub_data)), sub_data)
+    put(out, SETLIST_SUBTITLE, STOCK_SUBTITLE[0], thumb_bl(SETLIST_SUBTITLE, at))
+    put(out, SETLIST_SUBTITLE_ADD, STOCK_SUBTITLE[1], NOP_W)
+    end = at + len(sub_data)
+    if end > GAP_END:
+        raise ValueError(f"steps_row layout ends at {end:#x}, past the zero gap's {GAP_END:#x}")
+    return end
+
+
 def _subtitle_hook(out: bytearray, at: int) -> int:
     """cmp r3,#3; <stock adds>; it eq; adreq r3, text; bx lr; text = {"Weak", 0}. Returns the end."""
     code = b"\x03\x2b" + b"".join(STOCK_SUBTITLE) + b"\x08\xbf\x00\xa3\x70\x47"  # adr: Align(PC, 4) = at + 16
@@ -494,12 +701,14 @@ NAND2_RESERVE = 16 << 20  # the FAT starts this far into res_e (nand2.rs RESERVE
 
 
 def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, reserve: bool = True,
-          weak: int | None = None, label: str | None = None, drop_views: tuple[str, ...] = (),
+          weak: int | None = None, steps: bool = False, label: str | None = None, drop_views: tuple[str, ...] = (),
           keep_widgets: tuple[int, ...] | None = None, empty_res_e: bool = False, quiet_hog: bool = False,
           no_message_popup: bool = False, blob: tuple[int, bytes] | None = None, res_e_version: int | None = None, emoji: bytes | None = None, nand2: bool = False,
           _verify: bool = True) -> bytes:
     """motor: stock vibrations at this many permille of their strength; reserve: the loader's heap reservation;
-    weak: a fourth vibration level at this many permille; label: the firmware's name, "<version>-<label>" on the About page (add_label);
+    weak: a fourth vibration level at this many permille; steps: the Off, 10%..100% vibration ladder
+    (steps_row; stored levels keep their stock meaning, so it cannot combine with weak or motor);
+    label: the firmware's name, "<version>-<label>" on the About page (add_label);
     drop_views: stock views (by name) whose entry in the stub's copy of the view table gets the stub's gone_view proc,
     which closes the view again at once (Cinder);
     keep_widgets: the only stock widgets (wgt_reg ids) cards may show, the other registry slots are cleared (the app
@@ -523,8 +732,15 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
         put(out, MOTOR_HOOK, bytes(MOTOR_HOOK_SIZE), motor_hook(motor))
         put(out, MOTOR_CALL, thumb_bl(MOTOR_CALL, STOCK_MOTOR), thumb_bl(MOTOR_CALL, MOTOR_HOOK))
         size = max(size, MOTOR_HOOK + MOTOR_HOOK_SIZE + 2 - APP_VBASE - 0x200)
+    if steps and weak is not None:
+        raise ValueError("steps replaces the weak row: pass only one of steps and weak")
+    if steps and motor is not None:
+        raise ValueError("steps uses the whole zero gap, motor's hook included: pass only one of steps and motor")
     if weak is not None:
         end = weak_row(out, weak)
+        size = max(size, (end - APP_VBASE - 0x200 + 3) & ~3)
+    if steps:
+        end = steps_row(out)
         size = max(size, (end - APP_VBASE - 0x200 + 3) & ~3)
     if drop_views and stub is None:
         raise ValueError("drop_views needs the stub (its copy of the view table and gone_view)")

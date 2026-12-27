@@ -230,7 +230,18 @@ What differs from Ember, by `firmware.toml` and the stubs' `KEEP`:
   videos.
 - Size: identical to Ember's. The deleted apps' code was never removed from `app.bin` (only unreachable); Flint
   flips the view-table entries back to the stock procs, so `app-*.bin`, `fw-*.bin`, `res_e-*.bin` and the stubs
-  are byte-for-byte the same sizes as Ember's.
+  are byte-for-byte the same sizes as Ember's. (The `app-wp2.bin` bytes also carry the vibration ladder below;
+  its size is unchanged.)
+- **Vibration in 10 % steps (Watch Pro 2 only)**: Settings > Haptic is a pure ladder — Off, then 10 %, 20 % …
+  100 % (`firmware.steps_row`, `steps = true` in `firmware.toml`, replacing Ember's `weak = 350`). The stock
+  Weak level (89/255) is a custom 35 %; no stock level sits on a 10 % grid except Strong (100 %), so the
+  ladder stores new levels 4–12 (26, 51, 77, 102, 128, 153, 179, 204, 230) beside the stock ones, and the
+  roller index is permuted at the setvib boundary so Off stays level 2 (phone sync) and old settings keep
+  their meaning: Strong/Standard → 100 %, Weak → the 30 % row, Off → Off. The Settings row's subtitle shows
+  the same ladder value. Preview buzzes scale with strength: 100 % = 700 ms, 50–90 % = 500 ms, 10–40 % =
+  300 ms, Off silent. The layout (table, literal roller labels, five hooks, subtitle records) fills the
+  zero gap past the motor hook, so Flint's WP2 cannot also take `motor`. The Watch 3 Pro keeps its stock
+  Strong/Standard/Off: its setvib lives at different addresses and is not patched.
 
 Build: `scripts/build-fw flint` (loader + `target/flint/app-<model>.bin`), `scripts/build-fw flint --ota` for
 `fw-<model>.bin`. Flashing to a physical watch goes through the stock OTA client (`tools/ota_client.py` in
@@ -246,6 +257,11 @@ Testing: verified on a physical **Watch Pro 2** (2026-12-27): boots, app list sh
 and Phone Call; Exercise list, preparation/GO screen (no `.ajs` shipped) and Records render; Phone Call opens
 Recents/Contacts/Keypad. **Not tested on the Watch 3 Pro**: the WP3 build is emulator/static-checked only (view
 tables and `res_e` verified, no hardware boot, no connected-call check). See the PR for details.
+
+The vibration ladder was boot-tested in the emulator (Watch Pro 2 image, QMP-driven): Settings > Haptic
+opens at 100 % (90 % above it), and the Settings row's subtitle reads `100%` for the stored Standard level.
+A physical-watch check of the ladder (each step's buzz strength, and that the choice sticks across a
+reboot) is still TODO; the WP3 build is unchanged by it and remains untested there.
 
 ## Page dots (Cinder)
 

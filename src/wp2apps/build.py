@@ -11,7 +11,7 @@ from . import bitfont, emoji, firmware, paths
 
 ELF_DIR = paths.ROOT / "fw/target/thumbv7em-none-eabi/release"
 MODELS = {"wp2": (paths.FIRMWARE, paths.stock_app), "wp3": (paths.FIRMWARE_WP3, paths.stock_app_wp3)}
-KEYS = {"wp2": {"stub", "weak", "motor", "emoji", "drop_views", "keep_widgets", "empty_res_e", "quiet_hog", "no_message_popup", "blob", "blob_at", "res_e", "fonts", "nand2"},
+KEYS = {"wp2": {"stub", "weak", "steps", "motor", "emoji", "drop_views", "keep_widgets", "empty_res_e", "quiet_hog", "no_message_popup", "blob", "blob_at", "res_e", "fonts", "nand2"},
         "wp3": {"stub", "drop_views", "keep_widgets", "res_e", "fonts"}}
 
 
@@ -65,6 +65,7 @@ def build(folder: Path, ota: bool = False, version_code: int | None = None) -> l
         else:
             font = emoji.build(emoji.from_sheet(paths.ROOT / spec["emoji"])) if "emoji" in spec else None
             app = firmware.patch(stock_app(), stub.read_bytes(), motor=spec.get("motor"), weak=spec.get("weak"),
+                                 steps=spec.get("steps", False),
                                  label=name, emoji=font, drop_views=tuple(spec.get("drop_views", ())),
                                  keep_widgets=tuple(spec["keep_widgets"]) if "keep_widgets" in spec else None,
                                  empty_res_e=spec.get("empty_res_e", False), quiet_hog=spec.get("quiet_hog", False),

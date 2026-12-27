@@ -685,6 +685,64 @@ class FirmwareTest(unittest.TestCase):
             firmware.patch(STOCK, weak=1000, reserve=False)
 
     @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_steps_row_patch(self):
+        out = firmware.patch(STOCK, fake_stub(), steps=True)
+        u32 = lambda a: struct.unpack_from("<I", out, a - firmware.APP_VBASE)[0]
+        self.assertEqual(struct.unpack_from("<13I", out, firmware.STEPS_TABLE - firmware.APP_VBASE),
+                         firmware.STEPS_STRENGTHS)
+        # the roller shows Off, 10%..100%: the labels are literal (the caller passes only 3 arguments)
+        fmt_at = firmware.STEPS_FORMAT - firmware.APP_VBASE
+        self.assertEqual(out[fmt_at:fmt_at + len(firmware.STEPS_ROLLER)], firmware.STEPS_ROLLER)
+        self.assertEqual([u32(a) for a in firmware.LEVELS_LITERALS], [firmware.STEPS_TABLE] * 2)
+        self.assertEqual([u32(a) for a in firmware.ROLLER_FORMAT_LITERALS], [firmware.STEPS_FORMAT] * 2)
+        self.assertEqual([out[a - firmware.APP_VBASE:a - firmware.APP_VBASE + 2] for a in firmware.LEVELS_BOUNDS],
+                         [b"\x0c\x2b"] * 2)
+        self.assertEqual(out[firmware.CROWN_MAX - firmware.APP_VBASE:firmware.CROWN_MAX - firmware.APP_VBASE + 2],
+                         b"\x09\x29")
+        # hooks: get (level -> index) at the first aligned slot, then set/preview permutes, pattern, subtitle
+        get_at = (firmware.STEPS_FORMAT + len(firmware.STEPS_ROLLER) + 3) & ~3
+        self.assertEqual(get_at, 0x10259ECC)
+        calls = [(a, "bl", firmware.STOCK_GET_LEVEL) for a in firmware.GET_LEVEL_CALLS]
+        for at, kind, stock in calls:
+            self.assertEqual(out[at - firmware.APP_VBASE:at - firmware.APP_VBASE + 4],
+                             firmware.thumb_bl(at, get_at), hex(at))
+        self.assertEqual(out[get_at - firmware.APP_VBASE:get_at - firmware.APP_VBASE + 2], b"\x08\xb5")
+        self.assertEqual(out[get_at - firmware.APP_VBASE + 36:get_at - firmware.APP_VBASE + 38], b"\x08\xbd")
+        set_at = 0x10259EF4  # get_hook is 38 bytes, padded to 40
+        preview_at = set_at + 0x18
+        pattern_at = preview_at + 0x18
+        for at, kind, stock in [(a, k, firmware.STOCK_PREVIEW) for a, k in firmware.PREVIEW_CALLS]:
+            enc = firmware.thumb_bl if kind == "bl" else firmware.thumb_b_w
+            self.assertEqual(out[at - firmware.APP_VBASE:at - firmware.APP_VBASE + 4],
+                             enc(at, preview_at), hex(at))
+        for at in firmware.SET_LEVEL_CALLS:
+            self.assertEqual(out[at - firmware.APP_VBASE:at - firmware.APP_VBASE + 4],
+                             firmware.thumb_bl(at, set_at), hex(at))
+        self.assertEqual(out[firmware.PATTERN_SET - firmware.APP_VBASE:firmware.PATTERN_SET - firmware.APP_VBASE + 4],
+                         firmware.thumb_b_w(firmware.PATTERN_SET, pattern_at))
+        self.assertEqual(out[firmware.PATTERN_SET - firmware.APP_VBASE + 4:firmware.PATTERN_SET - firmware.APP_VBASE + 8],
+                         b"\0\0\0\0")
+        sub_at = pattern_at + 0x18
+        self.assertEqual(sub_at, 0x10259F3C)
+        recs = sub_at + 24  # records at the next 4-aligned address past the 22-byte hook
+        self.assertEqual(out[firmware.SETLIST_SUBTITLE - firmware.APP_VBASE:
+                             firmware.SETLIST_SUBTITLE - firmware.APP_VBASE + 4],
+                         firmware.thumb_bl(firmware.SETLIST_SUBTITLE, sub_at))
+        self.assertEqual(out[firmware.SETLIST_SUBTITLE_ADD - firmware.APP_VBASE:
+                             firmware.SETLIST_SUBTITLE_ADD - firmware.APP_VBASE + 4], firmware.NOP_W)
+        strings = b"".join(s.encode() + b"\0" for s in dict.fromkeys(firmware.STEPS_LABELS))
+        self.assertEqual(out[recs + 104 - firmware.APP_VBASE:recs + 104 - firmware.APP_VBASE + len(strings)],
+                         strings)
+        plain = firmware.patch(STOCK, steps=True, reserve=False)
+        firmware.check_acth(plain)
+        self.assertGreaterEqual(struct.unpack_from("<I", plain, 0x18)[0] + 0x200,
+                                recs + 104 + len(strings) - firmware.APP_VBASE)
+        with self.assertRaisesRegex(ValueError, "steps"):
+            firmware.patch(STOCK, steps=True, weak=350, reserve=False)
+        with self.assertRaisesRegex(ValueError, "steps"):
+            firmware.patch(STOCK, steps=True, motor=350, reserve=False)
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
     def test_applist_needs_thumb(self):
         with self.assertRaisesRegex(ValueError, "stub"):
             firmware.patch(STOCK, fake_stub(applist=0x1025A120))

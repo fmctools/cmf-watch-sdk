@@ -4,7 +4,7 @@
 
 [wp2]
 stub = "flint-wp2-stub"  # firmwares/flint/wp2-stub
-weak = 350                # Settings > Vibration: "Weak" at 35 %
+steps = true              # Settings > Vibration: Off, then 10 %..100 % in 10 % steps (firmware.steps_row)
 emoji = "fw/emoji/twemoji.png"  # built-in emoji (docs/emoji.md)
 # The views of the stock apps Flint deletes (every app list row outside KEEP): left out of the view table, so no
 # row, widget card, shortcut or popup can open them (docs/recon.md "Cinder: deleted stock apps").
