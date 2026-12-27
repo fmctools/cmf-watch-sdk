@@ -283,6 +283,8 @@ pub fn tick() {
         crate::svc::app_widget(slot, unsafe { core::slice::from_raw_parts_mut((p as *mut u8).add(4), lvcmd::APP_WIDGET_LEN) })
     } else if let Some(slot) = lvcmd::app_open(buf) {
         crate::svc::app_open(slot)
+    } else if let Some(ring) = wp2_core::ongoing::request(buf) {
+        ring.map_or_else(|e| e, crate::svc::ongoing)
     } else {
         run(buf)
     };

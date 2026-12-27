@@ -102,7 +102,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      reboot and opens its app once another one that ran is gone (alarm.rs). Both watches: a restart later
 //      than SURVIVED_MS after the face came up does not count against it (wfguard.rs). Cinder, Ember: the stock
 //      Stopwatch, Timers and Alarms are back in the list
-pub const STUB_VERSION: u32 = 45;
+// 46 = Watch Pro 2: ongoing activities, a chip on the watch face for what an app left running (fw/wp2-stub/src/ongoing.rs,
+//      StubRam.ongoing); no new hook
+pub const STUB_VERSION: u32 = 46;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {
@@ -406,6 +408,13 @@ pub struct StubRam {
     pub last_hfp_bat: u8,
     // stub 45 (alarm.rs view_gone): a bit per slot whose due alarm opened its app a second time already
     pub alarm_again: u32,
+    // stub 46 (fw/wp2-stub/src/ongoing.rs): its `extern "C" fn(slot, total, left, kind) -> i32`, ui_service only, 0 on
+    // the Watch 3 Pro; its State in ResFbHeap, 0 = nothing is going on; the watch face's LVGL screen, 0 = it is not laid
+    // out; a bit per slot whose app was deleted
+    pub ongoing: u32,
+    pub ongoing_state: u32,
+    pub ongoing_screen: u32,
+    pub ongoing_gone: core::sync::atomic::AtomicU32,
 }
 
 pub const NO_FACE: u8 = 0xFF;
@@ -492,6 +501,8 @@ mod tests {
         // stub 44, fx.api is read by the loader, fx.phase by tests/test_open_anim_e2e.py
         assert_eq!(offset_of!(StubRam, fx), 0xD58);
         assert_eq!(offset_of!(crate::fx::Fx, phase), 0x2A);
+        // stub 46, read by tests/test_ongoing_e2e.py; the loader reads `ongoing`
+        assert_eq!((offset_of!(StubRam, ongoing), offset_of!(StubRam, ongoing_state)), (0xDEC, 0xDF0));
         assert!(size_of::<StubRam>() <= 0xE00);
     }
 

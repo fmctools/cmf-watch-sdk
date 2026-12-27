@@ -73,6 +73,30 @@ pub const MOTION: u8 = 13;
 /// once a minute), 0 the watch woke up (the full screen again). No other app gets it; without AOD the face app only
 /// stops being shown while the screen is dark.
 pub const AOD: u8 = 14;
+/// What the ring of [`Api::ongoing`] says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ongoing {
+    /// `left_ms` of `total_ms` to go; the ring runs out by itself, with the app closed and the watch asleep.
+    Countdown { total_ms: u32, left_ms: u32 },
+    /// This much of the ring, 0..=1000, until the next call: a download, a timer that is paused.
+    Progress(u16),
+    /// An arc that turns: something runs and nobody knows how long, a stopwatch or a recording. It is drawn 30 times a
+    /// second while the face is lit, the other two only when they move.
+    Running,
+}
+
+#[doc(hidden)] // public for the loader's tests
+pub fn ongoing_record(what: Option<Ongoing>) -> [u8; 13] {
+    let (total, left, kind) = match what {
+        None => (0, 0, 0),
+        Some(Ongoing::Countdown { total_ms, left_ms }) => (total_ms, left_ms, 1),
+        Some(Ongoing::Progress(permille)) => (1000, permille.into(), 0),
+        Some(Ongoing::Running) => (1, 1, 2),
+    };
+    let ([a, b, c, d], [e, f, g, h]) = (u32::to_le_bytes(total), u32::to_le_bytes(left));
+    [0x27, 9, 0, 0, a, b, c, d, e, f, g, h, kind]
+}
+
 /// The app's [`Api::alarm`] is due. An app that did not run is started for it and gets this first.
 pub const ALARM: u8 = 15;
 /// The crown's double press started the app (Settings, "Double press"; stub 36): its first event. An app with one
@@ -549,6 +573,16 @@ impl Api {
     pub fn alarm(&self, delay_ms: u32) -> i32 {
         let b = delay_ms.to_le_bytes();
         self.record(&[0x23, 4, 0, 0, b[0], b[1], b[2], b[3]])
+    }
+
+    /// Shows this app on the watch face while it goes on without being open: a chip at 6 o'clock with the app's icon in
+    /// a ring (`None` takes it off). It outlives the app; a tap on it opens the app again. A [`Ongoing::Countdown`]
+    /// runs by itself and goes at its end, the other two stay for 12 hours after the last call. The face shows one
+    /// chip, the newest app's, and none for an app that is the face itself. It makes no sound: set an [`Api::alarm`]
+    /// for the end too. Kept in RAM: a reboot loses it, so set it again when the app is opened. `0`; `-1` out of range
+    /// (24 days at most); `-12` no memory; `-95` an older stub (before 46) or the Watch 3 Pro; `-22` an older loader.
+    pub fn ongoing(&self, what: Option<Ongoing>) -> i32 {
+        self.record(&ongoing_record(what))
     }
 
     /// A notification like the phone's: popup, vibration (not under do-not-disturb) and an entry in the watch's list.
