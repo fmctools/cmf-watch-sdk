@@ -418,18 +418,30 @@ fn push(ram: &mut StubRam, slot: u8, kind: u8, data: &[u8], out: &mut [u8; MAX_R
         return 5;
     }
     *at = now | 1; // a failed write counts too: a broken NAND is not retried every frame
-    fs::unlink(&path);
-    if !data.is_empty() {
-        if fs::open(&mut file, &path, fs::WRITE | fs::CREATE) < 0 {
-            return status(out, Status::Io);
-        }
-        let ok = fs::write(&mut file, data) == data.len() as i32;
-        if fs::close(&mut file) < 0 || !ok {
-            fs::unlink(&path);
-            return status(out, Status::Io);
-        }
+    let written = write_record(&path, data);
+    if kind == PUSH_WIDGET {
+        // written or gone: a card left alive draws it (card.rs `update`)
+        ram.widget_generation = ram.widget_generation.wrapping_add(1);
     }
-    status(out, Status::Ok)
+    status(out, written)
+}
+
+/// `path` holds `data` afterwards, or is gone (empty `data`, or a failed write)
+fn write_record(path: &[u8], data: &[u8]) -> Status {
+    let mut file: File = [0; 0x2C];
+    fs::unlink(path);
+    if data.is_empty() {
+        return Status::Ok;
+    }
+    if fs::open(&mut file, path, fs::WRITE | fs::CREATE) < 0 {
+        return Status::Io;
+    }
+    let ok = fs::write(&mut file, data) == data.len() as i32;
+    if fs::close(&mut file) < 0 || !ok {
+        fs::unlink(path);
+        return Status::Io;
+    }
+    Status::Ok
 }
 
 // EVENT frames go out right after the reply to a host frame, from wewear_read: the thread that runs the stock

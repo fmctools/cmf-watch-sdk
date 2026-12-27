@@ -120,6 +120,8 @@ pub struct State {
     font_open: [u32; 2],
     objs: [Obj; 12],
     blocks: [*mut u8; 4],
+    /// `widget_generation` when this card was drawn
+    drawn_generation: u32,
 }
 
 pub static WIDGET: WgtReg = WgtReg {
@@ -213,14 +215,15 @@ extern "C" fn create(ctx: *mut Ctx) -> i32 {
         return 0;
     }
     let s = unsafe { &mut *ctx.state };
+    s.drawn_generation = stub_ram().widget_generation;
     style(ctx.obj, STYLE_BG_COLOR, CARD_BG);
     let slot = param(ctx.obj).wrapping_sub(1);
     if slot >= crate::SLOTS {
         apps(s, ctx.obj);
         return 0;
     }
-    // ponytail: read once per layout; the card is laid out again whenever the face shows, and an app only
-    // runs (and writes its record) under the loader view, which deletes the cards (emulator, docs/recon.md)
+    // read here, and again from `update` once a record was written: the card view stays alive across swipes to the
+    // face and back and a short dark screen (emulator, docs/recon.md)
     let pkg = slot_path(slot, false);
     let mut head = [0u8; HEADER_SIZE];
     let mut name = [0u8; WIDGET_TITLE];
@@ -346,8 +349,15 @@ extern "C" fn tap(obj: Obj) {
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(TAP_VIEW, 0);
 }
 
-extern "C" fn update(_ctx: *mut Ctx) -> i32 {
-    0
+// right after create, then each second while the card view is on top: a record written since (PUSH, or the app's
+// save_widget, both bump `widget_generation`) draws the card again
+extern "C" fn update(ctx: *mut Ctx) -> i32 {
+    let c = unsafe { &*ctx };
+    if c.state.is_null() || unsafe { (*c.state).drawn_generation } == stub_ram().widget_generation {
+        return 0;
+    }
+    delete(ctx);
+    create(ctx)
 }
 
 extern "C" fn focus(_ctx: *mut Ctx, _on: u32) -> i32 {

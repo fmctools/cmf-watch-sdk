@@ -826,7 +826,8 @@ Proven with gdb breakpoints on the stub's callbacks (probe scripts and logs in `
 App widgets (`fw/wp2-stub/src/card.rs`): `param_id` 0 is the "Apps" tile (opens the menu). `N` = 1…8 is the app in
 slot `N − 1`: create reads its 64-byte record `/NAND:/wp2apps/<slot>.wgt` (title at 0, value at 24, NUL-terminated)
 and draws a grey title and a white value in `font32M`; without a record it shows the package name (header `+8`),
-without a package "Apps". Update reads nothing. The tap function stores `N` in `StubRam.launch` (`+0xB`, was
+without a package "Apps". Update draws the tile again once `StubRam.widget_generation` changed. The tap function
+stores `N` in `StubRam.launch` (`+0xB`, was
 padding) and opens view `0xF0`; the loader takes it at LAYOUT and launches that slot as a row tap does (an
 uninstalled slot leaves the menu; an older loader ignores the byte and shows the menu). A refused loader load
 clears it. The app writes the record with an `lv_submit` WIDGET record (op `0x14`, alone in a batch, payload 64 B,
