@@ -25,6 +25,7 @@ pub mod notes;
 pub mod layout;
 pub mod lvcmd;
 pub mod model;
+pub mod ongoing;
 pub mod order;
 #[cfg(target_os = "none")]
 pub mod load;

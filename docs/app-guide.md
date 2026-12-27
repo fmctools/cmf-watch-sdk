@@ -447,7 +447,7 @@ have ~5 ms granularity (`next_event` in `fw/wp2-loader/src/app.rs`). Never spin 
 
 | Call | Returns | Notes |
 |---|---|---|
-| `now() -> u32` | ms since boot | Wraps after ~49.7 days: compare with `(a.wrapping_sub(b) as i32) >= 0`, as every example does |
+| `now() -> u32` | ms since boot | May stand still in deep sleep: a time that goes on with the screen dark counts by `time()` and `Time::ms()`. Wraps after ~49.7 days: compare with `(a.wrapping_sub(b) as i32) >= 0`, as every example does |
 | `time() -> Option<Time>` (1.1) | local wall-clock time, hour 0–23 regardless of display format | `None` if the RTC is unavailable. `Time { year, month 1–12, day, hour, minute, second, weekday (0 = Sunday), millis, utc_offset_min }`; `utc_offset_min` is `i16::MIN` when the phone never synced a zone |
 | `hour_format() -> Option<HourFormat>` | [Watch display preference](hour-format.md) | `Some(Twelve)` or `Some(TwentyFour)`. Keep the app’s existing display default on `None` (older loader or unavailable preference). |
 
@@ -507,6 +507,7 @@ One blob of at most `STORE_MAX = 4096` bytes per slot, in `/NAND:/wp2apps/<slot>
 | `motion() -> Option<Motion>` | the latest batch, `None` without either sensor or on an older loader | up to 5 `samples()` at 25 a second, oldest first: `accel` in mg, `gyro` in 0.1 °/s (`sdk/examples/motion-probe`) |
 | `steps() -> Option<Steps>` | `today` and `goal`, `None` on an older loader and on a Watch 3 Pro | Today's step count, read when called (once a minute is plenty). Personal data. `docs/abi-1.4.md`, "Steps" |
 | `alarm(delay_ms: u32) -> i32` | `0`; `-1` over 24 days; `-95` stub before 28, Watch 3 Pro; `-22` older loader | The app's one alarm, 0 = none. Wakes the watch, starts the app if it does not run, and gives it `ALARM`. `ALARM` with `x` = 1: it rang over another app already. Kept over a reboot from stub 45. Example: `timer`. `docs/abi-1.4.md`, "Alarms" |
+| `ongoing(what: Option<Ongoing>) -> i32` | `0`; `-1` out of range; `-95` stub before 46, Watch 3 Pro; `-22` older loader | A chip on the watch face with the app's icon in a ring, there while the app is closed; a tap opens it. `Countdown { total_ms, left_ms }` runs out by itself, `Progress(0..=1000)`, `Running` (a turning arc); `None` takes it off. No sound at the end: set an `alarm` too. Lost on a reboot. Example: `timer`. `docs/abi-1.4.md`, "Ongoing activity" |
 | `app_widget(slot: u8) -> Option<AppWidget>` | `None`: no app there, older loader | Another app's widget card (name, caption, value), for a face or a page. `docs/abi-1.4.md`, "Other apps on a face" |
 | `open_app(slot: u8) -> i32` | `0`; `-1` not a face or page; `-95` Watch 3 Pro; `-22` older loader | Opens that app from a face or a page |
 | `notify(title: &str, text: &str) -> i32` | `0`; `-11` within 5 s of the last; `-22` empty title or older loader; `-95` Watch 3 Pro | A notification as the phone's: popup, vibration, an entry in the list. Covers the app (`PAUSE`) |
