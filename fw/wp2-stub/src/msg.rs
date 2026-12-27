@@ -2,13 +2,15 @@
 // and iOS ANCS multi-packet reassembly + request-length optimization.
 
 use core::mem::transmute;
-use wp2_core::layout::STUB_RAM;
+use wp2_core::layout::{BAS_CCC, STUB_RAM};
 use wp2_core::stock::SYS_CLOCK_TICK_GET;
 
 // Placed right after the 0xE00-byte StubRam ceiling inside the 4 KiB reservation (0x3871_EEC0..0x3871_FEC0):
-// StubRam is asserted <= 0xE00 bytes, so 0x3871_FCC0..0x3871_FEBC (12 + 496 = 508 bytes) never overlaps StubRam.
+// StubRam is asserted <= 0xE00 bytes, so it never overlaps StubRam; bat.rs has the 0x38 bytes after it.
+// The longest answer: 5 + app id (3 + n) + title (3 + 60) + subtitle 3 + text (3 + 182) + size (3 + 3) + date (3 + 15)
+// = 283 + n bytes, so app ids up to 157 bytes fit.
 const ANCS_REASM_ADDR: u32 = STUB_RAM + 0xE00;
-const ANCS_REASM_CAP: usize = 496;
+const ANCS_REASM_CAP: usize = 440;
 const ANCS_REASM_MAGIC: u32 = 0x414E_4353; // "ANCS"
 const ANCS_STATE_ADDR: u32 = 0x3804_55F4;
 const ANCS_WRITE_CP: u32 = 0x1005_3599;
@@ -24,7 +26,7 @@ struct AncsReasm {
     buf: [u8; ANCS_REASM_CAP],
 }
 
-const _: () = assert!(core::mem::size_of::<AncsReasm>() <= 0x200);
+const _: () = assert!(core::mem::size_of::<AncsReasm>() as u32 <= BAS_CCC - ANCS_REASM_ADDR);
 
 fn copy_utf8_safe(dst: *mut u8, src: *const u8, len: usize, max_bytes: usize) -> *mut u8 {
     let mut n = if len > max_bytes { max_bytes } else { len };

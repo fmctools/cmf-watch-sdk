@@ -76,6 +76,7 @@ pub extern "C" fn wp2_view_proc(view_id: u32, msg: u32, data: *mut c_void) -> i3
         ram.note_slot = 0; // an app may have written `ncfg` (notes.rs)
         release(ram);
         ram.loader_state = 0;
+        crate::alarm::view_gone();
     }
     rc
 }

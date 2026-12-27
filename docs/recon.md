@@ -826,7 +826,8 @@ Proven with gdb breakpoints on the stub's callbacks (probe scripts and logs in `
 App widgets (`fw/wp2-stub/src/card.rs`): `param_id` 0 is the "Apps" tile (opens the menu). `N` = 1…8 is the app in
 slot `N − 1`: create reads its 64-byte record `/NAND:/wp2apps/<slot>.wgt` (title at 0, value at 24, NUL-terminated)
 and draws a grey title and a white value in `font32M`; without a record it shows the package name (header `+8`),
-without a package "Apps". Update reads nothing. The tap function stores `N` in `StubRam.launch` (`+0xB`, was
+without a package "Apps". Update draws the tile again once `StubRam.widget_generation` changed. The tap function
+stores `N` in `StubRam.launch` (`+0xB`, was
 padding) and opens view `0xF0`; the loader takes it at LAYOUT and launches that slot as a row tap does (an
 uninstalled slot leaves the menu; an older loader ignores the byte and shows the menu). A refused loader load
 clears it. The app writes the record with an `lv_submit` WIDGET record (op `0x14`, alone in a batch, payload 64 B,
@@ -989,7 +990,18 @@ entry in it for the apps' alarms (`fw/wp2-stub/src/alarm.rs`). JX402 `1.0.0.73`.
 | Clock | `0x100E5B58()` → u64 ms from the PMU's 8 Hz counter, which runs in deep sleep | high (static) |
 | Interrupt | PMU notify 5 → `0x101212F8(dev)`, dev = `**0x100E5DDC` → the runner again. The emulator counts the 8 Hz clock but never raises the alarm (the stock's planned runs do not come either) | high (emulator) |
 | From a dark screen | a full wake lock (`0x101B59A8(id)`), then `OPEN_VIEW` from the runner: the view is laid out, `Exit S1`, `display blanking off` | high (emulator, S1); deep sleep not checked |
+| Alarms over a reboot | stub 45: `/NAND:/wp2apps/alarm.cfg`, 24 × u32 UTC seconds (`0x100C148C`), read at the first face's load: the RTC runs through the reset and the time zone is loaded by then | high (emulator) |
 | Message time | `0x100C148C()` → now as the message record has it (the ANCS parser `0x10052A64` writes it big-endian at `+2`); app type `0xFF` = an app without its own icon | high (static) |
+
+## Battery level over Bluetooth
+
+Stub 45 (`fw/wp2-stub/src/bat.rs`, PR #117). JX402 `1.0.0.73`. The stock always answers 100 %.
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Service | the static GATT table has the Battery Service at handles 16–19 (entry `0x101DF304`: attributes, count); the stub's has three attributes more (Battery Level Status `0x2BED`), so every later handle moves by 3. A host that kept the old handles over the update has to look again: Service Changed (`0x2A05`) is there; iOS copes, a bonded Android phone is not tried | high (emulator), medium (phones) |
+| Report | the battery check calls the stub at `0x1014A4FE`: it notifies a changed level or state, and sends the level over HFP | high (emulator: BLE), HFP not seen here |
+| Level | the watch's own percent `0x101CE6FC`, charger state `0x101CE702` (1 discharging, 3 charging, 4 full), plugged `0x101CE70E` | high |
 
 ## App crashes
 
@@ -1021,7 +1033,8 @@ handler's own storage flush (`0x100C6234`) hits, so the first fault is masked.
 | Persistence | the mirror is inside data_storage type 1 (`0x3800ACD0`, 0x12F8 B, NOR ring at 0x488000, table `0x101F2C78`). `0x101B5A6E(type, -1)` writes a record. Type 1 is written only by `0x100C6234` (power-off `0x10148C60`, menu reboot `0x10148CF4`, `0x101CE678`, the fatal handler) and the factory reset. `AT REBOOT` and a watchdog reset go straight to `0x100EEFF4` and lose a list change: in the emulator a `0x9055` unlist was gone after `AT REBOOT` | high (static + emulator) |
 
 The guard (wp2-core `wfguard.rs`, the same code for both models; stub header version 2, fields 9..13) keeps
-`/NAND:/wp2wfgrd`: 8 B `'G', stage, deaths, 0, u32 id`, for the active face only.
+`/NAND:/wp2wfgrd`: 12 B `'G', stage, deaths, 0, u32 id, u32 clock` (UTC seconds when it was set; 8 B without it before
+stub 45), for the active face only.
 
 | Stage | Set by | A boot that finds it for the active face |
 |---|---|---|
@@ -1029,6 +1042,11 @@ The guard (wp2-core `wfguard.rs`, the same code for both models; stub header ver
 | 1 loading | boot, or the parser getting a picked face | falls back at once |
 | 2 loaded | `lv_timer` 3 s after "loading" | a death; the 3rd in a row falls back |
 | no file | `lv_timer` 65 s after "loading" (covers the first minute tick); power off, menu reboot, OTA reboot | loading |
+
+Since stub 45 a flag that was set 65 s ago or earlier by the RTC counts as no file, whatever its stage: glances of a
+few seconds never let the 65 s `lv_timer` run out, so three unrelated restarts in as many days used to cost the face
+(issue #123). A clock that was never set or went back, and an older stub's flag, keep the table's rules. The clock is
+`0x100C148C()` (Watch 3 Pro `0x100B3CCC()`). A hung face cannot pass as one that ran: the watchdog resets after 11 s.
 
 A flag of another id is stale (the change to that face was lost with the reset) and is replaced. A fallback makes the
 next listed built-in after the bad one active, round the list (with none listed the active entry becomes the next of
@@ -1074,8 +1092,8 @@ Not covered:
   list editor preview;
 - the photo face and new content under the id that is already active: picked at run time they are not armed by the
   parser and cost one more fault;
-- three hard resets in a row within 65 s of screen-on time fall back without need, and so does one reset in the 3 s
-  after a load;
+- three hard resets in a row, each within 65 s of the last load, fall back without need, and so does one reset in the
+  3 s after a load; a clock set forward in that time spares a bad face one death;
 - `AT REBOOT` counts as a death (kept on purpose: it is a way out of a hung face);
 - if NAND does not take the flag there is no guard;
 - four of the nine sites never ran in the e2e, on either model (checked against the stock bytes only): power off and

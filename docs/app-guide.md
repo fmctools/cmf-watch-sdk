@@ -506,7 +506,7 @@ One blob of at most `STORE_MAX = 4096` bytes per slot, in `/NAND:/wp2apps/<slot>
 | `gyroscope(on: bool) -> i32` | `0`, `-95` (`E_UNSUPPORTED`) on a Watch Pro 2 (it has none), `-22` on an older loader | The same plus turning speed in `motion()`. Costs battery |
 | `motion() -> Option<Motion>` | the latest batch, `None` without either sensor or on an older loader | up to 5 `samples()` at 25 a second, oldest first: `accel` in mg, `gyro` in 0.1 °/s (`sdk/examples/motion-probe`) |
 | `steps() -> Option<Steps>` | `today` and `goal`, `None` on an older loader and on a Watch 3 Pro | Today's step count, read when called (once a minute is plenty). Personal data. `docs/abi-1.4.md`, "Steps" |
-| `alarm(delay_ms: u32) -> i32` | `0`; `-1` over 24 days; `-95` stub before 28, Watch 3 Pro; `-22` older loader | The app's one alarm, 0 = none. Wakes the watch, starts the app if it does not run, and gives it `ALARM`. Lost on a reboot. Example: `timer`. `docs/abi-1.4.md`, "Alarms" |
+| `alarm(delay_ms: u32) -> i32` | `0`; `-1` over 24 days; `-95` stub before 28, Watch 3 Pro; `-22` older loader | The app's one alarm, 0 = none. Wakes the watch, starts the app if it does not run, and gives it `ALARM`. `ALARM` with `x` = 1: it rang over another app already. Kept over a reboot from stub 45. Example: `timer`. `docs/abi-1.4.md`, "Alarms" |
 | `app_widget(slot: u8) -> Option<AppWidget>` | `None`: no app there, older loader | Another app's widget card (name, caption, value), for a face or a page. `docs/abi-1.4.md`, "Other apps on a face" |
 | `open_app(slot: u8) -> i32` | `0`; `-1` not a face or page; `-95` Watch 3 Pro; `-22` older loader | Opens that app from a face or a page |
 | `notify(title: &str, text: &str) -> i32` | `0`; `-11` within 5 s of the last; `-22` empty title or older loader; `-95` Watch 3 Pro | A notification as the phone's: popup, vibration, an entry in the list. Covers the app (`PAUSE`) |
@@ -528,7 +528,8 @@ and a white value, on the stock card grey in the system font. The app only store
 - The card reads the record when it is laid out, and that happens every time the watch face shows. The app runs only
   under the loader view, so its update is on the card the next time the user goes back to the face and swipes left.
 - From stub 8 the phone can also set the record while the app does not run (`PUSH`, at most once a minute), and a
-  small blob the app gets as its first host message at start: `docs/widget-push.md`.
+  small blob the app gets as its first host message at start: `docs/widget-push.md`. From stub 45 on a Watch Pro 2
+  and stub 32 on a Watch 3 Pro the card draws a pushed record within a second of being in view.
 - Before the first call the tile shows the package name; an empty slot shows "Apps".
 - Declare it: `cmf_wp2_app::app_features!(cmf_wp2_app::WIDGET);` next to `entry!`. The user then adds it on the
   watch: a long press on the app's row in Apps → "Add widget" (again: "Remove widget"). It goes next to other app

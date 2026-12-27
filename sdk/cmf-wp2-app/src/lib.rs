@@ -542,8 +542,9 @@ impl Api {
 
     /// Sets the app's one alarm `delay_ms` from now (at most 24 days), 0 = none; a new one replaces it. The watch wakes
     /// for it, also from deep sleep, lights the screen for 5 s and gives the app an [`ALARM`] event; an app that does
-    /// not run is started. While another app runs, that one stays and a notification names this app, which gets the
-    /// event when it is opened. Kept in RAM: a reboot loses it. `0`; `-1` too long; `-95` an older stub (before 28) or
+    /// not run is started. While another app runs, that one stays, a notification names this app and the watch buzzes;
+    /// the event comes when the other app is gone, with `x` = 1 (told already: do not ring again). A reboot does not
+    /// lose it from stub 45 on. `0`; `-1` too long; `-95` an older stub (before 28) or
     /// the Watch 3 Pro; `-22` an older loader.
     pub fn alarm(&self, delay_ms: u32) -> i32 {
         let b = delay_ms.to_le_bytes();
