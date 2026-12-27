@@ -990,7 +990,18 @@ entry in it for the apps' alarms (`fw/wp2-stub/src/alarm.rs`). JX402 `1.0.0.73`.
 | Clock | `0x100E5B58()` → u64 ms from the PMU's 8 Hz counter, which runs in deep sleep | high (static) |
 | Interrupt | PMU notify 5 → `0x101212F8(dev)`, dev = `**0x100E5DDC` → the runner again. The emulator counts the 8 Hz clock but never raises the alarm (the stock's planned runs do not come either) | high (emulator) |
 | From a dark screen | a full wake lock (`0x101B59A8(id)`), then `OPEN_VIEW` from the runner: the view is laid out, `Exit S1`, `display blanking off` | high (emulator, S1); deep sleep not checked |
+| Alarms over a reboot | stub 45: `/NAND:/wp2apps/alarm.cfg`, 24 × u32 UTC seconds (`0x100C148C`), read at the first face's load: the RTC runs through the reset and the time zone is loaded by then | high (emulator) |
 | Message time | `0x100C148C()` → now as the message record has it (the ANCS parser `0x10052A64` writes it big-endian at `+2`); app type `0xFF` = an app without its own icon | high (static) |
+
+## Battery level over Bluetooth
+
+Stub 45 (`fw/wp2-stub/src/bat.rs`, PR #117). JX402 `1.0.0.73`. The stock always answers 100 %.
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Service | the static GATT table has the Battery Service at handles 16–19 (entry `0x101DF304`: attributes, count); the stub's has three attributes more (Battery Level Status `0x2BED`), so every later handle moves by 3. A host that kept the old handles over the update has to look again: Service Changed (`0x2A05`) is there; iOS copes, a bonded Android phone is not tried | high (emulator), medium (phones) |
+| Report | the battery check calls the stub at `0x1014A4FE`: it notifies a changed level or state, and sends the level over HFP | high (emulator: BLE), HFP not seen here |
+| Level | the watch's own percent `0x101CE6FC`, charger state `0x101CE702` (1 discharging, 3 charging, 4 full), plugged `0x101CE70E` | high |
 
 ## App crashes
 

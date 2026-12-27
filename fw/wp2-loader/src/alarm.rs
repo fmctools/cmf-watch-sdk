@@ -13,12 +13,15 @@ const E_NOTSUP: i32 = -95;
 const NOTIFY_EVERY_MS: u32 = 5000;
 static NOTIFIED_AT: AtomicU32 = AtomicU32::new(0);
 
-/// An alarm over another app buzzes on under its notification until that is closed, RING_MS at the longest: the popup's
-/// own single buzz does not wake anybody. OVER = millis() | 1 when the notification was sent, 0 = none.
+/// An alarm over another app buzzes on under its notification until that is closed: the popup's own single buzz does
+/// not wake anybody. RING_MS, and again every AGAIN_MS, ROUNDS in all. OVER = millis() | 1 when the round began, 0 = none.
 static OVER: AtomicU32 = AtomicU32::new(0);
-/// 0 = not yet, 1 = until the popup is closed, 2 = there is none (do-not-disturb) to close
+/// 0 = not yet, 1 = until the popup is closed, 2 = there is none to close, 3 = nobody closed it: until the next round
 static RINGING: AtomicU8 = AtomicU8::new(0);
-const RING_MS: u16 = 30_000;
+static ROUND: AtomicU8 = AtomicU8::new(0);
+const ROUNDS: u8 = 3;
+const RING_MS: u16 = 60_000;
+const AGAIN_MS: u32 = 300_000;
 const RING_UNSEEN_MS: u16 = 10_000;
 /// the popup is up by then, and its own buzz began
 const RING_AFTER_MS: u32 = 800;
@@ -92,10 +95,18 @@ fn ring_over() {
             motor(MOTOR_OURS);
             RINGING.store(how, Ordering::Relaxed);
         }
-    } else if (ringing == 1 && !covered) || ms > 4 * RING_AFTER_MS + u32::from(RING_MS) {
+    } else if ringing == 3 && covered {
+        if ms > AGAIN_MS {
+            RINGING.store(0, Ordering::Relaxed);
+            OVER.store(app::millis() | 1, Ordering::Relaxed);
+        }
+    } else if (ringing != 2 && !covered) || ms > 4 * RING_AFTER_MS + u32::from(RING_MS) {
         motor(MOTOR_STOP);
-        RINGING.store(0, Ordering::Relaxed);
-        OVER.store(0, Ordering::Relaxed);
+        let again = covered && ROUND.fetch_add(1, Ordering::Relaxed) + 1 < ROUNDS;
+        RINGING.store(if again { 3 } else { 0 }, Ordering::Relaxed);
+        if !again {
+            OVER.store(0, Ordering::Relaxed);
+        }
     }
 }
 
@@ -142,6 +153,8 @@ pub fn tick(name: impl Fn(u8) -> Option<([u8; 24], u8)>) -> Option<u8> {
         let mut note = [0; NOTE_MAX];
         if let Some(n) = lvcmd::notify(&rec[..10 + n], now(), &mut note) {
             show(&note[..n]);
+            RINGING.store(0, Ordering::Relaxed);
+            ROUND.store(0, Ordering::Relaxed);
             OVER.store(app::millis() | 1, Ordering::Relaxed);
         }
     }

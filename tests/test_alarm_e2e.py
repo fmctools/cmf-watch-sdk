@@ -23,6 +23,7 @@ ALARM_IRQ = 0x101212F9  # the alarm8hz driver's callback (docs/recon.md, "Period
 ALARM_DEV = 0x100E5DDC  # literal: where period_task keeps the driver
 KEPT = b"/NAND:/wp2apps/alarm.cfg"
 UTC_NOW = 0x100C148D
+CLOCK_MS = 0x100E5B59
 DND = 0x380077F8 + 0xEC  # all day
 ROW = lambda i: 180 + 128 * i
 
@@ -182,6 +183,10 @@ class AlarmTest(unittest.TestCase):
             harness.reboot(emu, port)
             harness.ready(emu)
             self.assertEqual(self.alarms(emu), ([0], 0), "the reboot lost the alarm")
+            # still to come by the clock of the boot, or it would be taken for a missed one: the time zone was loaded
+            self.assertEqual(harness.read_file(emu, KEPT, 4), struct.pack("<I", at + 3600))
+            delay = struct.unpack("<I", emu.peek(ALARMS, 4))[0] - (emu.call(CLOCK_MS) & 0xFFFFFFFF)
+            self.assertAlmostEqual(delay / 1000, at + 3600 - emu.call(UTC_NOW), delta=30)
             harness.write_file(emu, KEPT, 0, struct.pack("<I", at - 3600))
             harness.reboot(emu, port)
             harness.ready(emu)
