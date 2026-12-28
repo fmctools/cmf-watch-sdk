@@ -60,9 +60,10 @@ class CinderAppListTest(unittest.TestCase):
             for row, (name, view) in enumerate((*HEALTH, ("music", MUSIC_VIEW), ("stopwatch", 0x1C),
                                                    ("timers", 0x61), ("alarms", 0x81)), start=2):
                 harness.to_app_list(emu, bottom=False)
-                up = max(0, row - 3)  # rows to scroll: a drag that stops before it lets go, so the list does not glide
+                emu.keep_awake()  # leaving a stock app sets the auto-sleep time again
+                up = max(0, row - 3)  # rows to scroll; the drag rests at both ends: no lost step, no glide
                 for n in [4] * (up // 4) + [up % 4] * (up % 4 > 0):  # 4 rows fit on the screen
-                    emu.send("t 1 233 440", *(f"t 1 233 {440 - 104 * n * i // 8}" for i in range(1, 9)),
+                    emu.send(*["t 1 233 440"] * 2, *(f"t 1 233 {440 - 104 * n * i // 8}" for i in range(1, 9)),
                              *[f"t 1 233 {440 - 104 * n}"] * 3, f"t 0 233 {440 - 104 * n}", pause=1)
                 if up:
                     save_png(OUT / f"list-{up}.png", *emu.frame())
