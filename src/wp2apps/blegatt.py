@@ -14,18 +14,32 @@ FILTER_REPEATS = sys.platform.startswith("linux")
 
 
 class Repeats:
-    """Drops the second copy of a notification delivered twice: equal bytes within REPEAT_WINDOW seconds. Only the
-    second: a third identical one is passed on."""
+    """Drops the second copy of each notification on a link that delivers them twice, also when the copies interleave
+    (A B A B). Only the second: a third identical one is passed on.
+
+    The first REPEAT_WINDOW of the link's notifications decides whether it doubles them. Only the reply to the first
+    request arrives then, so a copy is no genuine repeat. Later ones can be: the replies to pipelined messages
+    (channel.Pipe) are equal bytes, and a link that delivers once must keep them all."""
 
     def __init__(self, clock=time.monotonic):
-        self.clock, self.last = clock, None
+        self.clock, self.first, self.doubled = clock, None, None
+        self.recent = []  # (uuid, data, time) still without their copy
 
-    def repeat(self, data: bytes) -> bool:
+    def repeat(self, uuid: str, data: bytes) -> bool:
         now = self.clock()
-        if self.last and self.last[0] == data and now - self.last[1] < REPEAT_WINDOW:
-            self.last = None
-            return True
-        self.last = (data, now)
+        if self.first is None:
+            self.first = now
+        if self.doubled is None and now - self.first >= REPEAT_WINDOW:
+            self.doubled = False
+        if self.doubled is False:
+            return False
+        self.recent = [r for r in self.recent if now - r[2] < REPEAT_WINDOW]
+        for i, r in enumerate(self.recent):
+            if r[:2] == (uuid, data):
+                del self.recent[i]
+                self.doubled = True
+                return True
+        self.recent.append((uuid, data, now))
         return False
 
 
@@ -38,6 +52,7 @@ class Gatt:
 
     def __init__(self, client):
         self.client = client
+        self.repeats = Repeats() if FILTER_REPEATS else None
 
     async def write(self, uuid: str, data: bytes, response: bool = True) -> None:
         # A frame longer than MTU-3 must go as a write with response: the OS then does an ATT long write
@@ -48,11 +63,9 @@ class Gatt:
 
     async def subscribe(self, uuid: str, callback) -> None:
         # bleak picks notify or indicate from the characteristic's properties
-        repeats = Repeats() if FILTER_REPEATS else None
-
         def notified(_sender, data):
             data = bytes(data)
-            if repeats is None or not repeats.repeat(data):
+            if self.repeats is None or not self.repeats.repeat(uuid, data):
                 callback(data)
 
         await self.client.start_notify(uuid, notified)
