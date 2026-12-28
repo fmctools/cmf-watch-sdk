@@ -1,6 +1,6 @@
 //! Ember's own Activity screen on the Watch Pro 2 (header version 25, `activity`), after the Watch 3 Pro's: the proc of
 //! view 0x79 in place of the stock presenter (docs/recon.md "Activity screen"). Three rings, calories, exercise and
-//! stand, with today's steps below; or, by "Activity" in the stock Settings (settings.rs), three arcs and the steps
+//! stand, with today's steps below; or, by "Activity" in the stock Settings (activity_menu.rs), three arcs and the steps
 //! in ten segments, with their numbers, after the Watch 3 Pro's old card 0x108. The pages with the graphs next to it
 //! stay the stock's.
 
@@ -8,8 +8,11 @@ use core::ffi::c_void;
 use core::mem::transmute;
 use wp2_core::accent::RINGS;
 use wp2_core::cards::{FOCUS, PRELOAD};
+use wp2_core::layout::{ACTIVITY_ARCS, ACTIVITY_SETTINGS};
 use wp2_core::rings::{grouped, share, stadium};
 
+use crate::accent::{ring, rings_in_accent};
+use crate::card::Ctx;
 use crate::font::{Font, ICONS28, TEXT24, TEXT28, TEXT32};
 use crate::shade::*;
 use crate::stock::*;
@@ -96,7 +99,7 @@ fn text(parent: Obj, font: &'static Font, words: &[u8], (x, y): (i32, i32), colo
 fn rings(scr: Obj) -> Obj {
     let rings = boxed(scr, 466, 466, 0, BLACK);
     for i in 0..3 {
-        let (r, color) = (R[i], RINGS[i].into());
+        let (r, color) = (R[i], ring(i).into());
         let track = boxed(rings, LINE + 2 * r + BAND, 2 * r + BAND, r as u32 + BAND as u32 / 2, BLACK);
         style(track, LV_STYLE_BG_OPA, 0, 0);
         style(track, LV_STYLE_BORDER_COLOR, TRACK, 0);
@@ -124,7 +127,7 @@ fn rings(scr: Obj) -> Obj {
 
 fn arcs(scr: Obj) -> Obj {
     let arcs = boxed(scr, 466, 466, 0, BLACK);
-    for (&((x, y), start, number, unit), color) in ARCS.iter().zip(RINGS.map(u32::from)) {
+    for (&((x, y), start, number, unit), color) in ARCS.iter().zip((0..3).map(|i| ring(i).into())) {
         let o = arc(arcs, ARC_SIZE, ARC_WIDTH, start, ARC_LEN, TRACK);
         style(o, LV_STYLE_ARC_COLOR, color, INDICATOR);
         at(o, x, y);
@@ -166,7 +169,7 @@ fn today() -> [(u32, u32); 4] {
 /// The screen laid out, null without one, and whether it is the arcs.
 fn state() -> (Obj, bool) {
     let word = stub_ram().activity;
-    ((word & !1) as Obj, word & 1 != 0)
+    ((word & !ACTIVITY_SETTINGS) as Obj, word & ACTIVITY_ARCS != 0)
 }
 
 fn refresh() {
@@ -217,8 +220,8 @@ pub extern "C" fn wp2_activity(view_id: u32, msg: u32, data: *mut c_void) -> i32
         PRELOAD => return stock!(VIEW_LAYOUT, fn(u32) -> i32)(view_id),
         LAYOUT if root.is_null() && !data.is_null() => {
             let scr = stock!(LV_DISP_GET_SCR_ACT, fn(Obj) -> Obj)(unsafe { *(data as *const Obj) });
-            let as_arcs = crate::settings::arcs();
-            stub_ram().activity = if as_arcs { arcs(scr) as u32 | 1 } else { rings(scr) as u32 };
+            let look = if state().1 { arcs(scr) } else { rings(scr) };
+            stub_ram().activity |= look as u32;
             refresh();
         }
         FOCUS | PAINT => {
@@ -229,9 +232,37 @@ pub extern "C" fn wp2_activity(view_id: u32, msg: u32, data: *mut c_void) -> i32
         }
         DELETE if !root.is_null() => {
             stock!(LV_OBJ_DEL, fn(Obj))(root);
-            stub_ram().activity = 0;
+            stub_ram().activity &= ACTIVITY_SETTINGS;
         }
         _ => {}
     }
     0
+}
+
+/// The stock creates of the grey activity widgets, by id, with the ring of each (RING_WGTS in src/wp2apps/firmware.py).
+static GREY_WIDGETS: [(u16, usize, usize); 6] = [
+    (7, 0x1009_DD61, 0),
+    (8, 0x1009_E0D5, 0),
+    (13, 0x100A_6F41, 2),
+    (14, 0x100A_72C9, 2),
+    (19, 0x100A_0279, 1),
+    (20, 0x100A_05E9, 1),
+];
+
+/// A grey activity widget: the stock's, with the icon in its ring's color. The picture itself is also in the widgets filled
+/// with the accent, where it stays white, as it does here with the rings in the accent.
+pub extern "C" fn wp2_ring_widget(ctx: *mut Ctx) -> i32 {
+    let (id, obj) = unsafe { ((*ctx).id, (*ctx).obj) };
+    let Some(&(_, create, i)) = GREY_WIDGETS.iter().find(|w| w.0 == id) else { return -1 };
+    let result = stock!(create, fn(*mut Ctx) -> i32)(ctx);
+    let body = child(obj, 0);
+    // (what the stock's return is no sign of success; one that failed made no objects)
+    if !rings_in_accent() && !body.is_null() {
+        let icon = child(body, i32::from(id == 13)); // its chart's background is first
+        if !icon.is_null() {
+            style(icon, LV_STYLE_IMG_RECOLOR, RINGS[i].into(), 0);
+            style(icon, LV_STYLE_IMG_RECOLOR_OPA, 255, 0);
+        }
+    }
+    result
 }

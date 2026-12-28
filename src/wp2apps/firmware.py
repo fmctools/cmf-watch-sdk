@@ -121,11 +121,14 @@ BAT_CHECK_CALL, STOCK_BAT_GET = 0x1014A4FE, 0x101CE70E
 # header version 24 adds Ember's player: the proc of the music view (music.rs) and the entry of the music widget
 # (music_widget.rs)
 STUB_HEADER_V24 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIIII3II5I2I9I2II")
-# header version 25 adds the proc of the Activity view (activity.rs)
-STUB_HEADER_V25 = struct.Struct(STUB_HEADER_V24.format + "I")
+# header version 25 adds the proc of the Activity view and the create of the grey activity widgets (activity.rs)
+STUB_HEADER_V25 = struct.Struct(STUB_HEADER_V24.format + "2I")
 MUSIC_VIEW, MUSIC_PRESENTER = 0x90, 0x10073F59
 ACTIVITY_VIEW, ACTIVITY_PRESENTER = 0x79, 0x10081DF5
 MUSIC_WGT, STOCK_MUSIC_WGT = 0x5C, 0x101F0758
+# {wgt_reg entry: its create}: calories 7 and 8, stand 13 and 14, exercise 19 and 20; activity.rs has the same creates
+RING_WGTS = {0x101F0238: 0x1009DD61, 0x101F0260: 0x1009E0D5, 0x101F0A7C: 0x100A6F41, 0x101F0AA4: 0x100A72C9,
+             0x101F0500: 0x100A0279, 0x101F0528: 0x100A05E9}
 AOD_CALL, STOCK_AOD_ENTER = 0x1005E13C, 0x100677C0
 # header version 12 adds the launcher's key callback (fw/wp2-stub/src/key.rs): the literal it registers with
 # ui_manager_register_callback(3, …) at 0x1005DEAC (docs/recon.md "Launcher key handler"); and setlist_view's layout
@@ -636,14 +639,14 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
         popup, buzz, shade, font_open, accent, scroll_bar, slot_frame, pop, de, \
-        boxes, heap, bas_attrs, bat_report, music, music_widget, activity = (*rest[5:], *(0,) * 45)[:45]
+        boxes, heap, bas_attrs, bat_report, music, music_widget, activity, ring_widget = (*rest[5:], *(0,) * 46)[:46]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
-             slot_frame, pop, de, boxes, heap, bat_report, music, activity)
+             slot_frame, pop, de, boxes, heap, bat_report, music, activity, ring_widget)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
     if (magic != b"WP2S" or version not in range(1, 26) or not all(p & 1 for p in code)
@@ -750,6 +753,9 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         put(out, WGT_REG + 4 * WGT_ID, bytes(4), struct.pack("<I", widget))
     if music_widget:
         put(out, WGT_REG + 4 * MUSIC_WGT, struct.pack("<I", STOCK_MUSIC_WGT), struct.pack("<I", music_widget))
+    if ring_widget:
+        for entry, create in RING_WGTS.items():
+            put(out, entry + 0x10, struct.pack("<I", create), struct.pack("<I", ring_widget))
     if proc_list:
         put(out, PROC_LIST_CALL, thumb_bl(PROC_LIST_CALL, STOCK_IMAGE_LIST), thumb_bl(PROC_LIST_CALL, proc_list & ~1))
     for call, target, hook in (*((at, STOCK_IMAGE_CF, image_cf) for at in IMAGE_CF_CALLS),

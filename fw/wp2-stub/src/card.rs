@@ -108,9 +108,9 @@ unsafe impl Sync for WgtReg {}
 #[repr(C)]
 pub struct Ctx {
     presenter: [u32; 4],
-    obj: Obj,
+    pub obj: Obj,
     state: *mut State,
-    id: u16,
+    pub id: u16,
 }
 
 /// Per card: up to two fonts and, for `columns`, 4 × (caption, icon, value) objects and 4 icon blocks.

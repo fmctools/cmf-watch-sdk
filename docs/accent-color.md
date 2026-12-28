@@ -213,9 +213,11 @@ and stays. `fw/wp2-stub/src/accent.rs` swaps the accent where it passes:
 - switches and ticked circles that are on, white in the stock: `ON` in `accent.rs` lists their pictures, and
   `accent::tint` keeps only their shape, and a dark knob as it is (the Watch 3 Pro's switches).
 
-The activity rings do not follow it: calories, exercise and stand have the Apple Watch's colors, `#FA114F`, `#A6FF00` and
+The activity rings do not follow it unless told to: calories, exercise and stand have the Apple Watch's colors, `#FA114F`, `#A6FF00` and
 `#00FFF6`, in the Activity app and on its cards, numbers and icons included (`RINGS` in `src/wp2apps/firmware.py` and
-`accent.rs`). The part of a ring still to do stays the stock's grey.
+`accent.rs`). The part of a ring still to do stays the stock's grey. On the Watch Pro 2, Settings > "Activity" > "Colors"
+brings the stock's scheme back, the accent, near white and grey (`ring` in `fw/wp2-stub/src/accent.rs`): the setters above
+swap the colors as they pass, so the app is not patched twice. The Watch 3 Pro's Ember has no such setting.
 
 The Watch 3 Pro's Ember does the same with that watch's addresses, pictures (`ON` in its `stock.rs`) and seven face colors
 (`FACE_SOFT_WP3`). A few orange uses there do not pass the setters and stay orange (docs/recon.md "Watch 3 Pro: Ember").

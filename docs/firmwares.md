@@ -200,10 +200,15 @@ and 25, two of 24:
   artist, previous, play or pause, next; a tap past the buttons opens the player. The Watch 3 Pro has no music widget:
   its music card is a view of its own (`0x10A`), which gets the player.
 - `activity: Some(activity::wp2_activity)` (Watch Pro 2, header version 25): the first screen of Activity (`0x79`) after
-  the Watch 3 Pro's: three rings, calories, exercise and stand, and today's steps. "Activity" in the stock Settings
-  (`settings::wp2_settings_layout_activity`) turns them into three arcs and the steps in ten segments, with their
-  numbers, and back: a tap on the row, kept in `/NAND:/wp2apps/rings.cfg` (there = arcs). The pages next to it (steps,
-  calories, exercise, stand) stay the stock's. e2e: tests/test_activity_e2e.py.
+  the Watch 3 Pro's: three rings, calories, exercise and stand, and today's steps; or three arcs and the steps in ten
+  segments, with their numbers. The pages next to it (steps, calories, exercise, stand) stay the stock's. e2e:
+  tests/test_activity_e2e.py.
+- `ring_widget: Some(activity::wp2_ring_widget)` (header version 25 too): the grey calories, exercise and stand widgets on
+  the cards have their icons in the rings' colors. The ones filled with the accent stay as they are.
+- "Activity" in the stock Settings (`settings::wp2_settings_layout_activity`) opens our screen with the settings of the
+  two above (`activity_menu.rs`): "View", rings or arcs, and "Colors", the Apple Watch's or the accent
+  (docs/accent-color.md). It lives in the place of a deleted view, `0x8F`, which is why `gone_view` is
+  `activity_menu::wp2_gone_view` here. One byte in `/NAND:/wp2apps/rings.cfg`: bit 0 arcs, bit 1 accent.
 
 On the Watch 3 Pro (`wp3-stub`, stub header 0x11) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
 scroll bar, the page dots, the slot frame and the text fonts, out of the same sources as on the Watch Pro 2:

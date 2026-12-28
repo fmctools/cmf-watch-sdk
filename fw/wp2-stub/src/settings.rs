@@ -7,8 +7,7 @@
 use core::mem::{offset_of, transmute};
 use wp2_core::fs;
 use wp2_core::hidden::{count_text, MOST};
-use wp2_core::stock::LV_OBJ_GET_CHILD;
-use wp2_core::layout::{stub_ram, StubRam, ACTIVITY_PATH, DIR, DOUBLE_PATH, LAUNCH_HIDDEN, LAUNCH_PICK, STUB_RAM};
+use wp2_core::layout::{stub_ram, StubRam, DOUBLE_PATH, LAUNCH_HIDDEN, LAUNCH_PICK, STUB_RAM};
 
 const STOCK_LAYOUT: usize = 0x100B_5329;
 const VIMG_CREATE: usize = 0x1005_A015;
@@ -20,9 +19,6 @@ const EVENT_GET_USER_DATA: usize = 0x101C_4CA7;
 // (row, icon, title, subtitle, view data): the stock row's icon, title and subtitle labels (0x101B429E)
 const ROW_FILL: usize = 0x101B_429F;
 const OPEN_VIEW: usize = 0x1018_98BD;
-const GET_CHILD: usize = LV_OBJ_GET_CHILD as usize;
-// (label, record): what ROW_FILL gives its labels their text with
-const SET_TEXT: usize = 0x1005_B70D;
 const LOADER_VIEW: u32 = 0xF0;
 
 // view data (`*(view + 0x14)`): the list +4, the 13 rows from +8, their icons from +0x84 (lv_img_dsc, 12 bytes
@@ -36,8 +32,6 @@ const ICON: usize = 0x84;
 // stock row 1, "App view", and 8, "Workout detection"
 const APP_VIEW: usize = 1;
 const WORKOUT: usize = 8;
-// ROW_FILL makes the icon, the title and this
-const SUBTITLE_LABEL: i32 = 2;
 const CLICKABLE: u32 = 2;
 const CLICKED: u32 = 7;
 const OUT_BOTTOM_LEFT: u32 = 0xD;
@@ -60,7 +54,7 @@ const fn rec(text: &'static [u8]) -> TextRec {
 }
 
 static ACTIVITY_TITLE: TextRec = rec(b"Activity\0");
-static ACTIVITY_LOOK: [TextRec; 2] = [rec(b"Rings\0"), rec(b"Arcs\0")];
+static ACTIVITY_SUBTITLE: TextRec = rec(b"View, colors\0");
 static HIDDEN_TITLE: TextRec = rec(b"Hidden apps\0");
 // by their number
 static COUNT_TEXT: [[u8; 8]; MOST + 1] = {
@@ -113,7 +107,7 @@ fn layout(view: *mut u8, hidden: bool, activity: bool) -> i32 {
     let last = unsafe { *(data.add(ROWS + 4 * (COUNT - 1)) as *const *mut u8) };
     let mut row = add_row(data, last, 0, &TITLE, &SUBTITLE, clicked, LAUNCH_PICK);
     if activity {
-        row = add_row(data, row, WORKOUT, &ACTIVITY_TITLE, &ACTIVITY_LOOK[usize::from(arcs())], activity_clicked, 0);
+        row = add_row(data, row, WORKOUT, &ACTIVITY_TITLE, &ACTIVITY_SUBTITLE, activity_clicked, 0);
     }
     if hidden {
         let n = wp2_core::hidden::read().count_ones() as usize;
@@ -168,31 +162,7 @@ extern "C" fn clicked(e: *mut u8) {
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(LOADER_VIEW, 0);
 }
 
-/// Whether Ember's Activity shows the arcs (ACTIVITY_PATH is there), not the rings.
-pub fn arcs() -> bool {
-    let mut f: fs::File = [0; 0x2C];
-    let there = fs::open(&mut f, ACTIVITY_PATH, fs::READ) >= 0;
-    if there {
-        fs::close(&mut f);
-    }
-    there
-}
-
-/// The other look, at once.
-// ponytail: the one setting of "Activity"; with a second one the row opens a screen (the loader's, as "Double press")
-extern "C" fn activity_clicked(e: *mut u8) {
-    if arcs() {
-        fs::unlink(ACTIVITY_PATH);
-    } else {
-        fs::mkdir(DIR); // a new watch has none before its first app; there already = an error that says nothing
-        let mut f: fs::File = [0; 0x2C];
-        if fs::open(&mut f, ACTIVITY_PATH, fs::WRITE | fs::CREATE) >= 0 {
-            fs::close(&mut f);
-        }
-    }
-    let row = unsafe { *(e as *const *mut u8) }; // lv_event_t begins with its target
-    let label = stock!(GET_CHILD, fn(*mut u8, i32) -> *mut u8)(row, SUBTITLE_LABEL);
-    if !label.is_null() {
-        stock!(SET_TEXT, fn(*mut u8, *const TextRec) -> ())(label, &ACTIVITY_LOOK[usize::from(arcs())]);
-    }
+/// "Activity": its own screen.
+extern "C" fn activity_clicked(_: *mut u8) {
+    stock!(OPEN_VIEW, fn(u32, u32) -> i32)(crate::activity_menu::VIEW, 0);
 }

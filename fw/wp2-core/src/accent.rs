@@ -397,6 +397,8 @@ pub fn tint(px: &mut [u8], to: u16) {
 /// The activity rings' icons, calories, exercise and stand: the colors of RINGS in src/wp2apps/firmware.py, which
 /// sets the rings.
 pub const RINGS: [u16; 3] = [0xF889, 0xA7E0, 0x07FE];
+/// The stock's own, for the rings in the accent: that, white and grey.
+pub const RINGS_STOCK: [u16; 3] = [STOCK, 0xE71C, 0xAD55];
 
 /// A decoded one-color icon (RGB565, with alpha if `bpp` is 3) in `to`: its brightest pixel is `to`, black stays.
 pub fn recolor(px: &mut [u8], bpp: usize, to: u16) {
