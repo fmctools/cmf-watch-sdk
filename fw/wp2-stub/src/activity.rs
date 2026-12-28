@@ -1,7 +1,8 @@
 //! Ember's own Activity screen on the Watch Pro 2 (header version 25, `activity`), after the Watch 3 Pro's: the proc of
 //! view 0x79 in place of the stock presenter (docs/recon.md "Activity screen"). Three rings, calories, exercise and
-//! stand, with today's steps below; a tap turns them into three arcs and the steps in ten segments, with their numbers, after
-//! the Watch 3 Pro's old card 0x108, and back. The pages with the graphs next to it stay the stock's.
+//! stand, with today's steps below; or, by "Activity view" in the stock Settings (settings.rs), three arcs and the steps
+//! in ten segments, with their numbers, after the Watch 3 Pro's old card 0x108. The pages with the graphs next to it
+//! stay the stock's.
 
 use core::ffi::c_void;
 use core::mem::transmute;
@@ -55,14 +56,11 @@ const RIM_WIDTH: u32 = 13;
 const LIT: u32 = 0x5ACB;
 const RIM: u32 = 0xA534;
 
-// the root's children
-// bit 0 of StubRam.activity: 0 the rings, 1 the arcs, until the watch restarts
-const LOOK_ARCS: i32 = 1;
-// the arcs': an arc, its number and its unit each, then the steps': segments, rim, number
-const SEGMENTS_AT: i32 = 3 * ARCS.len() as i32;
-// the rings': PARTS a ring (track, right and left arc, top and bottom line), the icons, the title, the steps
+// the rings' children: PARTS a ring (track, right and left arc, top and bottom line), the icons, the title, the steps
 const PARTS: i32 = 5;
 const STEPS: i32 = 3 * PARTS + 4;
+// the arcs': an arc, its number and its unit each, then the steps': segments, rim, number
+const SEGMENTS_AT: i32 = 3 * ARCS.len() as i32;
 
 fn hide(o: Obj, on: bool) {
     stock!(if on { LV_OBJ_ADD_FLAG } else { LV_OBJ_CLEAR_FLAG }, fn(Obj, u32))(o, HIDDEN);
@@ -95,17 +93,8 @@ fn text(parent: Obj, font: &'static Font, words: &[u8], (x, y): (i32, i32), colo
     o
 }
 
-fn clear(parent: Obj) -> Obj {
-    let o = boxed(parent, 466, 466, 0, BLACK);
-    style(o, LV_STYLE_BG_OPA, 0, 0);
-    o
-}
-
-fn layout(scr: Obj) -> Obj {
-    let root = boxed(scr, 466, 466, 0, BLACK);
-    on_click(root, tapped, 0);
-
-    let rings = clear(root);
+fn rings(scr: Obj) -> Obj {
+    let rings = boxed(scr, 466, 466, 0, BLACK);
     for i in 0..3 {
         let (r, color) = (R[i], RINGS[i].into());
         let track = boxed(rings, LINE + 2 * r + BAND, 2 * r + BAND, r as u32 + BAND as u32 / 2, BLACK);
@@ -130,8 +119,11 @@ fn layout(scr: Obj) -> Obj {
     let icon = label(steps, &ICONS28, STEPS_ICON);
     style(icon, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
     align(icon, LEFT_MID, -36, 0);
+    rings
+}
 
-    let arcs = clear(root);
+fn arcs(scr: Obj) -> Obj {
+    let arcs = boxed(scr, 466, 466, 0, BLACK);
     for (&((x, y), start, number, unit), color) in ARCS.iter().zip(RINGS.map(u32::from)) {
         let o = arc(arcs, ARC_SIZE, ARC_WIDTH, start, ARC_LEN, TRACK);
         style(o, LV_STYLE_ARC_COLOR, color, INDICATOR);
@@ -155,7 +147,7 @@ fn layout(scr: Obj) -> Obj {
         // without a value its indicator has the constructor's angles
         style(piece(SEGMENT_WIDTH + 2, SEGMENT_FROM + 18 * i - 2, 2, BLACK), LV_STYLE_ARC_OPA, 0, INDICATOR);
     }
-    root
+    arcs
 }
 
 /// Calories, exercise minutes, stand and steps: today's and the goals. The stock reads a property into 504 bytes.
@@ -171,22 +163,19 @@ fn today() -> [(u32, u32); 4] {
     core::array::from_fn(|i| (now[i], goals[i]))
 }
 
-/// The screen laid out, null without one, and its look.
-fn state() -> (Obj, i32) {
+/// The screen laid out, null without one, and whether it is the arcs.
+fn state() -> (Obj, bool) {
     let word = stub_ram().activity;
-    ((word & !1) as Obj, (word & 1) as i32)
+    ((word & !1) as Obj, word & 1 != 0)
 }
 
 fn refresh() {
-    let (root, shown) = state();
-    if root.is_null() {
+    let (look, arcs) = state();
+    if look.is_null() {
         return;
     }
     let today = today();
-    let look = child(root, shown);
-    hide(look, false);
-    hide(child(root, 1 - shown), true);
-    if shown == LOOK_ARCS {
+    if arcs {
         let set = |i, percent| stock!(LV_ARC_SET_VALUE, fn(Obj, i32))(child(look, i), percent);
         for (i, (now, goal)) in today.into_iter().take(3).enumerate() {
             let i = 3 * i as i32;
@@ -221,19 +210,15 @@ fn line(o: Obj, from: i32, to: i32, y: i32) {
     align(o, TOP_LEFT, from - BAND / 2, y - BAND / 2);
 }
 
-extern "C" fn tapped(_: *mut u8) {
-    stub_ram().activity ^= 1;
-    refresh();
-}
-
 /// View 0x79's messages, all on ui_service.
 pub extern "C" fn wp2_activity(view_id: u32, msg: u32, data: *mut c_void) -> i32 {
     let root = state().0;
     match msg {
         PRELOAD => return stock!(VIEW_LAYOUT, fn(u32) -> i32)(view_id),
         LAYOUT if root.is_null() && !data.is_null() => {
-            let root = layout(stock!(LV_DISP_GET_SCR_ACT, fn(Obj) -> Obj)(unsafe { *(data as *const Obj) }));
-            stub_ram().activity |= root as u32;
+            let scr = stock!(LV_DISP_GET_SCR_ACT, fn(Obj) -> Obj)(unsafe { *(data as *const Obj) });
+            let as_arcs = crate::settings::arcs();
+            stub_ram().activity = if as_arcs { arcs(scr) as u32 | 1 } else { rings(scr) as u32 };
             refresh();
         }
         FOCUS | PAINT => {
@@ -244,7 +229,7 @@ pub extern "C" fn wp2_activity(view_id: u32, msg: u32, data: *mut c_void) -> i32
         }
         DELETE if !root.is_null() => {
             stock!(LV_OBJ_DEL, fn(Obj))(root);
-            stub_ram().activity &= 1;
+            stub_ram().activity = 0;
         }
         _ => {}
     }

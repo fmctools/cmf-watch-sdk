@@ -210,6 +210,10 @@ pub const DOUBLE_PATH: &[u8] = b"/NAND:/wp2apps/dbl.cfg\0";
 pub const DOUBLE_ACTION: u8 = 0x80;
 pub const DOUBLE_ACTIONS: [&[u8]; 4] = [b"Flashlight", b"Play / Pause", b"Do not disturb", b"Find my phone"];
 
+// stub 50: the look of Ember's Activity (fw/wp2-stub/src/activity.rs): there = the arcs, no file = the rings. Written by the
+// row in the stock Settings (settings.rs), read when the screen is laid out
+pub const ACTIVITY_PATH: &[u8] = b"/NAND:/wp2apps/rings.cfg\0";
+
 // The one character that names a slot's files: 0..9, A..F for 0..15 (as before stub 26), G..K, N..P for 16..23 (L is
 // the loader, M the old emoji pack); `_` for anything else, which no stub installs (`proto::parse`).
 pub const SLOT_NAMES: &[u8; SLOTS_MAX as usize] = b"0123456789ABCDEFGHIJKNOP";
@@ -344,7 +348,7 @@ pub struct StubRam {
     // phase, `ready` = the loader's app drew its first frame (the loader sets it), the new view, the old one under it
     // (`under.view`) and the opens it finished (e2e)
     // since stub 50, in the unused lv_timer's place: Ember's Activity (fw/wp2-stub/src/activity.rs), its LVGL root while
-    // view 0x79 is laid out, and in bit 0 the look a tap chose, 0 rings, 1 arcs
+    // view 0x79 is laid out, and in bit 0 its look, 0 rings, 1 arcs
     pub activity: u32,
     pub open_at: u32,
     pub open_state: u8,

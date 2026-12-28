@@ -1,5 +1,5 @@
-"""Ember's Activity screen on the Watch Pro 2 (fw/wp2-stub/src/activity.rs): the rings, a tap for the arcs with numbers,
-the stock's pages next to it. Ember needs the de-fill QEMU (docs/firmwares.md)."""
+"""Ember's Activity screen on the Watch Pro 2 (fw/wp2-stub/src/activity.rs): the rings, the arcs with
+numbers by "Activity view" in Settings, the stock's pages next to it. Ember needs the de-fill QEMU (docs/firmwares.md)."""
 import math
 import struct
 import unittest
@@ -13,6 +13,9 @@ OUT = paths.ROOT / "runs/e2e/activity"
 VIEW = 0x79
 TOTALS, STEPS, KCAL, GOALS = 0x3800ACDC, 0x3800CB1C, 0x3800CB20, 0x38007904  # what the stock's getters read
 LAUNCH = 0x10081319  # the app list's: the screen with the stock's pages next to it
+REPAINT = 0x101AD11F  # (view): a PAINT
+LOOK = b"/NAND:/wp2apps/rings.cfg"
+ROW_Y = 158
 RED, LIME, CYAN = (0xFA114F, 0xA6FF00, 0x00FFF6)
 
 
@@ -57,7 +60,11 @@ class ActivityTest(unittest.TestCase):
         self.assertNotIn("FATAL", uart.upper())
         self.assertEqual(uart.count("*** Booting Zephyr"), 1, "guest rebooted")
 
-    def test_looks(self):
+    def repaint(self, emu):
+        emu.call(REPAINT, VIEW)
+        emu.sleep(1)
+
+    def test_rings(self):
         with self.boot("activity") as emu:
             self.ready(emu)
             self.today(emu, 300, 15, 4, 6543)
@@ -66,22 +73,51 @@ class ActivityTest(unittest.TestCase):
             for at, want in (((280, 102), RED), ((280, 142), LIME), ((280, 182), CYAN), ((280, 366), RED)):
                 self.color(px(*at), want, at)
             self.assertLess(max(px(180, 326)), 40, "the rest of the exercise ring")
-            emu.send("t 1 233 234", "t 0 233 234", pause=1)
-            px = self.shot(emu, "2-arcs")
+            self.today(emu, 1400, 30, 12, 12345)
+            self.repaint(emu)
+            px = self.shot(emu, "2-full")
+            for at, want in (((180, 102), RED), ((180, 142), LIME), ((180, 182), CYAN)):
+                self.color(px(*at), want, at)
+            self.today(emu, 0, 0, 0, 0)
+            self.repaint(emu)
+            self.shot(emu, "3-empty")
+            print("ui_service stack", harness.free_stack(emu, harness.thread(emu, b"ui_s")))
+            self.healthy(emu)
+
+    def settings(self, emu, name):
+        """A tap on "Activity view", the row above the last one of Settings."""
+        emu.call(harness.OPEN_VIEW, 0x44, 0)
+        emu.sleep(2)
+        for _ in range(12):
+            harness.swipe(emu, 233, 400, 233, 120, pause=0.3)
+        emu.sleep(1.5)
+        before = emu.frame()
+        self.shot(emu, name)
+        emu.send(f"t 1 233 {ROW_Y}", f"t 0 233 {ROW_Y}", pause=1.5)
+        self.assertEqual(harness.focused(emu), 0x44)
+        self.shot(emu, f"{name}-tapped")
+        self.assertTrue(emu.frame() != before, "the row still says the old look")
+        emu.send("c 1", "c 0", pause=1.5)
+
+    def test_setting(self):
+        with self.boot("activity-setting") as emu:
+            self.ready(emu)
+            self.today(emu, 300, 15, 4, 6543)
+            self.settings(emu, "s1")
+            self.assertEqual(harness.read_file(emu, LOOK, 0), b"")
+            self.open(emu)
+            px = self.shot(emu, "4-arcs")
             lit = [max(px(*(round(c + 105 * f(math.radians(a))) for c, f in ((312, math.cos), (314, math.sin))))) > 60
                    for a in range(-36, 144, 18)]
             self.assertEqual(lit, [True] * 6 + [False] * 4, "6543 steps of 10000")
             self.today(emu, 1400, 30, 12, 12345)
-            emu.send("t 1 233 234", "t 0 233 234", pause=1)
-            px = self.shot(emu, "3-full")
-            for at, want in (((180, 102), RED), ((180, 142), LIME), ((180, 182), CYAN)):
-                self.color(px(*at), want, at)
-            emu.send("t 1 233 234", "t 0 233 234", pause=1)
-            self.shot(emu, "4-full-arcs")
-            self.today(emu, 0, 0, 0, 0)
-            emu.send("t 1 233 234", "t 0 233 234", pause=1)
-            self.shot(emu, "5-empty")
-            print("ui_service stack", harness.free_stack(emu, harness.thread(emu, b"ui_s")))
+            self.repaint(emu)
+            self.shot(emu, "5-full-arcs")
+            emu.send("c 1", "c 0", pause=1.5)
+            self.settings(emu, "s2")
+            self.assertIsNone(harness.read_file(emu, LOOK, 0))
+            self.open(emu)
+            self.color(self.shot(emu, "6-rings-again")(280, 102), RED, "the rings again")
             self.healthy(emu)
 
     def test_pages(self):
@@ -94,7 +130,7 @@ class ActivityTest(unittest.TestCase):
                 harness.swipe(emu, *swipe, steps=4, pause=1.5)
                 px = self.shot(emu, f"p{n}")
                 self.assertEqual(harness.focused(emu), view)
-            self.color(px(280, 102), RED, "the rings again: a swipe is not a tap")
+            self.color(px(280, 102), RED, "the rings again")
             free = []
             for _ in range(4):
                 emu.send("c 1", "c 0", pause=2)
