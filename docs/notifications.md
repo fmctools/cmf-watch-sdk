@@ -71,7 +71,7 @@ Eleven patches, all in `firmwares/fmc/wp3-stub/src/notice.rs`, addresses in `wp2
 |---|---|---|
 | `0x1003A83E` `bl 0x100392D8` | Notification Source handler | keeps the EventFlags of the last 8 uids; a Removed event closes the popup if it shows that uid |
 | `0x1003B252` `bl 0x1003AB2C` | attribute request (ids 0..5, MTU limits) | asks for ids 0..7: title and subtitle up to 64 bytes, message up to 1000 |
-| `0x1003A854` `bl 0x10039398` | Data Source parser | reassembles the reply (it comes in pieces with no header), keeps the extras, opens the gate and gives the stock parser a reply with ids 0..5 only, title and message cut to what it stores (it gives up at id 6) |
+| `0x1003A854` `bl 0x10039398` | Data Source parser | reassembles every reply (it comes in pieces with no header), keeps the extras, opens the gate and gives the stock parser only whole replies: a notification with ids 0..5, title and message cut to what it stores (it gives up at id 6), and an app name while the stock waits for one |
 | word `0x10001478` | popup `0x128` proc `0x10053FB5` | runs the stock proc, then on create and paint lays the popup out again from the extras; on close frees its fonts |
 | `0x1005F72C` `bl 0x10138C20` | end of the list's card builder, before the crown focus | relays the cards out: icon, app name, title, subtitle, as a flex column |
 | `0x100603B4` `bl 0x10138C20` | end of a card's detail page | pack icon, subtitle, the action pill, and the whole message fetched again |
@@ -98,8 +98,28 @@ One lv_timer on the UI thread (`service`, every 100 ms) does the work the BLE th
 
 Pack icons are scaled to the size of the stock icon they replace in the list and on the detail page.
 
-The popup only changes when the newest stored title matches the notification the stub holds, so anything else that
-opens the popup keeps the stock look.
+### Replies in pieces
+
+The stock Data Source parser is a state machine that carries its state from one call to the next, with a mode
+(`0x3805E1D2`): 0 for notification replies, 1 while it waits for a GetAppAttributes reply. Two notifications close
+together put the next request on the air while the first reply is still coming in, and iOS answers in order. So the
+hook never drops a reply half way for a new request, and never hands the stock parser a piece whose start it did not
+see: read as a start, such a piece stores message text as titles, or reaches the mode 1 parser in its attribute-id
+state, where a text byte indexes the attribute-name table and the BT RX thread takes a bus fault. A reply in progress
+is given up only when the next fragment opens the reply to another uid the stub asked for, or comes more than 2
+seconds later. A notification reply that arrives in mode 1 is parsed in mode 0 (the stock would drop it, so it would
+neither pop up nor reach the list), then the mode is put back unless the parse asked for an app name of its own. An
+app name reply goes to the stock only in mode 1 and only for the app the stock asked for last (`0x380618D5`), with
+the mode 1 parser set back to its first state: that parser steps over the reply's app id by the length of the id it
+asked for, so with two requests in flight the other app's reply would put a letter of its id where it reads the
+attribute id.
+
+### The popup on a new notification
+
+The stock paint shows the newest stored record. The hook lays the popup out from that record's binding, never from
+the newest reply (a later one the stock dropped, or one the paint has not caught up with). A new record on the same
+popup rebuilds the app line, the subtitle and the buttons, and the body shows the stub's own copy of the message,
+because the body label keeps the pointer it is given. A record with no binding keeps the stock texts with no extras.
 
 ## Testing
 

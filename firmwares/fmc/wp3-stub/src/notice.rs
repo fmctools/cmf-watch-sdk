@@ -40,6 +40,9 @@ const FONT_OBJ: usize = 0x20;
 const ID_MAX: usize = notice::SEEN_ID_MAX + 2;
 const NAME_MAX: usize = 32;
 const ASM_MAX: usize = 1600;
+// a reply whose next fragment is this late was cut off (a lost link): the next fragment starts afresh
+const ASM_STALE_MS: u32 = 2000;
+const ASKED: usize = 4;
 const STOCK_MAX: usize = 320;
 const FLAGS: usize = 8;
 
@@ -111,6 +114,7 @@ struct Ext {
     flags: u8,
     sub: Text<{ notice::SUBTITLE_MAX as usize + 4 }>,
     positive: Text<24>,
+    negative: Text<24>,
     line: Text<NAME_MAX>,
 }
 
@@ -134,7 +138,11 @@ struct State {
     // uid, EventFlags of the last notifications
     flags: [(u32, u8); FLAGS],
     flag_next: u8,
+    // the reply being put together from Data Source fragments, the time of its last fragment, the uids asked for
     asm_len: u16,
+    asm_at: u32,
+    asked: [u32; ASKED],
+    asked_next: u8,
     asm: [u8; ASM_MAX],
     stock: [u8; STOCK_MAX],
     // the newest notification's extras
@@ -158,7 +166,12 @@ struct State {
     fonts_open: u8,
     small: [u8; FONT_OBJ],
     big: [u8; FONT_OBJ],
+    // what the popup shows: the store record's extras (fingerprint, uid, app hash) and its whole message, our own copy
+    // (the body label keeps the pointer, so a newer notification must not write through it)
+    shown_fp: u32,
     shown_uid: u32,
+    shown_app: u32,
+    shown_msg: Text<{ notice::MESSAGE_MAX as usize + 4 }>,
     line_obj: u32,
     sub_obj: u32,
     buttons: [u32; 2],
@@ -217,7 +230,9 @@ pub extern "C" fn wp3_notice_request(conn: u32, uid: u32) {
         return stock!(S::REQUEST | 1, fn(u32, u32) -> ())(conn, uid);
     };
     st.conn = conn;
-    st.asm_len = 0; // a reply still open was abandoned: the next one starts here
+    // a reply still arriving keeps going: iOS answers in order, so the next request must not cut it off
+    st.asked[st.asked_next as usize % ASKED] = uid;
+    st.asked_next = st.asked_next.wrapping_add(1);
     let mut req = [0u8; 19];
     let n = notice::attributes_request(uid, &mut req);
     st.request[..n].copy_from_slice(&req[..n]);
@@ -225,26 +240,48 @@ pub extern "C" fn wp3_notice_request(conn: u32, uid: u32) {
     unsafe { core::ptr::write_volatile(S::REQUEST_STATE as *mut u16, 0) };
 }
 
-/// Replaces `bl DS_PARSER`: reassembles a command 0 reply, keeps the extras, hands the stock parser a short copy.
+/// Replaces `bl DS_PARSER`: puts each reply together from its fragments and hands the stock parser only whole
+/// replies (command 0 cut short, command 1 as iOS sent it). The stock parser is a state machine across calls: the
+/// middle of a reply read as a start stores text as titles and can index its attribute-name table with a text byte
+/// (a bus fault in the BT RX thread), so a fragment whose start was lost is never passed on.
 pub extern "C" fn wp3_notice_ds(conn: u32, data: *const u8, len: u32) -> u32 {
     let parse = stock!(S::DS_PARSER | 1, fn(u32, *const u8, u32) -> u32);
     let Some(st) = existing() else { return parse(conn, data, len) };
     let chunk = unsafe { core::slice::from_raw_parts(data, len as usize) };
-    if st.asm_len == 0 {
-        if chunk.first() == Some(&1) {
-            app_name(st, chunk);
-        }
-        if chunk.first() != Some(&0) {
-            return parse(conn, data, len);
-        }
+    let now = stock!(M.sys_clock_tick_get, fn() -> u64)() as u32; // ms
+    if st.asm_len != 0 && (now.wrapping_sub(st.asm_at) > ASM_STALE_MS || starts_other_reply(st, chunk)) {
+        st.asm_len = 0;
+    }
+    st.asm_at = now;
+    if st.asm_len == 0 && !matches!(chunk.first(), Some(&0) | Some(&1)) {
+        return 1;
     }
     let at = st.asm_len as usize;
     if at + chunk.len() > ASM_MAX {
         st.asm_len = 0;
-        return parse(conn, data, len);
+        return 1;
     }
     st.asm[at..at + chunk.len()].copy_from_slice(chunk);
     st.asm_len = (at + chunk.len()) as u16;
+    if st.asm[0] == 1 {
+        let Some(n) = notice::app_complete(&st.asm[..st.asm_len as usize]) else { return 1 };
+        app_name(&mut st.names, &mut st.name_next, &st.asm[..n]);
+        // the stock reads it only while it waits for one (mode 1) and only for the app it asked last: it steps over the
+        // app id by the length of its own (two requests in flight put the other app's text where it reads an
+        // attribute id). Its app-reply state starts over at the command.
+        let asked = unsafe { core::slice::from_raw_parts(S::APP_ASKED as *const u8, S::APP_ASKED_MAX + 1) };
+        let asked = &asked[..asked.iter().position(|&b| b == 0).unwrap_or(S::APP_ASKED_MAX)];
+        let rc = if unsafe { core::ptr::read_volatile(S::REQUEST_STATE as *const u16) } == 1
+            && notice::app_id(&st.asm[..n]) == asked
+        {
+            unsafe { core::ptr::write_volatile(S::APP_STATE as *mut u16, 0) };
+            parse(conn, st.asm.as_ptr(), n as u32)
+        } else {
+            1
+        };
+        st.asm_len = 0;
+        return rc;
+    }
     let (n, unknown) = {
         let Some((_, r)) = notice::complete(&st.asm[..st.asm_len as usize]) else { return 1 };
         // the detail page asked for this one again: only its message, nothing for the stock (it is stored already)
@@ -280,7 +317,16 @@ pub extern "C" fn wp3_notice_ds(conn: u32, data: *const u8, len: u32) -> u32 {
         m[31] |= 0x80;
         unsafe { core::ptr::write_volatile(gate, m) };
     }
+    // an app reply still awaited (mode 1) would make the stock drop this one: read it as a notification, then wait
+    // on as before unless the parse asked for an app reply of its own
+    let mode = unsafe { core::ptr::read_volatile(S::REQUEST_STATE as *const u16) };
+    if mode != 0 {
+        unsafe { core::ptr::write_volatile(S::REQUEST_STATE as *mut u16, 0) };
+    }
     let rc = parse(conn, st.stock.as_ptr(), n as u32);
+    if mode != 0 && unsafe { core::ptr::read_volatile(S::REQUEST_STATE as *const u16) } == 0 {
+        unsafe { core::ptr::write_volatile(S::REQUEST_STATE as *mut u16, mode) };
+    }
     if open || unknown {
         unsafe { core::ptr::write_volatile(gate, before) };
     }
@@ -288,24 +334,34 @@ pub extern "C" fn wp3_notice_ds(conn: u32, data: *const u8, len: u32) -> u32 {
     rc
 }
 
+// a fragment that opens the reply to another uid we asked for: the one being put together was cut off
+fn starts_other_reply(st: &State, chunk: &[u8]) -> bool {
+    if chunk.len() < 5 || chunk[0] != 0 || st.asm_len < 5 {
+        return false;
+    }
+    let uid = u32::from_le_bytes([chunk[1], chunk[2], chunk[3], chunk[4]]);
+    let current = u32::from_le_bytes([st.asm[1], st.asm[2], st.asm[3], st.asm[4]]);
+    uid != current && st.asked.contains(&uid)
+}
+
 // a GetAppAttributes reply: [1, app id, 0, DisplayName attribute]
-fn app_name(st: &mut State, chunk: &[u8]) {
+fn app_name(names: &mut [(u32, Text<NAME_MAX>); NAMES], name_next: &mut u8, chunk: &[u8]) {
     let Some(end) = chunk.iter().skip(1).position(|&b| b == 0).map(|p| p + 1) else { return };
     let rest = &chunk[end + 1..];
     if rest.len() >= 3 && rest[0] == 0 {
         let n = (u16::from_le_bytes([rest[1], rest[2]]) as usize).min(rest.len() - 3);
         let hash = notice::fnv1a32(&chunk[1..end]);
-        let i = match st.names.iter().position(|(h, _)| *h == hash) {
+        let i = match names.iter().position(|(h, _)| *h == hash) {
             Some(i) => i,
             None => {
-                let i = st.name_next as usize % NAMES;
-                st.name_next = st.name_next.wrapping_add(1);
+                let i = *name_next as usize % NAMES;
+                *name_next = name_next.wrapping_add(1);
                 i
             }
         };
         // the hash last: the UI thread reads an entry by it
-        st.names[i].1.set(&rest[3..3 + n]);
-        st.names[i].0 = hash;
+        names[i].1.set(&rest[3..3 + n]);
+        names[i].0 = hash;
     }
 }
 
@@ -537,7 +593,7 @@ extern "C" fn service(_timer: *mut u8) {
     // a DisplayName that landed after the popup went up
     if st.popup != 0 && st.line_obj != 0 && st.line_named == 0 {
         let mut name = Text::<NAME_MAX> { len: 0, bytes: [0; NAME_MAX] };
-        if let Some(n) = cached_name(st, notice::fnv1a32(st.app.get())) {
+        if let Some(n) = cached_name(st, st.shown_app) {
             name.set(n);
         }
         if name.len != 0 {
@@ -604,6 +660,9 @@ fn closed(st: &mut State) {
         st.icon_px = 0;
     }
     st.popup = 0;
+    st.shown_fp = 0;
+    st.shown_uid = 0;
+    st.shown_app = 0;
     st.line_obj = 0;
     st.sub_obj = 0;
     st.buttons = [0; 2];
@@ -618,11 +677,6 @@ fn slot_of_age(age: u8) -> Option<u32> {
 fn title_at(slot: u32) -> &'static [u8] {
     let t = unsafe { core::slice::from_raw_parts((slot + S::STORE_TITLE) as *const u8, S::STORE_TITLE_MAX) };
     &t[..t.iter().position(|&b| b == 0).unwrap_or(t.len())]
-}
-
-// the newest stored notification's title, as the stock paint shows it
-fn newest_title() -> Option<&'static [u8]> {
-    slot_of_age(1).map(title_at)
 }
 
 // the type, time and title of a slot (not its flags byte, which the stock may change); never 0
@@ -677,6 +731,7 @@ fn bind(st: &mut State) {
     e.flags = flags;
     e.sub.set(st.subtitle.get());
     e.positive.set(st.positive.get());
+    e.negative.set(st.negative.get());
     e.line.len = 0;
 }
 
@@ -713,16 +768,13 @@ fn prop(obj: Obj, p: u32, v: u32) {
     stock!(M.lv_obj_set_local_style_prop, fn(Obj, u32, u32, u32) -> ())(obj, p, v, 0);
 }
 
+// Our look over the stock popup, after each of its paints. The stock paint shows the newest stored record; what we add
+// comes from that record's extras (bound to its slot by `bind`), never from the newest reply, which may be a later one
+// the stock dropped or one the paint has not caught up with. A new record on the same popup rebuilds every piece.
 fn layout(st: &mut State, d: Obj) {
     let field = |off: usize| unsafe { *(d.add(off) as *const Obj) };
     let (root, icon, title, body) = (field(S::D_ROOT), field(S::D_ICON), field(S::D_TITLE), field(S::D_BODY));
     if root.is_null() || icon.is_null() || title.is_null() || body.is_null() {
-        return;
-    }
-    // ours only when the stored newest record is the notification we hold the extras of
-    let mine = st.valid != 0
-        && newest_title().is_some_and(|t| !t.is_empty() && st.title.get().starts_with(t) || t.is_empty() && st.title.len == 0);
-    if !mine {
         return;
     }
     let align = stock!(M.lv_obj_align, fn(Obj, u32, i32, i32) -> ());
@@ -742,19 +794,23 @@ fn layout(st: &mut State, d: Obj) {
             }
         }
     }
-    st.shown_uid = st.uid;
+    let ext = ext_of_age(st, 1);
+    let (fp, uid, app) = ext.map_or((0, 0, 0), |i| (st.ext[i].fp, st.ext[i].uid, st.ext[i].app));
+    let changed = fresh || st.shown_fp != fp || fp == 0;
+    st.shown_fp = fp;
+    st.shown_uid = uid;
+    st.shown_app = app;
     let font34 = unsafe { d.add(S::D_FONT34) } as u32;
     // icon and app line: the pack's, else the stock icon and the DisplayName iOS sent
     let mut name = Text::<NAME_MAX> { len: 0, bytes: [0; NAME_MAX] };
-    let mut id = [0u8; ID_MAX];
-    let id_len = st.app.len as usize;
-    id[..id_len].copy_from_slice(st.app.get());
-    if let Some(offset) = pack_entry(&id[..id_len], &mut name) {
-        if load_icon(st, offset) {
-            stock!(M.simple_img_set_src, fn(Obj, *const u32) -> ())(icon, st.icon_dsc.as_ptr());
+    if app != 0 {
+        if let Some(offset) = pack_entry_hash(app, &mut name) {
+            if load_icon(st, offset) {
+                stock!(M.simple_img_set_src, fn(Obj, *const u32) -> ())(icon, st.icon_dsc.as_ptr());
+            }
+        } else if let Some(n) = cached_name(st, app) {
+            name.set(n);
         }
-    } else if let Some(n) = cached_name(st, notice::fnv1a32(&id[..id_len])) {
-        name.set(n);
     }
     align(icon, TOP_MID, 0, 22);
     set_line(st, name.get());
@@ -773,7 +829,7 @@ fn layout(st: &mut State, d: Obj) {
         prop(title, P_TEXT_FONT, st.big.as_ptr() as u32);
     }
     align(title, TOP_MID, 0, 114);
-    let has_sub = st.subtitle.len != 0;
+    let has_sub = ext.is_some_and(|i| st.ext[i].sub.len != 0);
     if has_sub && st.sub_obj == 0 {
         let l = label(root);
         st.sub_obj = l as u32;
@@ -785,7 +841,11 @@ fn layout(st: &mut State, d: Obj) {
         align(l, TOP_MID, 0, 164);
     }
     if st.sub_obj != 0 {
-        set_text(st.sub_obj as Obj, if has_sub { st.subtitle.ptr() } else { b"\0".as_ptr() });
+        let text = match ext {
+            Some(i) if has_sub => st.ext[i].sub.ptr(),
+            _ => b"\0".as_ptr(),
+        };
+        set_text(st.sub_obj as Obj, text);
     }
     // the body's scroll box under them, the whole message, then the buttons in the same scroll
     let cont = unsafe { *(body.add(4) as *const Obj) };
@@ -794,33 +854,46 @@ fn layout(st: &mut State, d: Obj) {
     set_size(cont, BODY_W, 466 - top - 20);
     align(cont, TOP_MID, 0, top);
     set_size(body, BODY_W, CONTENT);
-    stock!(S::VLABEL_SET_STATIC, fn(Obj, *const u8) -> ())(body, st.message.ptr());
-    if fresh || st.buttons == [0; 2] {
+    // the whole message when the newest reply is this record's; else the stock's (cut to the store's length) stays
+    if ext.is_some() && st.valid != 0 && st.uid == uid {
+        if changed {
+            st.shown_msg.set(st.message.get());
+        }
+        stock!(S::VLABEL_SET_STATIC, fn(Obj, *const u8) -> ())(body, st.shown_msg.ptr());
+    }
+    if changed {
+        let del = stock!(M.lv_obj_del, fn(Obj) -> ());
+        for b in st.buttons.iter_mut().filter(|b| **b != 0) {
+            del(*b as Obj);
+            *b = 0;
+        }
         stock!(M.lv_obj_set_flex_flow, fn(Obj, u32) -> ())(cont, FLEX_COLUMN);
         stock!(M.lv_obj_set_flex_align, fn(Obj, u32, u32, u32) -> ())(cont, FLEX_START, FLEX_CENTER, FLEX_CENTER);
         prop(cont, P_PAD_BOTTOM, 90);
         prop(cont, P_PAD_ROW, 12);
-        let flags = flags_of(st, st.uid);
-        let wanted = [
-            (flags & notice::FLAG_POSITIVE != 0 && st.positive.len != 0, 0usize),
-            (flags & notice::FLAG_NEGATIVE != 0 && st.negative.len != 0, 1usize),
-        ];
-        for (show, which) in wanted {
-            if show && st.buttons[which] == 0 {
-                st.buttons[which] = button(st, cont, which, font34) as u32;
+        if let Some(i) = ext {
+            let e = &st.ext[i];
+            let wanted = [
+                e.flags & notice::FLAG_POSITIVE != 0 && e.positive.len != 0,
+                e.flags & notice::FLAG_NEGATIVE != 0 && e.negative.len != 0,
+            ];
+            for which in 0..2 {
+                if wanted[which] {
+                    let text = if which == 0 { st.ext[i].positive.ptr() } else { st.ext[i].negative.ptr() };
+                    st.buttons[which] = button(cont, which, text, font34) as u32;
+                }
             }
         }
     }
 }
 
-fn button(st: &State, cont: Obj, which: usize, font: u32) -> Obj {
+fn button(cont: Obj, which: usize, text: *const u8, font: u32) -> Obj {
     let b = stock!(M.lv_btn_create, fn(Obj) -> Obj)(cont);
     stock!(M.lv_obj_set_size, fn(Obj, i32, i32) -> ())(b, 300, 72);
     prop(b, P_BG_COLOR, PILL);
     prop(b, P_BG_OPA, 255);
     prop(b, P_RADIUS, 36);
     let l = stock!(M.lv_label_create, fn(Obj) -> Obj)(b);
-    let text = if which == 0 { st.positive.ptr() } else { st.negative.ptr() };
     stock!(M.lv_label_set_text, fn(Obj, *const u8) -> ())(l, text);
     prop(l, P_TEXT_FONT, font);
     prop(l, P_TEXT_COLOR, WHITE);
