@@ -19,7 +19,7 @@ pub const LAUNCH_SHEET: u8 = 0x40;
 pub const LAUNCH_SHELL: u8 = 0x3F;
 // StubRam.launch: the "Double press" row in the stock Settings (stub 25): the loader shows its app picker
 pub const LAUNCH_PICK: u8 = 0x3E;
-// StubRam.launch: the "Hidden apps" row in the stock Settings (stub 43): the loader lists the hidden stock apps
+// StubRam.launch: the "Hidden apps" row in the stock Settings (stub 43): the loader lists the hidden apps
 pub const LAUNCH_HIDDEN: u8 = 0x3D;
 // StubRam.launch (stub 43): LAUNCH_STOCK + i stands for stock app i (0..24) where an app has its slot + 1; only with
 // LAUNCH_BACK | LAUNCH_SHEET, a long press on its row. Past every slot + 1, before the codes above
@@ -105,7 +105,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 46 = Watch Pro 2: ongoing activities, a chip on the watch face for what an app left running (fw/wp2-stub/src/ongoing.rs,
 //      StubRam.ongoing); no new hook
 // 47 = Ember: our player in place of the stock music screen (music.rs, header version 24; 0x11 on the Watch 3 Pro)
-pub const STUB_VERSION: u32 = 47;
+// 48 = Cinder and Ember: installed apps hide from the app list as the stock ones do (hidden.rs); the loader offers it
+//      from STUB_HIDE_APPS on. Ember: the stock Phone Call is back, on the Watch Pro 2 Exercise and its records too
+pub const STUB_VERSION: u32 = 48;
+pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {

@@ -6,6 +6,7 @@
 
 use core::mem::{offset_of, transmute};
 use wp2_core::fs;
+use wp2_core::hidden::{count_text, MOST};
 use wp2_core::layout::{stub_ram, StubRam, DOUBLE_PATH, LAUNCH_HIDDEN, LAUNCH_PICK, STUB_RAM};
 
 const STOCK_LAYOUT: usize = 0x100B_5329;
@@ -52,11 +53,25 @@ const fn rec(text: &'static [u8]) -> TextRec {
 }
 
 static HIDDEN_TITLE: TextRec = rec(b"Hidden apps\0");
-// by their number; Cinder and Ember have eight stock apps to hide (KEEP without Settings)
-static HIDDEN_COUNT: [TextRec; 9] = [
-    rec(b"None\0"), rec(b"1 app\0"), rec(b"2 apps\0"), rec(b"3 apps\0"), rec(b"4 apps\0"), rec(b"5 apps\0"),
-    rec(b"6 apps\0"), rec(b"7 apps\0"), rec(b"8 apps\0"),
-];
+// by their number
+static COUNT_TEXT: [[u8; 8]; MOST + 1] = {
+    let mut t = [[0; 8]; MOST + 1];
+    let mut n = 0;
+    while n <= MOST {
+        t[n] = count_text(n);
+        n += 1;
+    }
+    t
+};
+static HIDDEN_COUNT: [TextRec; MOST + 1] = {
+    let mut r = [const { TextRec { text: core::ptr::null(), zero: 0 } }; MOST + 1];
+    let mut n = 0;
+    while n <= MOST {
+        r[n].text = COUNT_TEXT[n].as_ptr();
+        n += 1;
+    }
+    r
+};
 
 macro_rules! stock {
     ($addr:expr, fn($($t:ty),*) -> $r:ty) => {
@@ -85,7 +100,7 @@ fn layout(view: *mut u8, hidden: bool) -> i32 {
     let row = add_row(data, last, 0, &TITLE, &SUBTITLE, LAUNCH_PICK);
     if hidden {
         let n = wp2_core::hidden::read().count_ones() as usize;
-        add_row(data, row, APP_VIEW, &HIDDEN_TITLE, &HIDDEN_COUNT[n.min(HIDDEN_COUNT.len() - 1)], LAUNCH_HIDDEN);
+        add_row(data, row, APP_VIEW, &HIDDEN_TITLE, &HIDDEN_COUNT[n.min(MOST)], LAUNCH_HIDDEN);
     }
     rc
 }

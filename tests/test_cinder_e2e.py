@@ -49,10 +49,10 @@ class CinderAppListTest(unittest.TestCase):
             self.assertEqual(harness.focused(emu), LOADER_VIEW)
             self.assertEqual(emu.peek(RUNNING, 1), b"\xff", "the long press started the app")
             save_png(OUT / "sheet.png", *emu.frame())  # icon, name, size, Widget, Page, Watch face, …
-            # Delete and Cancel are below the screen: the crown scrolls the sheet to its end (Cancel at y 328, Delete above)
-            emu.send(*["r -80"] * 12, pause=2)
+            # Hide, Delete and Cancel are below the screen: 36 px a notch bring Cancel to y 342, Delete above
+            emu.send(*["r -80"] * 15, pause=2)
             save_png(OUT / "sheet-end.png", *emu.frame())
-            emu.send("t 1 233 328", "t 0 233 328", pause=3)
+            emu.send("t 1 233 342", "t 0 233 342", pause=3)
             self.assertEqual(harness.focused(emu), harness.APPLIST_VIEW)
             save_png(OUT / "sheet-back.png", *emu.frame())
 
@@ -60,9 +60,10 @@ class CinderAppListTest(unittest.TestCase):
             for row, (name, view) in enumerate((*HEALTH, ("music", MUSIC_VIEW), ("stopwatch", 0x1C),
                                                    ("timers", 0x61), ("alarms", 0x81)), start=2):
                 harness.to_app_list(emu, bottom=False)
-                up = max(0, row - 3)  # rows to scroll: a drag that stops before it lets go, so the list does not glide
+                emu.keep_awake()  # leaving a stock app sets the auto-sleep time again
+                up = max(0, row - 3)  # rows to scroll; the drag rests at both ends: no lost step, no glide
                 for n in [4] * (up // 4) + [up % 4] * (up % 4 > 0):  # 4 rows fit on the screen
-                    emu.send("t 1 233 440", *(f"t 1 233 {440 - 104 * n * i // 8}" for i in range(1, 9)),
+                    emu.send(*["t 1 233 440"] * 2, *(f"t 1 233 {440 - 104 * n * i // 8}" for i in range(1, 9)),
                              *[f"t 1 233 {440 - 104 * n}"] * 3, f"t 0 233 {440 - 104 * n}", pause=1)
                 if up:
                     save_png(OUT / f"list-{up}.png", *emu.frame())
