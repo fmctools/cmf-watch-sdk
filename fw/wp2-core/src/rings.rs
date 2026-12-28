@@ -1,0 +1,51 @@
+//! The geometry of Ember's activity rings (fw/wp2-stub/src/activity.rs).
+
+/// `now` of `goal` in parts of `whole`, as the stock counts it: anything done shows, without a goal too.
+pub fn share(now: u32, goal: u32, whole: u32) -> i32 {
+    if now >= goal && goal > 0 {
+        return whole as i32;
+    }
+    let part = if goal > 0 { u64::from(now) * u64::from(whole) / u64::from(goal) } else { 0 };
+    (part as i32).max((now > 0) as i32)
+}
+
+/// How far a stadium (straight sides of `line`, ends of radius `r`) is filled at `part` of 1000, clockwise from the
+/// middle of its top: px of the top, degrees of the right end, px of the bottom, degrees of the left end, px of the top.
+pub fn stadium(part: i32, line: i32, r: i32) -> [i32; 5] {
+    let end = r * 355 / 113;
+    let mut left = 2 * (line + end) * part.clamp(0, 1000) / 1000;
+    let [top, right, bottom, left_end, last] = [line / 2, end, line, end, line / 2].map(|len| {
+        let here = left.min(len);
+        left -= here;
+        here
+    });
+    [top, right * 180 / end, bottom, left_end * 180 / end, last]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares() {
+        assert_eq!([share(0, 400, 1000), share(300, 400, 1000), share(400, 400, 100), share(900, 400, 100)], [0, 750, 100, 100]);
+        assert_eq!([share(1, 100_000, 1000), share(5, 0, 1000), share(0, 0, 1000)], [1, 1, 0]);
+        assert_eq!(share(u32::MAX - 1, u32::MAX, 1000), 999);
+    }
+
+    #[test]
+    fn a_stadium_fills_clockwise() {
+        for r in [132, 92, 52] {
+            assert_eq!(stadium(0, 160, r), [0; 5]);
+            assert_eq!(stadium(1000, 160, r), [80, 180, 160, 180, 80]);
+            assert_eq!(stadium(500, 160, r), [80, 180, 80, 0, 0]);
+            for part in 1..=1000 {
+                let (a, b) = (stadium(part - 1, 160, r), stadium(part, 160, r));
+                assert!(a.iter().zip(&b).all(|(a, b)| a <= b), "{part}");
+                // a part begins when the ones before it are full
+                let full = [80, 180, 160, 180, 80];
+                assert!((1..5).all(|i| b[i] == 0 || b[i - 1] == full[i - 1]), "{part}: {b:?}");
+            }
+        }
+    }
+}

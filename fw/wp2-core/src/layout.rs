@@ -108,7 +108,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 48 = Cinder and Ember: installed apps hide from the app list as the stock ones do (hidden.rs); the loader offers it
 //      from STUB_HIDE_APPS on. Ember: the stock Phone Call is back, on the Watch Pro 2 Exercise and its records too
 // 49 = Ember: the activity rings in the Apple Watch's colors (accent.rs, RINGS in src/wp2apps/firmware.py); no new hook
-pub const STUB_VERSION: u32 = 49;
+// 50 = Ember on the Watch Pro 2: the Watch 3 Pro's Activity rings in place of the stock screen (activity.rs, header
+//      version 25)
+pub const STUB_VERSION: u32 = 50;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -341,7 +343,9 @@ pub struct StubRam {
     // stub 19: Cinder's open animation (fw/wp2-stub/src/open.rs): its lv_timer, when the phase started (ms), the
     // phase, `ready` = the loader's app drew its first frame (the loader sets it), the new view, the old one under it
     // (`under.view`) and the opens it finished (e2e)
-    pub open_timer: u32,
+    // since stub 50, in the unused lv_timer's place: Ember's Activity (fw/wp2-stub/src/activity.rs), its LVGL root while
+    // view 0x79 is laid out, and in bit 0 the look a tap chose, 0 rings, 1 arcs
+    pub activity: u32,
     pub open_at: u32,
     pub open_state: u8,
     pub open_ready: u8,

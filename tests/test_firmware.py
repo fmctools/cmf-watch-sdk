@@ -37,7 +37,7 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
               entry=None, guard=None, types=None,
               proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None, grid=None, emoji=None,
               cards_read=None, gone=None, gesture=None, push=None, ble_disconn=None, post=None, msg_hooks=None,
-              notes=None, ember=None, bat=None, music=None):
+              notes=None, ember=None, bat=None, music=None, activity=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
     image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
@@ -51,7 +51,9 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     version 20 with the scroll bar table's after them, a version 21 with the slot frame hook after that, or a version
     22 with the pop and the display engine's hooks after that; bat: a header version 23 with the battery service's
     table and the periodic battery report hook; music: a header version 24 with the music view's proc
-    and the music widget's entry."""
+    and the music widget's entry; activity: a header version 25 with the Activity view's proc."""
+    if activity is not None:
+        music = music or (0,) * 2
     if music is not None:
         bat = bat or (0,) * 2
     if bat is not None:
@@ -98,6 +100,8 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
         fields, version = fields + tuple(bat), 23
     if music is not None:
         fields, version = fields + tuple(music), 24
+    if activity is not None:
+        fields, version = fields + (activity,), 25
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -476,6 +480,17 @@ class FirmwareTest(unittest.TestCase):
         stub[at] = 0x40
         with self.assertRaisesRegex(ValueError, "music widget"):
             firmware.patch(STOCK, bytes(stub))  # another widget's entry
+
+    def test_v25_activity(self):
+        hook = 0x1025A0C1
+        for p, want in ((0, (0, firmware.ACTIVITY_PRESENTER)), (hook, (hook, 0))):
+            out = firmware.patch(STOCK, fake_stub(activity=p))
+            table, end = (struct.unpack_from("<I", out, lit - 0x10000000)[0] - 0x10000000
+                          for lit in (firmware.VIEW_START_LITERALS[0], firmware.VIEW_END_LITERALS[0]))
+            views = {r[4]: r[1:3] for r in firmware.VIEW_RECORD.iter_unpack(out[table:end])}
+            self.assertEqual((views[0x79], views[0x78]), (want, (0, 0x10081DD9)))
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, fake_stub(activity=0x10000001))  # a hook outside the stub
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]

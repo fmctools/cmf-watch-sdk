@@ -121,7 +121,10 @@ BAT_CHECK_CALL, STOCK_BAT_GET = 0x1014A4FE, 0x101CE70E
 # header version 24 adds Ember's player: the proc of the music view (music.rs) and the entry of the music widget
 # (music_widget.rs)
 STUB_HEADER_V24 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIIII3II5I2I9I2II")
+# header version 25 adds the proc of the Activity view (activity.rs)
+STUB_HEADER_V25 = struct.Struct(STUB_HEADER_V24.format + "I")
 MUSIC_VIEW, MUSIC_PRESENTER = 0x90, 0x10073F59
+ACTIVITY_VIEW, ACTIVITY_PRESENTER = 0x79, 0x10081DF5
 MUSIC_WGT, STOCK_MUSIC_WGT = 0x5C, 0x101F0758
 AOD_CALL, STOCK_AOD_ENTER = 0x1005E13C, 0x100677C0
 # header version 12 adds the launcher's key callback (fw/wp2-stub/src/key.rs): the literal it registers with
@@ -626,24 +629,24 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
               19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21, 22: STUB_HEADER_V22,
-              23: STUB_HEADER_V23, 24: STUB_HEADER_V24}.get(version, STUB_HEADER)
+              23: STUB_HEADER_V23, 24: STUB_HEADER_V24, 25: STUB_HEADER_V25}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
         popup, buzz, shade, font_open, accent, scroll_bar, slot_frame, pop, de, \
-        boxes, heap, bas_attrs, bat_report, music, music_widget = (*rest[5:], *(0,) * 44)[:44]
+        boxes, heap, bas_attrs, bat_report, music, music_widget, activity = (*rest[5:], *(0,) * 45)[:45]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
-             slot_frame, pop, de, boxes, heap, bat_report, music)
+             slot_frame, pop, de, boxes, heap, bat_report, music, activity)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 25) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 26) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -716,6 +719,10 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             if rec[2] != MUSIC_PRESENTER:
                 raise ValueError(f"music view presenter {rec[2]:#x}, expected {MUSIC_PRESENTER:#x}")
             VIEW_RECORD.pack_into(out, at, rec[0], music, 0, *rec[3:])
+        elif activity and rec[4] == ACTIVITY_VIEW:
+            if rec[2] != ACTIVITY_PRESENTER:
+                raise ValueError(f"activity view presenter {rec[2]:#x}, expected {ACTIVITY_PRESENTER:#x}")
+            VIEW_RECORD.pack_into(out, at, rec[0], activity, 0, *rec[3:])
         elif boxes and rec[4] == BOX_VIEW:
             if rec[2] != BOX_PRESENTER:
                 raise ValueError(f"box view presenter {rec[2]:#x}, expected {BOX_PRESENTER:#x}")

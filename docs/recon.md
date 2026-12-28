@@ -1723,6 +1723,20 @@ place.
 | Totals | `0x3800ACDC` (ux2sys `0x15`): `+0x198` exercise minutes, `+0x1A4` kcal, `+0x1B0` u8 stand | `0x3800E1AC`, the same offsets; goals `0x3800A548` (ux2sys `0x36`) | high |
 | Not checked | a real watch | | — |
 
+## Activity screen (Ember, stub 50, header 25)
+
+JX402 1.0.0.73, disassembly, then the emulator with made-up totals (2026-12-28; tests/test_activity_e2e.py). Our proc:
+`fw/wp2-stub/src/activity.rs`, its geometry `fw/wp2-core/src/rings.rs`.
+
+| Item | Value | Confidence |
+|---|---|---|
+| View | `0x79` (record `0x10000938`), presenter `0x10081DF5`; `0x78`, presenter `0x10081DD9`, is the same screen with something more, left to the stock | high |
+| Opened | from the app lists by `0x10081319` = `0x101D7EF8(vlist, 0x79)`: a view cache of `0x79` on, a swipe up goes to `0x7A` steps, `0x7B` calories, `0x7C` exercise. `OPEN_VIEW(0x79)` opens it alone | high (emulator) |
+| Refresh | `0x10081AA4`: totals `0x15` as above; goals `0x33`: `+0` steps, `+8` kcal, `+0xC` exercise, `+0x18` u8 stand. Without a timer: ours fills in at FOCUS and PAINT | high |
+| Looks | from jx402_08: view `0x79`, stadiums 460, 380 and 300 wide, 36 thick; card `0x108`, four arcs of 135 degrees, 230 across, 50 thick | high (emulator) |
+| Style ids | `border_width` `0x32`, `arc_width` `0x50`, `arc_rounded` `0x51`, `arc_opa` `0x53`, `pad_left` `0x12` | high (emulator) |
+| Not checked | a real watch | — |
+
 ## Music screen (Ember, stub header 24)
 
 JX402 1.0.0.73 and jx402_08 1.0.1.77, disassembly, then the emulator with a phone made of RAM stubs (2026-12-28;

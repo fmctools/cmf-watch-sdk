@@ -33,6 +33,7 @@ pub mod pkg;
 pub mod port;
 pub mod proto;
 pub mod pwm;
+pub mod rings;
 pub mod scrollbar;
 pub mod stock;
 pub mod storage;
