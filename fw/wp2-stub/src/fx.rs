@@ -50,8 +50,10 @@ const LOADER_VIEW: u16 = 0xF0;
 const BOX_PRESENTER: usize = 0x100D_8A61;
 /// The two boxes that are open (u16 ids, 0 = none).
 const BOX_IDS: u32 = 0x3800_FAF6;
-/// Boxes that come at once: the AOD and a workout's, the OTA's two.
-const STILL_BOXES: [u16; 4] = [0x113, 0x136, 0x114, 0x115];
+/// Boxes that come at once: the AOD and a workout's, the OTA's two, and the call box (246): it relayouts when
+/// the call connects (and on its ticks), so a zoom restarted per relayout would keep the ongoing-call screen
+/// from ever settling; stock shows it at once.
+const STILL_BOXES: [u16; 5] = [0x113, 0x136, 0x114, 0x115, 0xF6];
 const LAYOUT: u32 = 3;
 const DELETE: u32 = 4;
 
