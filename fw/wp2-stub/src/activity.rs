@@ -9,7 +9,7 @@ use core::mem::transmute;
 use wp2_core::accent::RINGS;
 use wp2_core::cards::{FOCUS, PRELOAD};
 use wp2_core::layout::{ACTIVITY_ARCS, ACTIVITY_SETTINGS};
-use wp2_core::rings::{grouped, share, stadium};
+use wp2_core::rings::{grouped, share, stadium, turn};
 
 use crate::accent::{ring, rings_in_accent};
 use crate::card::Ctx;
@@ -45,6 +45,7 @@ const STEPS_ICON: &[u8] = "\u{E303}\0".as_bytes();
 const ARC_SIZE: i32 = 230;
 const ARC_WIDTH: u32 = 50;
 const ARC_LEN: u32 = 135;
+const ARC_R: i32 = (ARC_SIZE - ARC_WIDTH as i32) / 2; // of the middle of the band
 type Arc = ((i32, i32), u32, (i32, i32), &'static [u8]);
 static ARCS: [Arc; 3] = [
     ((152, 152), 165, (163, 143), b"Kcal\0"),
@@ -59,11 +60,13 @@ const RIM_WIDTH: u32 = 13;
 const LIT: u32 = 0x5ACB;
 const RIM: u32 = 0xA534;
 
-// the rings' children: PARTS a ring (track, right and left arc, top and bottom line), the icons, the title, the steps
-const PARTS: i32 = 5;
+// the rings' children: PARTS a ring (track, right and left arc, top and bottom line, the round end of an arc), the icons, the title, the steps
+const PARTS: i32 = 6;
 const STEPS: i32 = 3 * PARTS + 4;
-// the arcs': an arc, its number and its unit each, then the steps': segments, rim, number
-const SEGMENTS_AT: i32 = 3 * ARCS.len() as i32;
+// the arcs': ARC_PARTS each (the track's round end, the arc, the round ends of what is done, the number, the unit), then
+// the steps': segments, rim, number
+const ARC_PARTS: i32 = 6;
+const SEGMENTS_AT: i32 = ARC_PARTS * ARCS.len() as i32;
 
 fn hide(o: Obj, on: bool) {
     stock!(if on { LV_OBJ_ADD_FLAG } else { LV_OBJ_CLEAR_FLAG }, fn(Obj, u32))(o, HIDDEN);
@@ -71,6 +74,17 @@ fn hide(o: Obj, on: bool) {
 
 fn at(o: Obj, x: i32, y: i32) {
     align(o, CENTER, x - 233, y - 233)
+}
+
+/// The round end of an arc `width` wide. LVGL's own (arc_rounded) stands up to 2 px too far in.
+fn end(parent: Obj, width: i32, color: u32) -> Obj {
+    boxed(parent, width, width, width as u32 / 2, color)
+}
+
+/// ... put at `degrees` of the circle of radius `r` around (x, y).
+fn end_at(o: Obj, (x, y): (i32, i32), r: i32, degrees: i32) {
+    let (dx, dy) = turn(r, degrees);
+    at(o, x + dx, y + dy);
 }
 
 /// An arc of `size` that begins at `start` degrees, `len` long.
@@ -82,7 +96,7 @@ fn arc(parent: Obj, size: i32, width: u32, start: u32, len: u32, color: u32) -> 
     stock!(LV_ARC_SET_BG_ANGLES, fn(Obj, u32, u32))(o, 0, len);
     for part in [0, INDICATOR] {
         style(o, LV_STYLE_ARC_WIDTH, width, part);
-        style(o, LV_STYLE_ARC_ROUNDED, 1, part);
+        style(o, LV_STYLE_ARC_ROUNDED, 0, part);
     }
     style(o, LV_STYLE_ARC_COLOR, color, 0);
     style(o, LV_STYLE_BG_OPA, 0, KNOB);
@@ -110,8 +124,9 @@ fn rings(scr: Obj) -> Obj {
             style(o, LV_STYLE_ARC_OPA, 0, INDICATOR);
             at(o, 233 + x, MID_Y);
         }
-        boxed(rings, BAND, BAND, BAND as u32 / 2, color);
-        boxed(rings, BAND, BAND, BAND as u32 / 2, color);
+        for _ in 0..3 {
+            end(rings, BAND, color);
+        }
     }
     for (r, icon) in R.into_iter().zip(RING_ICONS) {
         text(rings, &ICONS28, icon, (233, MID_Y - r), BLACK);
@@ -128,16 +143,19 @@ fn rings(scr: Obj) -> Obj {
 fn arcs(scr: Obj) -> Obj {
     let arcs = boxed(scr, 466, 466, 0, BLACK);
     for (&((x, y), start, number, unit), color) in ARCS.iter().zip((0..3).map(|i| ring(i).into())) {
+        let tail = end(arcs, ARC_WIDTH as i32, TRACK);
+        end_at(tail, (x, y), ARC_R, (start + ARC_LEN) as i32);
         let o = arc(arcs, ARC_SIZE, ARC_WIDTH, start, ARC_LEN, TRACK);
         style(o, LV_STYLE_ARC_COLOR, color, INDICATOR);
         at(o, x, y);
+        for _ in 0..2 {
+            end_at(end(arcs, ARC_WIDTH as i32, color), (x, y), ARC_R, start as i32);
+        }
         text(arcs, &TEXT32, b"0\0", number, color);
         text(arcs, &TEXT24, unit, (number.0, number.1 + 44), GREY);
     }
     let piece = |width, start, len, color| {
         let o = arc(arcs, ARC_SIZE, width, start, len, color);
-        style(o, LV_STYLE_ARC_ROUNDED, 0, 0);
-        style(o, LV_STYLE_ARC_ROUNDED, 0, INDICATOR);
         at(o, 312, 314);
         o
     };
@@ -181,9 +199,12 @@ fn refresh() {
     if arcs {
         let set = |i, percent| stock!(LV_ARC_SET_VALUE, fn(Obj, i32))(child(look, i), percent);
         for (i, (now, goal)) in today.into_iter().take(3).enumerate() {
-            let i = 3 * i as i32;
-            set(i, share(now, goal, 100));
-            set_text(child(look, i + 1), &grouped(now));
+            let (mid, start, ..) = ARCS[i];
+            let i = ARC_PARTS * i as i32;
+            let percent = share(now, goal, 100);
+            set(i + 1, percent);
+            end_at(child(look, i + 3), mid, ARC_R, start as i32 + ARC_LEN as i32 * percent / 100);
+            set_text(child(look, i + 4), &grouped(now));
         }
         // a tenth of the arc ends in the gap after a segment
         let (now, goal) = today[3];
@@ -204,6 +225,10 @@ fn refresh() {
         line(part(3), 233 - last, 233 + top, MID_Y - R[i]);
         hide(part(4), bottom == 0);
         line(part(4), 233 + LINE / 2 - bottom, 233 + LINE / 2, MID_Y + R[i]);
+        // where it ends on an arc
+        hide(part(5), right == 0 || bottom > 0 && left == 0);
+        let (x, degrees) = if left > 0 { (-LINE / 2, 90 + left) } else { (LINE / 2, 270 + right) };
+        end_at(part(5), (233 + x, MID_Y), R[i], degrees);
     }
     set_text(child(look, STEPS), &grouped(today[3].0));
 }
