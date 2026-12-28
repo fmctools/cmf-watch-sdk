@@ -169,7 +169,7 @@ A copy of Cinder (the same deleted stock apps except Phone Call (both watches) a
 without figOS's own renderer. Exercise returns without its 19 `.ajs` animation videos (59 MB): `res_e` still carries
 only the fonts and the App Loader, `sport_prepartion_view` finds no `/NAND:E/<n>.ajs` and carries on, and `/NAND2:`
 keeps its space. Three hooks of header version 19, one each of 20, 21
-and 24:
+and 25, two of 24:
 
 - `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
   pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
@@ -199,6 +199,16 @@ and 24:
 - `music_widget: Some(&music_widget::WIDGET)`: the same in the music widget on the cards (`0x5C`, 344 x 166): title,
   artist, previous, play or pause, next; a tap past the buttons opens the player. The Watch 3 Pro has no music widget:
   its music card is a view of its own (`0x10A`), which gets the player.
+- `activity: Some(activity::wp2_activity)` (Watch Pro 2, header version 25): the first screen of Activity (`0x79`) after
+  the Watch 3 Pro's: three rings, calories, exercise and stand, and today's steps; or three arcs and the steps in ten
+  segments, with their numbers. The pages next to it (steps, calories, exercise, stand) stay the stock's. e2e:
+  tests/test_activity_e2e.py.
+- `ring_widget: Some(activity::wp2_ring_widget)` (header version 25 too): the grey calories, exercise and stand widgets on
+  the cards have their icons in the rings' colors. The ones filled with the accent stay as they are.
+- "Activity" in the stock Settings (`settings::wp2_settings_layout_activity`) opens our screen with the settings of the
+  two above (`activity_menu.rs`): "View", rings or arcs, and "Colors", the Apple Watch's or the accent
+  (docs/accent-color.md). It lives in the place of a deleted view, `0x8F`, which is why `gone_view` is
+  `activity_menu::wp2_gone_view` here. One byte in `/NAND:/wp2apps/rings.cfg`: bit 0 arcs, bit 1 accent.
 
 On the Watch 3 Pro (`wp3-stub`, stub header 0x11) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
 scroll bar, the page dots, the slot frame and the text fonts, out of the same sources as on the Watch Pro 2:

@@ -1,10 +1,11 @@
 #!/usr/bin/env -S uv run --locked --with freetype-py python
 """scripts/font-bake FIGOS [GOOGLESANS]: Ember's letters and icons, from a figOS checkout (components/figos: Google Sans
-Flex, SIL OFL 1.1, and the Material Symbols of fig_icons.h, Apache-2.0) and Google Sans for the scripts Flex has not
+Flex, SIL OFL 1.1, and the Material Symbols of fig_icons.h and font-bake-icons.h, Apache-2.0) and Google Sans for the
+scripts Flex has not
 (OFL 1.1, github.com/google/fonts ofl/googlesans/GoogleSans[GRAD,opsz,wght].ttf). Writes
 - fw/fonts/*.font: the letters `wp2apps build` puts into the stock's text fonts (src/wp2apps/bitfont.py), only with
   GOOGLESANS;
-- fw/wp2-stub/src/font/*.a4 and tables.rs: the own ones of the quick settings and the player (font.rs), in LVGL 8.3's
+- fw/wp2-stub/src/font/*.a4 and tables.rs: the own ones of the quick settings, the player and Activity (font.rs), in LVGL 8.3's
   fmt_txt layout."""
 from pathlib import Path
 import re
@@ -36,6 +37,7 @@ ICONS = ["LIGHT_MODE", "LIGHTBULB", "DO_NOT_DISTURB", "SMARTPHONE", "WATCH", "SE
          "VOLUME_UP"]  # U+E000.., 44 px
 SMALL_ICONS = ["BATTERY", "BOLT", "MUSIC_NOTE"]  # U+E100.., 36 px
 BIG_ICONS = ["SKIP_PREVIOUS", "PLAY", "PAUSE", "SKIP_NEXT"]  # U+E200.., 64 px
+RING_ICONS = ["FIRE", "DUMBBELL", "STAND", "STEPS"]  # U+E300.., 28 px
 SUB = 8  # samples a pixel, each way
 
 
@@ -109,7 +111,7 @@ def icon(contours: list[list[tuple[int, int]]], size: int) -> list[list[int]]:
 
 
 def icons(names: list[str], size: int) -> tuple[bytes, list]:
-    src = (FIGOS / "include/fig_icons.h").read_text()
+    src = (FIGOS / "include/fig_icons.h").read_text() + (ROOT / "scripts/font-bake-icons.h").read_text()
 
     def array(name: str) -> list[int]:
         return [int(v) for v in re.search(rf"\b{name}\[\] = \{{([^}}]*)\}}", src)[1].split(",") if v.strip()]
@@ -142,6 +144,7 @@ for size in SHADE:
 out.append(table("ICON44", *icons(ICONS, 44)))
 out.append(table("ICON36", *icons(SMALL_ICONS, 36)))
 out.append(table("ICON64", *icons(BIG_ICONS, 64)))
+out.append(table("ICON28", *icons(RING_ICONS, 28)))
 (OUT / "tables.rs").write_text("\n".join(out))
 if not SANS:
     sys.exit()

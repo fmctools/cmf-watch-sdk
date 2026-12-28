@@ -76,3 +76,8 @@ pub static ICON64_PX: [u8; 8192] = *include_bytes!("icon64.a4");
 pub static ICON64: [[u32; 2]; 5] = [
     [0, 0], [0x40000000, 0x4040], [0x40000800, 0x4040], [0x40001000, 0x4040], [0x40001800, 0x4040],
 ];
+
+pub static ICON28_PX: [u8; 1568] = *include_bytes!("icon28.a4");
+pub static ICON28: [[u32; 2]; 5] = [
+    [0, 0], [0x1c000000, 0x1c1c], [0x1c000188, 0x1c1c], [0x1c000310, 0x1c1c], [0x1c000498, 0x1c1c],
+];

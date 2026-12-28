@@ -6,6 +6,7 @@
 
 use core::mem::transmute;
 use wp2_core::accent::{self, Effective, Face, Saved};
+use wp2_core::layout::{ACTIVITY_ACCENT, ACTIVITY_PATH, ACTIVITY_SETTINGS};
 
 use crate::stock::*;
 
@@ -32,6 +33,21 @@ pub fn load() {
     ram.accent_choice = saved.choice;
     ram.accent_custom = saved.custom.unwrap_or(0);
     ram.accent_read = 1;
+    let mut activity = [0u8; 1];
+    read_file(ACTIVITY_PATH, &mut activity);
+    ram.activity = ram.activity & !ACTIVITY_SETTINGS | u32::from(activity[0]) & ACTIVITY_SETTINGS;
+}
+
+/// The color of an activity ring, calories, exercise, stand: the Apple Watch's or, by the setting, the stock's in the accent.
+pub fn ring(i: usize) -> u16 {
+    match if rings_in_accent() { accent::RINGS_STOCK[i] } else { accent::RINGS[i] } {
+        accent::STOCK => system().0,
+        color => color,
+    }
+}
+
+pub fn rings_in_accent() -> bool {
+    stub_ram().activity & ACTIVITY_ACCENT != 0
 }
 
 /// The accent the system draws in now, and the ink on it.
@@ -43,7 +59,11 @@ pub fn system() -> (u16, u16) {
 }
 
 fn ours(color: u32) -> u32 {
-    if color == u32::from(accent::STOCK) { system().0.into() } else { color }
+    if color == u32::from(accent::STOCK) {
+        return system().0.into();
+    }
+    // (src/wp2apps/firmware.py put_rings gave the stock's rings these)
+    accent::RINGS.iter().position(|&c| u32::from(c) == color).map_or(color, |i| ring(i).into())
 }
 
 extern "C" fn obj(o: *mut u8, prop: u32, color: u32, selector: u32) {
@@ -68,7 +88,7 @@ extern "C" fn picture(pixels: *mut u8, size: u32) {
         let word = |i: usize| unsafe { *node.add(i) };
         if word(8) == pixels as u32 {
             let px = unsafe { core::slice::from_raw_parts_mut(pixels, size as usize) };
-            if let Some(i) = RING_ICONS.iter().position(|&n| n == word(1)) {
+            if let Some(i) = RING_ICONS.iter().position(|&n| n == word(1)).filter(|_| !rings_in_accent()) {
                 accent::recolor(px, word(6) as usize, accent::RINGS[i % 3]);
             } else if ON.contains(&word(1)) && word(6) == 3 {
                 accent::tint(px, system().0);

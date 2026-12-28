@@ -1,5 +1,5 @@
 //! Google Sans Flex (scripts/font-bake) in flash, drawn by the stock LVGL's own fmt_txt code (docs/recon-lvgl.md
-//! "Built-in lv_font_t") for the quick settings and the player, and the open of the stock UI's text fonts (header version 19, `font_open`).
+//! "Built-in lv_font_t") for the quick settings, the player and Activity, and the open of the stock UI's text fonts (header version 19, `font_open`).
 
 use core::ffi::CStr;
 use core::mem::transmute;
@@ -65,6 +65,7 @@ static TEXT_MAPS: [Map; 1] = [map(0x20, 95, 1)];
 static ICON_MAPS: [Map; 1] = [map(0xE000, 8, 1)];
 static SMALL_MAPS: [Map; 1] = [map(0xE100, 3, 1)];
 static BIG_MAPS: [Map; 1] = [map(0xE200, 4, 1)];
+static RING_MAPS: [Map; 1] = [map(0xE300, 4, 1)];
 
 const fn fmt(pixels: *const u8, glyphs: *const [u32; 2], maps: &'static [Map]) -> Fmt {
     Fmt { pixels, glyphs, maps: maps.as_ptr(), kern: null(), kern_scale: 0, bits: maps.len() as u16 | 4 << 9, cache: null() }
@@ -75,6 +76,7 @@ static F32: Fmt = fmt(G32_PX.as_ptr(), G32.as_ptr(), &TEXT_MAPS);
 static I44: Fmt = fmt(ICON44_PX.as_ptr(), ICON44.as_ptr(), &ICON_MAPS);
 static I36: Fmt = fmt(ICON36_PX.as_ptr(), ICON36.as_ptr(), &SMALL_MAPS);
 static I64: Fmt = fmt(ICON64_PX.as_ptr(), ICON64.as_ptr(), &BIG_MAPS);
+static I28: Fmt = fmt(ICON28_PX.as_ptr(), ICON28.as_ptr(), &RING_MAPS);
 
 const fn font(fmt: &'static Fmt, line_height: i32, base_line: i32) -> Font {
     Font { get_dsc: FMT_DSC, get_bitmap: FMT_BITMAP, line_height, base_line, subpx: 0, underline: [0; 2], _pad: 0,
@@ -86,6 +88,7 @@ pub static TEXT32: Font = font(&F32, 38, 9);
 pub static ICONS44: Font = font(&I44, 44, 0);
 pub static ICONS36: Font = font(&I36, 36, 0);
 pub static ICONS64: Font = font(&I64, 64, 0);
+pub static ICONS28: Font = font(&I28, 28, 0);
 
 /// Replaces `bl fs_open` in the stock's text font reader (0x10182E32). The firmware's own copies of the stock text fonts,
 /// with our letters in them (`fonts` in firmware.toml, src/wp2apps/bitfont.py), are in res_e; when that is not written

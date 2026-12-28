@@ -1647,6 +1647,7 @@ Stub 25 (fw/wp2-stub/src/settings.rs, key.rs). Emulator, JX402 1.0.0.73.
 | Order | 0 Watch face settings, 1 App view, 2 Display & Brightness, 3 Sounds, 4 Return to watch, 5 Do Not Disturb, 6 Quick Gestures, 7 Haptic, 8 Workout detection, 9 Language, 10 System Menu, 11 User Guide, 12 About | high (emulator) |
 | Our row | 14th, below About, with row 0's watch icon. Its subtitle is `StubRam.pick_name`, read from `dbl.cfg` at layout. The loader's pop back lays Settings out again, so the subtitle is fresh | high (emulator) |
 | "Hidden apps" | 15th row, Cinder and Ember from stub 43, with row 1's icon (App view): docs/firmwares.md "Hidden apps" | high (emulator) |
+| "Activity" | between them in Ember from stub 50, with row 8's icon (Workout detection). It opens our screen in the place of the deleted view `0x8F` (`breath_result_view`); a right swipe leads back, the crown to the face, as from the stock pages | high (emulator) |
 | Double press | the launcher key callback (literal `0x1005E170` → `0x1005DB09`) gets `0x04000001` only when no view took it. A second press within 400 ms → `launch = slot + 1`, `OPEN_VIEW(0xF0)`. The first press stays the stock's (face → app list, else the clock) | high (emulator) |
 
 From stub 36 the byte may be an action (`layout::DOUBLE_ACTIONS`): ux2sys `0x4E` 1 / 2 (play / pause, by `0x4D`), the
@@ -1722,6 +1723,21 @@ place.
 | Icons | `bt_watch.res` 537, 538, 539, RGB565 without alpha on black | 818, 819, 820 (in a circle), on card `0x112` 836, 837, 838 and the dots 839, 840, 841; 821 to 823, black, go on a filled ring | high (emulator) |
 | Totals | `0x3800ACDC` (ux2sys `0x15`): `+0x198` exercise minutes, `+0x1A4` kcal, `+0x1B0` u8 stand | `0x3800E1AC`, the same offsets; goals `0x3800A548` (ux2sys `0x36`) | high |
 | Not checked | a real watch | | — |
+
+## Activity screen (Ember, stub 50, header 25)
+
+JX402 1.0.0.73, disassembly, then the emulator with made-up totals (2026-12-28; tests/test_activity_e2e.py). Our proc:
+`fw/wp2-stub/src/activity.rs`, its geometry `fw/wp2-core/src/rings.rs`.
+
+| Item | Value | Confidence |
+|---|---|---|
+| View | `0x79` (record `0x10000938`), presenter `0x10081DF5`; `0x78`, presenter `0x10081DD9`, is the same screen with something more, left to the stock | high |
+| Opened | from the app lists by `0x10081319` = `0x101D7EF8(vlist, 0x79)`: a view cache of `0x79` on, a swipe up goes to `0x7A` steps, `0x7B` calories, `0x7C` exercise. `OPEN_VIEW(0x79)` opens it alone | high (emulator) |
+| Refresh | `0x10081AA4`: totals `0x15` as above; goals `0x33`: `+0` steps, `+8` kcal, `+0xC` exercise, `+0x18` u8 stand. Without a timer: ours fills in at FOCUS and PAINT | high |
+| Looks | from jx402_08: view `0x79`, stadiums 460, 380 and 300 wide, 36 thick; card `0x108`, three arcs of 135 degrees, 230 across, 50 thick, and the steps: ten segments of 16 degrees, 18 apart, 42 thick, from 316 degrees, one lit for each full tenth of the goal, with a 13 px bright rim | high (emulator) |
+| Style ids | `border_width` `0x32`, `arc_width` `0x50`, `arc_rounded` `0x51`, `arc_opa` `0x53`, `pad_left` `0x12`, `img_opa` `0x46`, `img_recolor` `0x47`, `img_recolor_opa` `0x48` | high (emulator) |
+| Widgets with an icon | grey, wide: 7 calories, 13 stand, 19 exercise; grey, round: 8, 14, 20; round, filled with the accent: 11, 17, 23. All share the 40 x 40 pictures `bt_watch.res` 8, 9, 327, 328, so ours recolors the object: child 0 of child 0 of the widget's container (`ctx + 0x10`), child 1 for 13, whose chart comes first. What the creates return is no sign of success. `RING_WGTS` in `src/wp2apps/firmware.py` | high (emulator) |
+| Not checked | a real watch | — |
 
 ## Music screen (Ember, stub header 24)
 

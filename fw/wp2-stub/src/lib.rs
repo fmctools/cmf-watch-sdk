@@ -14,6 +14,8 @@ pub mod font;
 pub mod frame;
 pub mod key;
 pub mod msg;
+pub mod activity;
+pub mod activity_menu;
 pub mod music;
 pub mod music_widget;
 pub mod notes;
@@ -143,6 +145,10 @@ pub struct StubHeader {
     pub music: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
     /// and the wgt_reg entry in place of the stock music widget's (music_widget.rs)
     pub music_widget: Option<&'static music_widget::Widget>,
+    /// version 25: the proc of the Activity view (0x79), our rings (activity.rs); None keeps the stock's
+    pub activity: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
+    /// and the create of the grey activity widgets, whose icons take the rings' colors (activity.rs)
+    pub ring_widget: Option<extern "C" fn(*mut card::Ctx) -> i32>,
 }
 
 /// Where link.ld puts `.header`.
@@ -158,7 +164,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 24,
+    version: 25,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -214,6 +220,8 @@ pub const HEADER: StubHeader = StubHeader {
     bat_report: Some(bat::wp2_bat_report),
     music: None,
     music_widget: None,
+    activity: None,
+    ring_widget: None,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.
