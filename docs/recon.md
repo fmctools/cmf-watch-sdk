@@ -1733,7 +1733,7 @@ JX402 1.0.0.73, disassembly, then the emulator with made-up totals (2026-12-28; 
 | View | `0x79` (record `0x10000938`), presenter `0x10081DF5`; `0x78`, presenter `0x10081DD9`, is the same screen with something more, left to the stock | high |
 | Opened | from the app lists by `0x10081319` = `0x101D7EF8(vlist, 0x79)`: a view cache of `0x79` on, a swipe up goes to `0x7A` steps, `0x7B` calories, `0x7C` exercise. `OPEN_VIEW(0x79)` opens it alone | high (emulator) |
 | Refresh | `0x10081AA4`: totals `0x15` as above; goals `0x33`: `+0` steps, `+8` kcal, `+0xC` exercise, `+0x18` u8 stand. Without a timer: ours fills in at FOCUS and PAINT | high |
-| Looks | from jx402_08: view `0x79`, stadiums 460, 380 and 300 wide, 36 thick; card `0x108`, four arcs of 135 degrees, 230 across, 50 thick | high (emulator) |
+| Looks | from jx402_08: view `0x79`, stadiums 460, 380 and 300 wide, 36 thick; card `0x108`, three arcs of 135 degrees, 230 across, 50 thick, and the steps: ten segments of 16 degrees, 18 apart, 42 thick, from 316 degrees, one lit for each full tenth of the goal, with a 13 px bright rim | high (emulator) |
 | Style ids | `border_width` `0x32`, `arc_width` `0x50`, `arc_rounded` `0x51`, `arc_opa` `0x53`, `pad_left` `0x12` | high (emulator) |
 | Not checked | a real watch | — |
 

@@ -22,6 +22,25 @@ pub fn stadium(part: i32, line: i32, r: i32) -> [i32; 5] {
     [top, right * 180 / end, bottom, left_end * 180 / end, last]
 }
 
+/// A number for a label, with commas between the thousands and the 0 after it.
+pub fn grouped(mut v: u32) -> [u8; 14] {
+    let (mut back, mut n) = ([0u8; 14], 0);
+    loop {
+        if n % 4 == 3 {
+            back[n] = b',';
+            n += 1;
+        }
+        back[n] = b'0' + (v % 10) as u8;
+        n += 1;
+        v /= 10;
+        if v == 0 {
+            break;
+        }
+    }
+    back[..n].reverse();
+    back
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,6 +50,15 @@ mod tests {
         assert_eq!([share(0, 400, 1000), share(300, 400, 1000), share(400, 400, 100), share(900, 400, 100)], [0, 750, 100, 100]);
         assert_eq!([share(1, 100_000, 1000), share(5, 0, 1000), share(0, 0, 1000)], [1, 1, 0]);
         assert_eq!(share(u32::MAX - 1, u32::MAX, 1000), 999);
+    }
+
+    #[test]
+    fn thousands_have_commas() {
+        for (v, want) in [(0, "0"), (300, "300"), (1000, "1,000"), (12_345, "12,345"), (u32::MAX, "4,294,967,295")] {
+            let got = grouped(v);
+            assert_eq!(core::str::from_utf8(&got).unwrap().trim_end_matches('\0'), want);
+            assert_eq!(got[13], 0);
+        }
     }
 
     #[test]

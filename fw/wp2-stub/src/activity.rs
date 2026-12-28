@@ -1,13 +1,13 @@
 //! Ember's own Activity screen on the Watch Pro 2 (header version 25, `activity`), after the Watch 3 Pro's: the proc of
 //! view 0x79 in place of the stock presenter (docs/recon.md "Activity screen"). Three rings, calories, exercise and
-//! stand, with today's steps below; a tap turns them into four arcs with their numbers, after the Watch 3 Pro's old
-//! card 0x108, and back. The pages with the graphs next to it stay the stock's.
+//! stand, with today's steps below; a tap turns them into three arcs and the steps in ten segments, with their numbers, after
+//! the Watch 3 Pro's old card 0x108, and back. The pages with the graphs next to it stay the stock's.
 
 use core::ffi::c_void;
 use core::mem::transmute;
 use wp2_core::accent::RINGS;
 use wp2_core::cards::{FOCUS, PRELOAD};
-use wp2_core::rings::{share, stadium};
+use wp2_core::rings::{grouped, share, stadium};
 
 use crate::font::{Font, ICONS28, TEXT24, TEXT28, TEXT32};
 use crate::shade::*;
@@ -37,21 +37,29 @@ const MID_Y: i32 = 234;
 const RING_ICONS: [&[u8]; 3] = ["\u{E300}\0".as_bytes(), "\u{E301}\0".as_bytes(), "\u{E302}\0".as_bytes()];
 const STEPS_ICON: &[u8] = "\u{E303}\0".as_bytes();
 
-/// the arcs: middle, where they begin, the middle of the number, and the unit; calories, exercise, stand, steps
+/// the arcs: middle, where they begin, the middle of the number, and the unit; calories, exercise, stand
 const ARC_SIZE: i32 = 230;
 const ARC_WIDTH: u32 = 50;
 const ARC_LEN: u32 = 135;
 type Arc = ((i32, i32), u32, (i32, i32), &'static [u8]);
-static ARCS: [Arc; 4] = [
+static ARCS: [Arc; 3] = [
     ((152, 152), 165, (163, 143), b"Kcal\0"),
     ((152, 314), 60, (163, 267), b"Mins\0"),
     ((312, 152), 255, (295, 143), b"Times\0"),
-    ((312, 314), 330, (295, 267), b"Steps\0"),
 ];
+/// The steps: ten segments of 16 degrees, 18 apart, that light up whole, with a bright rim.
+const SEGMENTS: u32 = 10;
+const SEGMENT_FROM: u32 = 316;
+const SEGMENT_WIDTH: u32 = 42;
+const RIM_WIDTH: u32 = 13;
+const LIT: u32 = 0x5ACB;
+const RIM: u32 = 0xA534;
 
 // the root's children
 // bit 0 of StubRam.activity: 0 the rings, 1 the arcs, until the watch restarts
 const LOOK_ARCS: i32 = 1;
+// the arcs': an arc, its number and its unit each, then the steps': segments, rim, number
+const SEGMENTS_AT: i32 = 3 * ARCS.len() as i32;
 // the rings': PARTS a ring (track, right and left arc, top and bottom line), the icons, the title, the steps
 const PARTS: i32 = 5;
 const STEPS: i32 = 3 * PARTS + 4;
@@ -124,19 +132,30 @@ fn layout(scr: Obj) -> Obj {
     align(icon, LEFT_MID, -36, 0);
 
     let arcs = clear(root);
-    for (i, &((x, y), start, number, unit)) in ARCS.iter().enumerate() {
-        let color = arc_color(i);
+    for (&((x, y), start, number, unit), color) in ARCS.iter().zip(RINGS.map(u32::from)) {
         let o = arc(arcs, ARC_SIZE, ARC_WIDTH, start, ARC_LEN, TRACK);
         style(o, LV_STYLE_ARC_COLOR, color, INDICATOR);
         at(o, x, y);
         text(arcs, &TEXT32, b"0\0", number, color);
         text(arcs, &TEXT24, unit, (number.0, number.1 + 44), GREY);
     }
+    let piece = |width, start, len, color| {
+        let o = arc(arcs, ARC_SIZE, width, start, len, color);
+        style(o, LV_STYLE_ARC_ROUNDED, 0, 0);
+        style(o, LV_STYLE_ARC_ROUNDED, 0, INDICATOR);
+        at(o, 312, 314);
+        o
+    };
+    for (width, lit) in [(SEGMENT_WIDTH, LIT), (RIM_WIDTH, RIM)] {
+        style(piece(width, SEGMENT_FROM, SEGMENTS * 18 - 2, TRACK), LV_STYLE_ARC_COLOR, lit, INDICATOR);
+    }
+    text(arcs, &TEXT32, b"0\0", (295, 267), ON_SURFACE);
+    text(arcs, &TEXT24, b"Steps\0", (295, 311), GREY);
+    for i in 1..SEGMENTS {
+        // without a value its indicator has the constructor's angles
+        style(piece(SEGMENT_WIDTH + 2, SEGMENT_FROM + 18 * i - 2, 2, BLACK), LV_STYLE_ARC_OPA, 0, INDICATOR);
+    }
     root
-}
-
-fn arc_color(i: usize) -> u32 {
-    RINGS.get(i).map_or(ON_SURFACE, |&c| c.into())
 }
 
 /// Calories, exercise minutes, stand and steps: today's and the goals. The stock reads a property into 504 bytes.
@@ -168,11 +187,18 @@ fn refresh() {
     hide(look, false);
     hide(child(root, 1 - shown), true);
     if shown == LOOK_ARCS {
-        for (i, (now, goal)) in today.into_iter().enumerate() {
+        let set = |i, percent| stock!(LV_ARC_SET_VALUE, fn(Obj, i32))(child(look, i), percent);
+        for (i, (now, goal)) in today.into_iter().take(3).enumerate() {
             let i = 3 * i as i32;
-            stock!(LV_ARC_SET_VALUE, fn(Obj, i32))(child(look, i), share(now, goal, 100));
-            set_text(child(look, i + 1), &decimal(now));
+            set(i, share(now, goal, 100));
+            set_text(child(look, i + 1), &grouped(now));
         }
+        // a tenth of the arc ends in the gap after a segment
+        let (now, goal) = today[3];
+        let lit = share(now, goal, 1000) / 100;
+        set(SEGMENTS_AT, lit * 10);
+        set(SEGMENTS_AT + 1, lit * 10);
+        set_text(child(look, SEGMENTS_AT + 2), &grouped(now));
         return;
     }
     for (i, (now, goal)) in today.into_iter().take(3).enumerate() {
@@ -187,26 +213,12 @@ fn refresh() {
         hide(part(4), bottom == 0);
         line(part(4), 233 + LINE / 2 - bottom, 233 + LINE / 2, MID_Y + R[i]);
     }
-    set_text(child(look, STEPS), &decimal(today[3].0));
+    set_text(child(look, STEPS), &grouped(today[3].0));
 }
 
 fn line(o: Obj, from: i32, to: i32, y: i32) {
     stock!(LV_OBJ_SET_SIZE, fn(Obj, i32, i32))(o, to - from + BAND, BAND);
     align(o, TOP_LEFT, from - BAND / 2, y - BAND / 2);
-}
-
-fn decimal(mut v: u32) -> [u8; 11] {
-    let (mut out, mut n) = ([0u8; 11], 1);
-    let mut rest = v;
-    while rest > 9 {
-        rest /= 10;
-        n += 1;
-    }
-    for d in out[..n].iter_mut().rev() {
-        *d = b'0' + (v % 10) as u8;
-        v /= 10;
-    }
-    out
 }
 
 extern "C" fn tapped(_: *mut u8) {
