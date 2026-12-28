@@ -139,7 +139,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 63 = iPhone notifications closer to the phone's own (docs/notifications.md, wp2-core notice.rs): the icon pack in
 //      ICON_SLOT, the seen list (/NAND:/wp2apps/apps.seen, proto SEEN), the popup's app line, subtitle, whole message
 //      and action buttons; Watch 3 Pro only, stub header version 7
-pub const STUB_VERSION: u32 = 63;
+// 64 = Watch 3 Pro: face and accent together (docs/accent-color.md, "Face and accent together"): a color picked in the
+//      stock face editor makes the accent setting follow the face (firmwares/fmc/wp3-stub accent.rs); stub header
+//      version 8. The loader sets the face's color when the user picks an accent. The Watch Pro 2 stub is unchanged
+pub const STUB_VERSION: u32 = 64;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

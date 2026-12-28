@@ -8,6 +8,7 @@
 // app page views `page_view_base + slot` with the same view proc as the menu view.
 // Versions 5 to 0xF are FMC's: its own hooks after these, in main.rs (`Fmc`); 0x10 on are Ember's. FMC's state past
 // StubRam is `layout::Wp3Ram` (ble.rs wp3_ram).
+pub mod accent;
 pub mod applist;
 mod ble;
 mod card;

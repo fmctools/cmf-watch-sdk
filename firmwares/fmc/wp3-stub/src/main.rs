@@ -9,8 +9,10 @@
 //! Version 7 (stub 63) adds the notification hooks (notice.rs): the ANCS Notification Source and Data Source calls,
 //! the attribute request and the message popup's proc word, then the message list's card builder and detail page
 //! ends, its delete calls and Clear All.
+//! Version 8 (stub 64) adds the face editor's color hook: a color picked there makes the accent setting follow the
+//! face (accent.rs).
 
-use fmc_wp3_stub::{crown, goal, notice, Header};
+use fmc_wp3_stub::{accent, crown, goal, notice, Header};
 
 /// In the order src/wp2apps/firmware.py reads them (WP3_HEADERS 5 on).
 #[repr(C)]
@@ -34,13 +36,15 @@ struct Fmc {
     notice_delete: extern "C" fn(u32),
     notice_clear: extern "C" fn(),
     notice_list_close: extern "C" fn(*mut u8),
+    /// version 8 (stub 64): replaces `bl set_color` in the face editor's color scroller (accent.rs)
+    editor_color: extern "C" fn(u32, u32) -> i32,
 }
 unsafe impl Sync for Fmc {}
 
 #[used]
 #[unsafe(link_section = ".header")]
 static HEADER: Fmc = Fmc {
-    header: Header { version: 7, ..fmc_wp3_stub::HEADER },
+    header: Header { version: 8, ..fmc_wp3_stub::HEADER },
     goal_create: goal::wp3_goal_create,
     goal_destroy: goal::wp3_goal_destroy,
     goal_click: goal::wp3_goal_click,
@@ -54,4 +58,5 @@ static HEADER: Fmc = Fmc {
     notice_delete: notice::wp3_notice_delete,
     notice_clear: notice::wp3_notice_clear_all,
     notice_list_close: notice::wp3_notice_list_close,
+    editor_color: accent::wp3_editor_color,
 };

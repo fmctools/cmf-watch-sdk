@@ -482,6 +482,10 @@ can't be read back. So the stub answers its own release:
   hook: a crown click back the other way right after a finger scroll is no longer lost (`docs/recon.md`, "Crown
   reversal after a finger scroll"). Nothing for the loader to gate; the number tells the stubs apart. The Watch Pro 2
   stub is unchanged.
+- Stub 64 (no ABI bump): face and accent together on the Watch 3 Pro (`docs/accent-color.md`, "Face and accent
+  together"). Stub header version 8 adds field 25, the face editor's color hook (FMC's stub only). `StubRam` and
+  `Wp3Ram` are unchanged. Ops 1 to 4 keep their records; op 2 and op 4 also set the face's color on a Watch 3 Pro, on
+  any stub. The Watch Pro 2 stub is unchanged.
 
 ## 16 app slots (stub 8, loader of 2026-11-19, no ABI bump)
 

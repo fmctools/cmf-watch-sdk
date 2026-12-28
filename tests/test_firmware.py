@@ -212,6 +212,11 @@ def wp3_stub_v7(crown=0x102BD2E9):
     return head + bytes(0x80 - len(head)) + entry + bytes(0x100)
 
 
+def wp3_stub_v8(editor=0x102BD2ED):
+    """wp3_stub_v7 with the face editor's color hook after the notification hooks."""
+    return b"WP3S" + struct.pack("<I", 8) + wp3_stub_v7()[8:0x6C] + struct.pack("<I", editor) + wp3_stub_v7()[0x70:]
+
+
 def wp3_synthetic_app():
     """Zeros with the stock values at every site add_stub_wp3 checks, and a recognisable view table."""
     app = bytearray(firmware.WP3_STUB_OFFSET)
@@ -1116,6 +1121,57 @@ class FirmwareTest(unittest.TestCase):
         stale[at:at + 4] = bytes.fromhex("c4e90c21")
         with self.assertRaisesRegex(ValueError, "unexpected bytes"):
             firmware.add_stub_wp3(stale, wp3_stub_v6())
+
+    def wp3_v8_app(self):
+        app = bytearray(wp3_v4_synthetic_app())
+        for site, stock in firmware.WP3_GOAL_SITES:
+            struct.pack_into("<I", app, site - 0x10000000, stock)
+        at = firmware.WP3_CROWN_CALL - 0x10000000
+        app[at:at + 4] = firmware.WP3_STOCK_CROWN
+        at = firmware.WP3_EDITOR_CALL - 0x10000000
+        app[at:at + 4] = firmware.thumb_bl(firmware.WP3_EDITOR_CALL, firmware.WP3_STOCK_SET_COLOR)
+        for site, stock in (*firmware.WP3_NOTICE_CALLS, *self.notice_list_sites()):
+            app[site - 0x10000000:site - 0x10000000 + 4] = firmware.thumb_bl(site, stock)
+        struct.pack_into("<I", app, firmware.WP3_NOTICE_PROC_WORD - 0x10000000, firmware.WP3_NOTICE_PROC)
+        struct.pack_into("<I", app, firmware.WP3_NOTICE_LIST_CLOSE_WORD - 0x10000000, firmware.WP3_NOTICE_LIST_CLOSE)
+        return app
+
+    def test_wp3_v8_patches_the_editor(self):
+        app = self.wp3_v8_app()
+        out = bytearray(app)
+        firmware.add_stub_wp3(out, wp3_stub_v8())
+        at = firmware.WP3_EDITOR_CALL - 0x10000000
+        self.assertEqual(out[at:at + 4], firmware.thumb_bl(firmware.WP3_EDITOR_CALL, 0x102BD2EC))
+        # the crown hook of version 6 still goes in
+        at = firmware.WP3_CROWN_CALL - 0x10000000
+        self.assertEqual(out[at:at + 4], firmware.thumb_bl(firmware.WP3_CROWN_CALL, 0x102BD2E8))
+        # a v7 stub leaves the editor call stock
+        v7 = bytearray(app)
+        firmware.add_stub_wp3(v7, wp3_stub_v7())
+        at = firmware.WP3_EDITOR_CALL - 0x10000000
+        self.assertEqual(v7[at:at + 4], app[at:at + 4])
+
+    def test_wp3_v8_checks_the_header(self):
+        app = self.wp3_v8_app()
+        for bad in (wp3_stub_v8(editor=0x102BD2EC), wp3_stub_v8(editor=0x1025A0C1)):  # no Thumb bit, outside the stub
+            with self.assertRaisesRegex(ValueError, "stub header"):
+                firmware.add_stub_wp3(bytearray(app), bad)
+
+    def test_wp3_v8_refuses_stale_bytes(self):
+        stale = self.wp3_v8_app()
+        at = firmware.WP3_EDITOR_CALL - 0x10000000
+        stale[at:at + 4] = firmware.thumb_bl(firmware.WP3_EDITOR_CALL, firmware.WP3_STOCK_SET_COLOR + 4)
+        with self.assertRaisesRegex(ValueError, "unexpected bytes"):
+            firmware.add_stub_wp3(stale, wp3_stub_v8())
+
+    @skipUnless(STOCK_WP3 is not None, "needs the stock jx402_08 1.0.1.77 app.bin (or WP3_STOCK_APP)")
+    def test_wp3_stock_editor_site(self):
+        img = STOCK_WP3
+        at = firmware.WP3_EDITOR_CALL - 0x10000000
+        self.assertEqual(img[at:at + 4], firmware.thumb_bl(firmware.WP3_EDITOR_CALL, firmware.WP3_STOCK_SET_COLOR))
+        out = firmware.patch_wp3(img, wp3_stub_v8())
+        firmware.check_acth(out)
+        self.assertEqual(out[at:at + 4], firmware.thumb_bl(firmware.WP3_EDITOR_CALL, 0x102BD2EC))
 
     @skipUnless(STOCK_WP3 is not None, "needs the stock jx402_08 1.0.1.77 app.bin (or WP3_STOCK_APP)")
     def test_wp3_stock_bytes_at_the_crown_site(self):
