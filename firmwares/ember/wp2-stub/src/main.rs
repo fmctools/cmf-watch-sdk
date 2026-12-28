@@ -14,7 +14,7 @@ static HEADER: StubHeader = StubHeader {
     applist_layout: layout,
     applist_grid_layout: grid,
     // "Hidden apps" in the stock Settings: the apps a long press in the list hid (wp2_core::hidden)
-    // and "Activity view", how our Activity looks
+    // and "Activity", how our Activity looks
     settings_layout: Some(settings::wp2_settings_layout_activity),
     // the cards drop the widgets and views of the deleted stock apps (firmware.toml drop_views, keep_widgets)
     cards_read: Some(card::wp2_cards_read),

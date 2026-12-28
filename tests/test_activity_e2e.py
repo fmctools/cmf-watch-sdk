@@ -1,5 +1,5 @@
 """Ember's Activity screen on the Watch Pro 2 (fw/wp2-stub/src/activity.rs): the rings, the arcs with
-numbers by "Activity view" in Settings, the stock's pages next to it. Ember needs the de-fill QEMU (docs/firmwares.md)."""
+numbers by "Activity" in Settings, the stock's pages next to it. Ember needs the de-fill QEMU (docs/firmwares.md)."""
 import math
 import struct
 import unittest
@@ -85,7 +85,7 @@ class ActivityTest(unittest.TestCase):
             self.healthy(emu)
 
     def settings(self, emu, name):
-        """A tap on "Activity view", the row above the last one of Settings."""
+        """A tap on "Activity", the row above the last one of Settings."""
         emu.call(harness.OPEN_VIEW, 0x44, 0)
         emu.sleep(2)
         for _ in range(12):

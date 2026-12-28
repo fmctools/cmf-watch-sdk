@@ -1,6 +1,6 @@
 //! Ember's own Activity screen on the Watch Pro 2 (header version 25, `activity`), after the Watch 3 Pro's: the proc of
 //! view 0x79 in place of the stock presenter (docs/recon.md "Activity screen"). Three rings, calories, exercise and
-//! stand, with today's steps below; or, by "Activity view" in the stock Settings (settings.rs), three arcs and the steps
+//! stand, with today's steps below; or, by "Activity" in the stock Settings (settings.rs), three arcs and the steps
 //! in ten segments, with their numbers, after the Watch 3 Pro's old card 0x108. The pages with the graphs next to it
 //! stay the stock's.
 

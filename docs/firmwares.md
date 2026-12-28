@@ -200,7 +200,7 @@ and 25, two of 24:
   artist, previous, play or pause, next; a tap past the buttons opens the player. The Watch 3 Pro has no music widget:
   its music card is a view of its own (`0x10A`), which gets the player.
 - `activity: Some(activity::wp2_activity)` (Watch Pro 2, header version 25): the first screen of Activity (`0x79`) after
-  the Watch 3 Pro's: three rings, calories, exercise and stand, and today's steps. "Activity view" in the stock Settings
+  the Watch 3 Pro's: three rings, calories, exercise and stand, and today's steps. "Activity" in the stock Settings
   (`settings::wp2_settings_layout_activity`) turns them into three arcs and the steps in ten segments, with their
   numbers, and back: a tap on the row, kept in `/NAND:/wp2apps/rings.cfg` (there = arcs). The pages next to it (steps,
   calories, exercise, stand) stay the stock's. e2e: tests/test_activity_e2e.py.

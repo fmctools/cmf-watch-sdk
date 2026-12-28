@@ -59,7 +59,7 @@ const fn rec(text: &'static [u8]) -> TextRec {
     TextRec { text: text.as_ptr(), zero: 0 }
 }
 
-static ACTIVITY_TITLE: TextRec = rec(b"Activity view\0");
+static ACTIVITY_TITLE: TextRec = rec(b"Activity\0");
 static ACTIVITY_LOOK: [TextRec; 2] = [rec(b"Rings\0"), rec(b"Arcs\0")];
 static HIDDEN_TITLE: TextRec = rec(b"Hidden apps\0");
 // by their number
@@ -98,7 +98,7 @@ pub extern "C" fn wp2_settings_layout_hidden(view: *mut u8) -> i32 {
     layout(view, true, false)
 }
 
-/// ... and with "Activity view" between them (stub 50), for a firmware with our Activity (activity.rs)
+/// ... and with "Activity" between them (stub 50), for a firmware with our Activity (activity.rs)
 pub extern "C" fn wp2_settings_layout_activity(view: *mut u8) -> i32 {
     layout(view, true, true)
 }
@@ -178,7 +178,8 @@ pub fn arcs() -> bool {
     there
 }
 
-/// The other look, at once: two are not worth a screen to pick from.
+/// The other look, at once.
+// ponytail: the one setting of "Activity"; with a second one the row opens a screen (the loader's, as "Double press")
 extern "C" fn activity_clicked(e: *mut u8) {
     if arcs() {
         fs::unlink(ACTIVITY_PATH);
