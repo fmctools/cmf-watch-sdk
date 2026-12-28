@@ -224,5 +224,7 @@ pub const PICTURES: usize = 0x3805_CC94;
 /// the switch that is on (two copies), by its place in bt_watch.res from 1: white, its knob black. The ticked circle
 /// (933) has the stock accent.
 pub const ON: [u32; 2] = [626, 995];
+/// the icons of the activity rings (views 0x78, 0x79; card 0x112: icons, dots), the same way: calories, exercise, stand
+pub const RING_ICONS: [u32; 9] = [818, 819, 820, 836, 837, 838, 839, 840, 841];
 pub const FACE_COLORS: usize = 7;
 pub const SOFT_FACES: [u16; FACE_COLORS] = accent::FACE_SOFT_WP3;

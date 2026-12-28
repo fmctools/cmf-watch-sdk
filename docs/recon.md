@@ -1708,6 +1708,21 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 | Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
 | Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |
 
+## Activity rings (Ember, stub 49)
+
+JX402 1.0.0.73 (Ghidra) and jx402_08 1.0.1.77 (disassembly), then the emulator with made-up totals (2026-12-28). A ring's color is an
+sRGB word turned into RGB565 where it is used; `RING_WORDS`, `RING_MOVW` and `WP3_RING_WORDS` in `src/wp2apps/firmware.py` have every
+place.
+
+| Item | Watch Pro 2 | Watch 3 Pro | Confidence |
+|---|---|---|---|
+| Rings | views `0x78`, `0x79`, layout `0x10081C95`, one ring `0x10081BE4(parent, sRGB, size)`: calories `0xFB471F`, exercise `0xE3E1E6`, stand `0xABABAF`; the rest of the ring `0x2966` | the same views, layout `0x10076819`, refresh `0x10076371`, three words at `0x1021A1F8` (stand `0x777777`); the rest `0x18C3` | high (emulator) |
+| Cards | widget `0x5D`: rings `0x1009BD54`, the same three words again, the rest `0x5AEC`; its numbers `movw r1` | card `0x112`: words at `0x1021A420`, numbers `0x100799A4`, `AC`, `B0`; card `0x108`: numbers `0x1021A4DC`, arcs `0x1021A4BC`, in the order calories, stand, exercise | high (emulator) |
+| When a card shows | | card list values (table `0x102352D6`): `0x21` is card `0x112`, in the stock list; `0x18` is card `0x108`, not in it, so only a list from the phone brings it up | high (table), phone app not checked |
+| Icons | `bt_watch.res` 537, 538, 539, RGB565 without alpha on black | 818, 819, 820 (in a circle), on card `0x112` 836, 837, 838 and the dots 839, 840, 841; 821 to 823, black, go on a filled ring | high (emulator) |
+| Totals | `0x3800ACDC` (ux2sys `0x15`): `+0x198` exercise minutes, `+0x1A4` kcal, `+0x1B0` u8 stand | `0x3800E1AC`, the same offsets; goals `0x3800A548` (ux2sys `0x36`) | high |
+| Not checked | a real watch | | — |
+
 ## Music screen (Ember, stub header 24)
 
 JX402 1.0.0.73 and jx402_08 1.0.1.77, disassembly, then the emulator with a phone made of RAM stubs (2026-12-28;

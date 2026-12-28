@@ -107,7 +107,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 47 = Ember: our player in place of the stock music screen (music.rs, header version 24; 0x11 on the Watch 3 Pro)
 // 48 = Cinder and Ember: installed apps hide from the app list as the stock ones do (hidden.rs); the loader offers it
 //      from STUB_HIDE_APPS on. Ember: the stock Phone Call is back, on the Watch Pro 2 Exercise and its records too
-pub const STUB_VERSION: u32 = 48;
+// 49 = Ember: the activity rings in the Apple Watch's colors (accent.rs, RINGS in src/wp2apps/firmware.py); no new hook
+pub const STUB_VERSION: u32 = 49;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

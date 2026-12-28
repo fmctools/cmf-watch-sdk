@@ -68,7 +68,9 @@ extern "C" fn picture(pixels: *mut u8, size: u32) {
         let word = |i: usize| unsafe { *node.add(i) };
         if word(8) == pixels as u32 {
             let px = unsafe { core::slice::from_raw_parts_mut(pixels, size as usize) };
-            if ON.contains(&word(1)) && word(6) == 3 {
+            if let Some(i) = RING_ICONS.iter().position(|&n| n == word(1)) {
+                accent::recolor(px, word(6) as usize, accent::RINGS[i % 3]);
+            } else if ON.contains(&word(1)) && word(6) == 3 {
                 accent::tint(px, system().0);
             } else {
                 accent::repaint(px, word(6) as usize, system);
