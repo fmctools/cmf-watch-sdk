@@ -137,14 +137,25 @@ def write(font: Font) -> bytes:
 
 
 def merge(stock: bytes, ours: bytes) -> bytes:
-    """`stock` with every letter `ours` has: its own metrics, so no line of text moves."""
+    """`stock` with every letter `ours` has: its own metrics, so no line of text moves. A digit font (`num*`, the only
+    ones not packed) gets ours for the characters it has, and the space, which stands in for a missing one; its line is
+    as high as the digits, so it grows by what ours are higher."""
     a, b = parse(stock), parse(ours)
-    if a.bpp != b.bpp or a.head[0x29] != 1:
-        raise ValueError("the two fonts differ in bits a pixel or packing")
-    return write(Font(a.head, a.glyphs | b.glyphs))
+    if a.bpp != b.bpp:
+        raise ValueError("the two fonts differ in bits a pixel")
+    if a.head[0x29] == 1:
+        return write(Font(a.head, a.glyphs | b.glyphs))
+    glyphs = {code: b.glyphs[code] for code in {0x20, *a.glyphs}}
+    head = bytearray(a.head)
+    head[0x29] = 1
+    up, down = struct.unpack_from("<hh", head, 0x10)
+    digits = [glyphs[code] for code in range(0x30, 0x3A)]
+    struct.pack_into("<hh", head, 0x10, max(up, *(g.y + g.h for g in digits)), min(down, *(g.y for g in digits)))
+    return write(Font(bytes(head), glyphs))
 
 
-OURS = re.compile(r"(font(?:18|24|28|30|32|34|36|44|48)|sans3[26])[a-z]?\.font", re.I)  # fs.rs own_font opens the same; SDFS names are lower case
+# fs.rs own_font opens the same; SDFS names are lower case. Of the digits only the widgets' (docs/firmwares.md "Ember")
+OURS = re.compile(r"(font(?:18|24|28|30|32|34|36|44|48)|sans3[26])[a-z]?\.font|num(18m|24m|28m|36[lm])\.font", re.I)
 
 
 def merged(stock: dict[str, bytes], folder: Path) -> dict[str, bytes]:
@@ -152,7 +163,8 @@ def merged(stock: dict[str, bytes], folder: Path) -> dict[str, bytes]:
     The Watch 3 Pro's message font, sans36, is 2 bits a pixel: font36's letters at that."""
     def ours(size: str) -> bytes:
         return quarter((folder / "font36.font").read_bytes()) if size == "sans36" else (folder / f"{size}.font").read_bytes()
-    return {name: merge(body, ours(m[1].lower())) for name, body in stock.items() if (m := OURS.fullmatch(name))}
+    return {name: merge(body, ours(m[1].lower() if m[1] else f"font{m[2][:2]}"))
+            for name, body in stock.items() if (m := OURS.fullmatch(name))}
 
 
 def quarter(font: bytes) -> bytes:
