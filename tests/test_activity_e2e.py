@@ -42,12 +42,12 @@ class ActivityTest(unittest.TestCase):
         emu.sleep(2)
         self.assertEqual(harness.focused(emu), VIEW)
 
-    def today(self, emu, kcal, minutes, stand, steps):
+    def today(self, emu, kcal, minutes, stand, steps, stand_goal=12):
         for at, v in ((KCAL, kcal), (TOTALS + 0x198, minutes), (STEPS, steps), (GOALS, 10000),
                       (GOALS + 8, 400), (GOALS + 0xC, 30)):
             emu.poke(at, struct.pack("<I", v))
         emu.poke(TOTALS + 0x1B0, bytes([stand]))
-        emu.poke(GOALS + 0x18, bytes([12]))
+        emu.poke(GOALS + 0x18, bytes([stand_goal]))
 
     def color(self, got, want, where):
         """The same hue: how bright the panel is, is the emulator's matter."""
@@ -112,12 +112,21 @@ class ActivityTest(unittest.TestCase):
             self.assertEqual(self.settings(emu, VIEW_Y, "s1"), b"\x01")
             self.open(emu)
             px = self.shot(emu, "4-arcs")
-            lit = [max(px(*(round(c + 105 * f(math.radians(a))) for c, f in ((312, math.cos), (314, math.sin))))) > 60
-                   for a in range(-36, 144, 18)]
-            self.assertEqual(lit, [True] * 6 + [False] * 4, "6543 steps of 10000")
-            self.today(emu, 1400, 30, 12, 12345)
-            self.repaint(emu)
-            self.shot(emu, "5-full-arcs")
+            on = lambda px, y, r, a: max(px(round(312 + r * math.cos(math.radians(a))),
+                                            round(y + r * math.sin(math.radians(a))))) > 60
+            segments = lambda px: [on(px, 152, 105, a) for a in range(232, 412, 15)]
+            self.assertEqual(segments(px), [True] * 4 + [False] * 8, "4 stand hours of 12")
+            self.assertEqual([on(px, 314, 90, a) for a in (0, 60, 115)], [True, True, False], "6543 steps of 10000")
+            for hours, name in ((11, "5-eleven-hours"), (12, "5-full-arcs")):
+                self.today(emu, 1400, 30, hours, 12345)
+                self.repaint(emu)
+                self.assertEqual(segments(self.shot(emu, name)), [i < hours for i in range(12)], name)
+            self.today(emu, 300, 15, 5, 6543, stand_goal=8)  # laid out anew: a segment for each hour
+            emu.send("c 1", "c 0", pause=1.5)
+            self.open(emu)
+            px = self.shot(emu, "5-goal-of-8")
+            self.assertEqual([on(px, 152, 105, 226 + 22.5 * i + 10) for i in range(8)], [True] * 5 + [False] * 3)
+            self.assertFalse(any(on(px, 152, 105, 226 + 180 * i // 8 - 1) for i in range(1, 8)), "the gaps")
             emu.send("c 1", "c 0", pause=1.5)
             self.assertEqual(self.settings(emu, VIEW_Y, "s2"), b"\x00")
             self.open(emu)
