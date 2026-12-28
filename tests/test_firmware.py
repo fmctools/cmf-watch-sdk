@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import skipUnless
 
-from wp2apps import build, cli, emoji, firmware, paths
+from wp2apps import bitfont, build, cli, emoji, firmware, paths
 
 try:
     STOCK = paths.stock_app()
@@ -395,6 +395,11 @@ class FirmwareTest(unittest.TestCase):
         for at, stock, jump in sites:
             i = at - 0x10000000
             self.assertEqual((base[i:i + 4], out[i:i + 4]), (jump(at, stock), jump(at, hook & ~1)), hex(at))
+        at, narrow, wide = firmware.GPS_LABEL_WIDTH  # "GPS" on the exercise screen stays on one line in our letters
+        i = at - 0x10000000
+        self.assertEqual((base[i:i + 2], out[i:i + 2]), (narrow, wide))
+        letters = bitfont.parse((paths.ROOT / "fw/fonts/font32.font").read_bytes()).glyphs
+        self.assertLessEqual(sum(letters[ord(c)].adv for c in "GPS"), wide[0])
         i = firmware.ACCENT_FACES[0] - 0x10000000
         self.assertEqual((base[i:i + 4], out[i:i + 4]), tuple(struct.pack("<I", p) for p in (firmware.ACCENT_FACES[1], table)))
         # the activity rings: the core's colors, for the icons, are the patched ones

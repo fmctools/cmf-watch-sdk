@@ -76,6 +76,9 @@ STUB_HEADER_V18 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I")
 STUB_HEADER_V19 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I3I")
 CTRL_VIEW, CTRL_PRESENTER = 1, 0x1006E45D
 FONT_OPEN_CALL = 0x10182E32
+# sport_prepartion_view's label "GPS" is 68 px wide, in our letters (font32) the word takes 73 and its S went to a second
+# line: movs r1, #68 -> #80; the next thing in the row starts 130 px after the label's icon
+GPS_LABEL_WIDTH = (0x1007B48E, bytes((68, 0x21)), bytes((80, 0x21)))
 # and the user's accent in the stock UI (accent.rs, a table of 4 hooks and 10 colors): the b.w at the end of the 7 lv_obj_set_style_*
 # setters that take a color, of lv_style_set_text_color, the 4 chart series drawn in the accent, and the cache clean
 # after a picture is decoded
@@ -791,6 +794,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             put(out, at, thumb_bl(at, stock), thumb_bl(at, hook & ~1))
     if font_open:
         put(out, FONT_OPEN_CALL, thumb_bl(FONT_OPEN_CALL, STOCK_FS_OPEN), thumb_bl(FONT_OPEN_CALL, font_open & ~1))
+        put(out, *GPS_LABEL_WIDTH)
     if accent:
         for sites, jump, hook in zip((ACCENT_OBJ, ACCENT_STYLE, ACCENT_SERIES, ACCENT_PICTURE),
                                      (thumb_b_w, thumb_b_w, thumb_bl, thumb_bl), accent):
