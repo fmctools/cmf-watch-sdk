@@ -43,6 +43,23 @@ class PackageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             package.pack(image, name="l", version=1, kind=package.KIND_LOADER, widget_icons=[bytes(4800)])
 
+    def test_settings_bundle(self):
+        watch = package.pack(bytes(64), name="w", version=1, relocs=[4], widget_icons=[bytes(4800)])
+        html = "<p>°C</p>\r\n".encode()
+        bundle = package.settings_bundle(watch, html)
+        self.assertEqual(bundle, watch + html + b"\x0c\0\0\0FMC1")
+        size = int.from_bytes(bundle[-8:-4], "little")
+        self.assertEqual(package.parse(bundle[:-8-size]), package.parse(watch))
+        with self.assertRaises(ValueError):
+            package.parse(bundle)
+
+    def test_settings_limits(self):
+        for size in (1, 262144):
+            self.assertEqual(len(package.settings_bundle(b"app", b"x" * size)), 3 + size + 8)
+        for html in (b"", b"x" * 262145, b"\xff"):
+            with self.assertRaisesRegex(ValueError, "settings HTML"):
+                package.settings_bundle(b"app", html)
+
     def test_set_order(self):
         image = b"\x01" * 8 + package.ORDER_MAGIC + bytes(24 * package.ORDER_SHORT) + b"\x02" * 8
         loader = package.pack(image, name="loader", version=3, kind=package.KIND_LOADER, relocs=(0,))
@@ -183,6 +200,32 @@ class PackageTest(unittest.TestCase):
             info = json.loads(stdout.getvalue())
             self.assertEqual((info["name"], info["version"], info["image_size"]), ("hello", 2, 40))
             self.assertEqual(info["relocs"], 0)
+
+    def test_cli_settings_bundle(self):
+        with tempfile.TemporaryDirectory() as d:
+            image, elf, page = (Path(d) / name for name in ("a.bin", "a.elf", "settings.html"))
+            watch, bundle = Path(d) / "a.wp2app", Path(d) / "sideload.wp2app"
+            image.write_bytes(bytes(40))
+            elf.write_bytes(fake_elf(1, [(0, 40)]))
+            args = ["pack", str(image), "--elf", str(elf), "--name", "a", "--version", "2", "--output", str(watch)]
+            settings, output = ["--settings", str(page)], ["--bundle-output", str(bundle)]
+            page.write_bytes(b"<p/>")
+            with contextlib.redirect_stderr(io.StringIO()):
+                for extra in (settings, output, settings + ["--bundle-output", str(watch)],
+                              settings + output + ["--kind", "loader"], settings + output + ["--kind", "wasm"]):
+                    self.assertEqual(cli.main(args + extra), 1)
+                page.write_bytes(b"\xff")
+                self.assertEqual(cli.main(args + settings + output), 1)
+                self.assertFalse(watch.exists())
+                self.assertFalse(bundle.exists())
+            page.write_bytes(b"<p/>")
+            self.assertEqual(cli.main(args), 0)
+            plain = watch.read_bytes()
+            self.assertFalse(bundle.exists())
+            watch.unlink()
+            self.assertEqual(cli.main(args + settings + output), 0)
+            self.assertEqual(watch.read_bytes(), plain)
+            self.assertEqual(bundle.read_bytes(), plain + b"<p/>\x04\0\0\0FMC1")
 
     def test_cli_error_exit(self):
         with tempfile.TemporaryDirectory() as d:

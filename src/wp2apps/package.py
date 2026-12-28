@@ -206,6 +206,20 @@ def pack(image: bytes, *, name: str, version: int, entry: int = 0, kind: int = K
     return HEADER.pack(*fields) + image + table + (widget_trailer(widget_icons) if widget_icons else b"")
 
 
+SETTINGS_MAX = 256 * 1024
+
+
+def settings_bundle(data: bytes, html: bytes) -> bytes:
+    """The complete watch package followed by the companion's settings page and footer."""
+    if not 1 <= len(html) <= SETTINGS_MAX:
+        raise ValueError(f"settings HTML must be 1..{SETTINGS_MAX} bytes")
+    try:
+        html.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("settings HTML is not valid UTF-8") from error
+    return data + html + struct.pack("<I4s", len(html), b"FMC1")
+
+
 def parse(data: bytes) -> Package:
     if len(data) < HEADER_SIZE:
         raise ValueError("package is shorter than its header")

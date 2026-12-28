@@ -18,6 +18,10 @@ from . import blegatt, build, channel, firmware, h4, icon, install, link, packag
 
 
 def cmd_pack(args):
+    if bool(args.settings) != bool(args.bundle_output):
+        raise ValueError("use --settings and --bundle-output together")
+    if args.settings and args.kind != "app":
+        raise ValueError("only a native app can bundle settings")
     image = args.image.read_bytes()
     if args.kind == "wasm":
         with args.output.open("xb") as out:
@@ -34,8 +38,18 @@ def cmd_pack(args):
     data = package.pack(image, name=args.name, version=args.version, kind=kind, entry=entry,
                         relocs=package.relocations(elf), abi_minor=package.abi_minor(image, elf), widget_icons=icons,
                         model=args.model)
+    if args.settings:
+        if args.bundle_output.resolve() == args.output.resolve():
+            raise ValueError("--bundle-output must differ from --output")
+        if args.bundle_output.exists():
+            raise FileExistsError(f"{args.bundle_output} already exists")
+        with args.settings.open("rb") as page:
+            bundle = package.settings_bundle(data, page.read(package.SETTINGS_MAX + 1))
     with args.output.open("xb") as out:
         out.write(data)
+    if args.settings:
+        with args.bundle_output.open("xb") as out:
+            out.write(bundle)
 
 
 def cmd_info(args):
@@ -449,6 +463,9 @@ def parser():
                       help="the watch a loader is built for (header byte 0x38); apps run on every model")
     pack.add_argument("--widget-icons", type=Path, metavar="DIR",
                       help="40x40 RGBA PNGs, file name order = icon index (docs/app-icons.md)")
+    pack.add_argument("--settings", type=Path, metavar="HTML", help="UTF-8 settings page for --bundle-output")
+    pack.add_argument("--bundle-output", type=Path, metavar="FILE",
+                      help="Also write a companion sideload bundle with --settings (native apps only)")
     pack.set_defaults(handler=cmd_pack)
     info = commands.add_parser("info", help="Validate a package and print its header")
     info.add_argument("package", type=Path)
