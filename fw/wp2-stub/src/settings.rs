@@ -5,6 +5,7 @@
 //! at +0xC) at `wp2_settings_layout` (docs/recon.md "Settings: Double press").
 
 use core::mem::{offset_of, transmute};
+use crate::applist::{freed, image_block, ImgDsc};
 use wp2_core::fs;
 use wp2_core::hidden::{count_text, MOST};
 use wp2_core::layout::{stub_ram, StubRam, DOUBLE_PATH, LAUNCH_HIDDEN, LAUNCH_PICK, STUB_RAM};
@@ -14,6 +15,7 @@ const VIMG_CREATE: usize = 0x1005_A015;
 const VIMG_SET_SRC: usize = 0x1005_A02D;
 const OBJ_ADD_FLAG: usize = 0x1012_8D39;
 const OBJ_ADD_EVENT_CB: usize = 0x1012_5A95;
+const OBJ_GET_CHILD: usize = 0x1012_C3DD;
 const OBJ_ALIGN_TO: usize = 0x1012_A87D;
 const EVENT_GET_USER_DATA: usize = 0x101C_4CA7;
 // (row, icon, title, subtitle, view data): the stock row's icon, title and subtitle labels (0x101B429E)
@@ -34,6 +36,8 @@ const APP_VIEW: usize = 1;
 const WORKOUT: usize = 8;
 const CLICKABLE: u32 = 2;
 const CLICKED: u32 = 7;
+const DELETE: u32 = 33;
+const ICON_SIDE: usize = 40;
 const OUT_BOTTOM_LEFT: u32 = 0xD;
 const GAP: i32 = 8;
 
@@ -83,21 +87,22 @@ macro_rules! stock {
 }
 
 pub extern "C" fn wp2_settings_layout(view: *mut u8) -> i32 {
-    layout(view, false, false)
+    layout::<false>(view, false)
 }
 
 /// `wp2_settings_layout` with "Hidden apps" below "Double press" (stub 43), for a firmware whose list hides stock rows
 /// (applist.rs `app_rows`)
 pub extern "C" fn wp2_settings_layout_hidden(view: *mut u8) -> i32 {
-    layout(view, true, false)
+    layout::<false>(view, true)
 }
 
 /// ... and with "Activity" between them (stub 50), for a firmware with our Activity (activity.rs)
 pub extern "C" fn wp2_settings_layout_activity(view: *mut u8) -> i32 {
-    layout(view, true, true)
+    layout::<true>(view, true)
 }
 
-fn layout(view: *mut u8, hidden: bool, activity: bool) -> i32 {
+/// `EMBER`: with "Activity" and our own icons (accent.rs `row_icon`), which only its image has.
+fn layout<const EMBER: bool>(view: *mut u8, hidden: bool) -> i32 {
     let rc = stock!(STOCK_LAYOUT, fn(*mut u8) -> i32)(view);
     let data = unsafe { *(view.add(0x14) as *const *mut u8) };
     if rc != 0 || data.is_null() {
@@ -106,12 +111,17 @@ fn layout(view: *mut u8, hidden: bool, activity: bool) -> i32 {
     read_name();
     let last = unsafe { *(data.add(ROWS + 4 * (COUNT - 1)) as *const *mut u8) };
     let mut row = add_row(data, last, 0, &TITLE, &SUBTITLE, clicked, LAUNCH_PICK);
-    if activity {
+    if EMBER {
+        own_icon(row, 0);
         row = add_row(data, row, WORKOUT, &ACTIVITY_TITLE, &ACTIVITY_SUBTITLE, activity_clicked, 0);
+        own_icon(row, 1);
     }
     if hidden {
         let n = wp2_core::hidden::read().count_ones() as usize;
-        add_row(data, row, APP_VIEW, &HIDDEN_TITLE, &HIDDEN_COUNT[n.min(MOST)], clicked, LAUNCH_HIDDEN);
+        let row = add_row(data, row, APP_VIEW, &HIDDEN_TITLE, &HIDDEN_COUNT[n.min(MOST)], clicked, LAUNCH_HIDDEN);
+        if EMBER {
+            own_icon(row, 2);
+        }
     }
     rc
 }
@@ -135,6 +145,17 @@ fn add_row(data: *mut u8, prev: *mut u8, icon: usize, title: &'static TextRec, s
     stock!(ROW_FILL, fn(*mut u8, *const u8, *const TextRec, *const TextRec, *mut u8) -> ())(
         row, unsafe { data.add(ICON + 12 * icon) }, title, subtitle, data);
     row
+}
+
+/// Our icon `i` in place of the stock's in `row`; without memory for it that one stays.
+fn own_icon(row: *mut u8, i: usize) {
+    let img = if row.is_null() { row } else { stock!(OBJ_GET_CHILD, fn(*mut u8, i32) -> *mut u8)(row, 0) };
+    if img.is_null() {
+        return;
+    }
+    let Some((block, dsc)) = image_block(ICON_SIDE, |px| { crate::accent::row_icon(px, i); true }) else { return };
+    stock!(OBJ_ADD_EVENT_CB, fn(*mut u8, extern "C" fn(*mut u8), u32, *mut u8) -> *mut u8)(img, freed, DELETE, block);
+    stock!(VIMG_SET_SRC, fn(*mut u8, *const ImgDsc) -> ())(img, dsc);
 }
 
 /// StubRam.pick_name: the picked app's name from DOUBLE_PATH (after its slot byte), "Off" without one.

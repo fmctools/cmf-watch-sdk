@@ -497,7 +497,7 @@ fn shape(d: i32) -> Option<(i32, u32, u32)> {
     }
 }
 
-extern "C" fn freed(e: *mut u8) {
+pub(crate) extern "C" fn freed(e: *mut u8) {
     let block = stock!(EVENT_GET_USER_DATA, fn(*mut u8) -> *mut u8)(e);
     unsafe { heap::free(RES, block) };
 }

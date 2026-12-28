@@ -110,7 +110,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 49 = Ember: the activity rings in the Apple Watch's colors (accent.rs, RINGS in src/wp2apps/firmware.py); no new hook
 // 50 = Ember on the Watch Pro 2: the Watch 3 Pro's Activity rings in place of the stock screen (activity.rs, header
 //      version 25)
-pub const STUB_VERSION: u32 = 50;
+// 51 = Ember on the Watch Pro 2: the icons of the app list and Settings after figOS's (fw/icons, accent.rs); no new hook
+pub const STUB_VERSION: u32 = 51;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

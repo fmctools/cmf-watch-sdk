@@ -10,6 +10,9 @@ use wp2_core::layout::{ACTIVITY_ACCENT, ACTIVITY_PATH, ACTIVITY_SETTINGS};
 
 use crate::stock::*;
 
+#[path = "icons/tables.rs"]
+mod icons;
+
 /// The four hooks and the face colors, in the order src/wp2apps/firmware.py reads them.
 #[repr(C)]
 pub struct Hooks {
@@ -81,6 +84,18 @@ extern "C" fn series(chart: *mut u8, color: u32, axis: u32) -> *mut u8 {
     add(chart, ours(color), axis)
 }
 
+/// Icon `i` of fw/icons.
+fn baked(i: usize) -> &'static [u8] {
+    let at = |i: usize| usize::from(icons::ENDS[i]);
+    &icons::DATA[if i == 0 { 0 } else { at(i - 1) }..at(i)]
+}
+
+/// The icon of our row `i` in Settings: they come after the stock's.
+#[allow(dead_code)] // (the Watch 3 Pro has no such rows)
+pub fn row_icon(px: &mut [u8], i: usize) {
+    accent::stencil(px, GLYPH, baked(ICONS.len() + i));
+}
+
 /// The decoder is done with a picture of `size` bytes and writes the cache back; its lock is held.
 extern "C" fn picture(pixels: *mut u8, size: u32) {
     let mut node = unsafe { *(PICTURES as *const *const u32) };
@@ -90,6 +105,8 @@ extern "C" fn picture(pixels: *mut u8, size: u32) {
             let px = unsafe { core::slice::from_raw_parts_mut(pixels, size as usize) };
             if let Some(i) = RING_ICONS.iter().position(|&n| n == word(1)).filter(|_| !rings_in_accent()) {
                 accent::recolor(px, word(6) as usize, accent::RINGS[i % 3]);
+            } else if let Some(i) = ICONS.iter().position(|&n| n == word(1)).filter(|_| word(6) == 3) {
+                if i < APPS { accent::paint(px, baked(i)) } else { accent::stencil(px, GLYPH, baked(i)) }
             } else if ON.contains(&word(1)) && word(6) == 3 {
                 accent::tint(px, system().0);
             } else {
