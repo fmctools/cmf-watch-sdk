@@ -207,6 +207,7 @@ def pack(image: bytes, *, name: str, version: int, entry: int = 0, kind: int = K
 
 
 SETTINGS_MAX = 256 * 1024
+SETTINGS_MAGIC = b"FMC1"
 
 
 def settings_bundle(data: bytes, html: bytes) -> bytes:
@@ -217,7 +218,7 @@ def settings_bundle(data: bytes, html: bytes) -> bytes:
         html.decode("utf-8")
     except UnicodeDecodeError as error:
         raise ValueError("settings HTML is not valid UTF-8") from error
-    return data + html + struct.pack("<I4s", len(html), b"FMC1")
+    return data + html + struct.pack("<I", len(html)) + SETTINGS_MAGIC
 
 
 def parse(data: bytes) -> Package:
@@ -237,7 +238,13 @@ def parse(data: bytes) -> Package:
     if len(data) < end or (len(data) > end and kind != KIND_APP):
         raise ValueError(f"header says {size} image bytes and {count} relocations, "
                          f"package has {len(data) - HEADER_SIZE} bytes")
-    widget_icons = parse_trailer(data[end:]) if len(data) > end else ()
+    try:
+        widget_icons = parse_trailer(data[end:]) if len(data) > end else ()
+    except ValueError as error:
+        if data.endswith(SETTINGS_MAGIC):
+            raise ValueError("open the FMC1 sideload bundle in the companion or use the plain "
+                             "package from --output with wp2apps") from error
+        raise
     body = data[HEADER_SIZE:end]
     if zlib.crc32(body) != crc:
         raise ValueError("image CRC mismatch")

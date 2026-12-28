@@ -5,6 +5,7 @@ import struct
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 import zlib
 
 from wp2apps import cli, package
@@ -52,6 +53,28 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(package.parse(bundle[:-8-size]), package.parse(watch))
         with self.assertRaises(ValueError):
             package.parse(bundle)
+
+    def test_settings_magic_in_watch_data(self):
+        for icons in ([], [bytes(4796) + b"FMC1"]):
+            watch = package.pack(b"abcdFMC1", name="a", version=1, widget_icons=icons)
+            self.assertEqual(package.parse(watch).widget_icons, tuple(icons))
+
+    def test_cli_bundle_guidance(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "with_watch") as connect:
+            path = Path(d) / "sideload.wp2app"
+            for icons in ([], [bytes(4800)]):
+                watch = package.pack(bytes(64), name="a", version=1, widget_icons=icons)
+                path.write_bytes(package.settings_bundle(watch, b"<p/>"))
+                for args in (["info", str(path)], ["install", str(path), "--hci-port", "1"]):
+                    with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                        self.assertEqual(cli.main(args), 1)
+                    self.assertIn("companion", stderr.getvalue())
+                    self.assertIn("--output", stderr.getvalue())
+                for tail in (b"<p/>", b"\xff\x01\0\0\0FMC1", b"<p/>\xff\xff\xff\xffFMC1"):
+                    path.write_bytes(watch + tail)
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        self.assertEqual(cli.main(["install", str(path), "--hci-port", "1"]), 1)
+            connect.assert_not_called()
 
     def test_settings_limits(self):
         for size in (1, 262144):

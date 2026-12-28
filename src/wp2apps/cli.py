@@ -240,6 +240,7 @@ async def with_watch(args, action, resume: bool = False):
 
 def cmd_install(args):
     data = args.package.read_bytes()
+    package.parse(data)  # Reject bundles and damaged packages before the BLE handshake.
     slot = asyncio.run(with_watch(args, lambda s: install.install(s, data, args.slot)))
     print(json.dumps({"installed": slot_name(slot)}))
 
