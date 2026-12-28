@@ -36,6 +36,7 @@ pub const OPEN_VIEW: usize = 0x1018_98BD;
 pub const ASK_ECO: u32 = 10; // 0x1006E790
 pub const LOCAL_TIME: u32 = RTC_GET_TIME;
 pub const PROP_CONNECTED: u32 = 0x0C;
+pub const PROP_12H: u32 = 0x7C; // 1 = a 12-hour clock (docs/hour-format.md)
 pub const PROP_DND: u32 = 0x1C;
 pub const PROP_ECO: u32 = 0x61;
 pub const PROP_AOD: u32 = 0x6D; // 0 off, 1 its hours, 2 while worn

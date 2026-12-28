@@ -44,6 +44,7 @@ pub const UX2SYS_SET_LEN: u32 = M.ux2sys_set_len;
 pub const ASK_ECO: u32 = 10; // 0x101CFFB0
 pub const LOCAL_TIME: u32 = 0x100B_3DE1; // seconds, minutes, hours: u8 each
 pub const PROP_CONNECTED: u32 = M.prop_phone_link;
+pub const PROP_12H: u32 = 0x82; // 1 = a 12-hour clock (docs/hour-format.md)
 pub const PROP_DND: u32 = 0x09;
 pub const PROP_ECO: u32 = 0x68;
 pub const PROP_AOD: u32 = 0x74; // 0 off, 1 its hours, 2 while worn

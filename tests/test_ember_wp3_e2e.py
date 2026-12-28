@@ -11,6 +11,7 @@ from unittest import mock, skipUnless
 from tests import test_music_e2e as media
 from tests.e2e import harness
 from tests.test_demo_e2e import save_png
+from tests.test_ember_e2e import shade_clock, starts_at
 from tests.test_wfguard_e2e import wp3_preview
 from wp2apps import firmware, paths
 
@@ -23,6 +24,7 @@ LIST_VIEW, GRID_VIEW, EDITOR_VIEW = 0x12, 0xA0, 0xDB
 STUB_RAM = 0x3871ECC0
 ACCENT_CHOICE = STUB_RAM + 0xD4D  # StubRam::accent_choice
 FACES = 0x38026CAC  # as in tests/test_ember_e2e.py
+HOUR_FORMAT, GET_CHILD = 0x3800A393, 0x101E66BB  # docs/hour-format.md; lv_obj_get_child
 DISPLAYWORKQ = 0x38017B10
 ADDRESSES = dict(OS_MUTEX_LOCK=0x101DBA7F, CURRENT_THREAD=0x3805DC1C, OPEN_VIEW=0x1019DEB1, STUB_RAM=STUB_RAM)
 
@@ -78,6 +80,7 @@ class EmberWp3Test(unittest.TestCase):
         patch = mock.patch.multiple(harness, **ADDRESSES)
         patch.start()
         self.addCleanup(patch.stop)
+        self.enterContext(starts_at(0))
         self.emu = self.enterContext(Emu(f"ember-wp3-{self._testMethodName[5:]}"))
 
     def shot(self, name):
@@ -110,6 +113,15 @@ class EmberWp3Test(unittest.TestCase):
         self.pull()
         off = self.shot("0-shade")
         self.assertGreater(min(off(361, 145)), 30, "a tile")
+        clock = {}
+        for twelve in (1, 0):  # the phone's setting, seen at the next pull
+            harness.swipe(emu, 233, 430, 233, 40, steps=4, pause=1.5)
+            emu.poke(HOUR_FORMAT, bytes([twelve]))
+            self.pull()
+            clock[twelve] = shade_clock(emu, GET_CHILD, 0x30)
+            self.shot(f"0b-{'12' if twelve else '24'}-hours")
+        self.assertRegex(clock[1], r"^12:\d\d$")
+        self.assertRegex(clock[0], r"^00:\d\d$")
         for x, y, name in ((361, 172, "dnd"), (233, 272, "aod")):
             self.tap(x, y)
             on = self.shot(name)
