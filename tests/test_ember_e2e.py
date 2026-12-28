@@ -1,9 +1,11 @@
 """Ember's quick settings (docs/recon.md "Quick settings") and Google Sans Flex in the stock UI. A swipe down on the
 face opens ours in place of the stock control centre; the tiles change the stock's own settings. Needs
 target/ember/app-wp2.bin (scripts/build-fw ember). Frames go to runs/ember/."""
+import os
 import struct
+import time
 import unittest
-from unittest import skipUnless
+from unittest import mock, skipUnless
 
 from tests.e2e import harness
 from tests.test_demo_e2e import save_png
@@ -15,6 +17,20 @@ LOADER_VIEW, FIND_PHONE_VIEW, START_TIME_VIEW, SOUND_VIEW, EDIT_VIEW = 0xF0, 0x4
 FACES = 0x3801AE50  # the face list: +5 the active entry; entries of 16 bytes from +0xC, their color at +7
 FS_FIND_MOUNT = 0x10106FA1
 USER = 0x380077F8  # user block 0: +0x28 brightness, +0xEC do not disturb all day
+HOUR_FORMAT, GET_CHILD = 0x3800781B, 0x1012C3DD  # docs/hour-format.md; lv_obj_get_child
+
+
+def starts_at(hour: int):
+    """The watch's clock reads `hour`:05 when the emulator starts: its RTC is the host's local time."""
+    now = time.gmtime()
+    east = (hour * 60 + 5 - now.tm_hour * 60 - now.tm_min + 720) % 1440 - 720
+    return mock.patch.dict(os.environ, TZ=f"TST{'-' if east >= 0 else '+'}{abs(east) // 60:02}:{abs(east) % 60:02}")
+
+
+def shade_clock(emu, get_child: int, text: int) -> str:
+    """The time the quick settings show; `text`: the label's text pointer, as lv_label_set_text has it."""
+    label = emu.call(get_child, harness.u32(emu, harness.STUB_RAM + 0xD48), 0)  # StubRam::shade
+    return emu.peek(harness.u32(emu, label + text), 6).split(b"\0")[0].decode()
 
 
 @skipUnless(harness.E2E, "set WP2_E2E=1 (needs the emulator and gdb)")
@@ -22,7 +38,7 @@ class EmberTest(unittest.TestCase):
     def test_quick_settings(self):
         OUT.mkdir(parents=True, exist_ok=True)
         nor = firmware.stage_nor(harness.stock_nor(), (paths.ROOT / "target/ember/app-wp2.bin").read_bytes())
-        with harness.Emu("ember", nor=nor) as emu:
+        with starts_at(18), harness.Emu("ember", nor=nor) as emu:
             emu.wait_uart("launcher enter", 400)
             emu.keep_awake()
 
@@ -42,6 +58,16 @@ class EmberTest(unittest.TestCase):
             emu.send("t 1 233 380", "t 0 233 420", pause=1.5)
             self.assertEqual(harness.focused(emu), CTRL_VIEW)
             shot("2-shade")
+
+            clock = {}
+            for twelve in (1, 0):  # the phone's setting, seen at the next pull
+                harness.swipe(emu, 233, 430, 233, 40, steps=4, pause=1.5)
+                emu.poke(HOUR_FORMAT, bytes([twelve]))
+                pull()
+                clock[twelve] = shade_clock(emu, GET_CHILD, 0x2C)
+                shot(f"2b-{'12' if twelve else '24'}-hours")
+            self.assertRegex(clock[1], r"^6:\d\d$")
+            self.assertRegex(clock[0], r"^18:\d\d$")
 
             level = harness.u32(emu, USER + 0x28)
             tap(105, 172)
