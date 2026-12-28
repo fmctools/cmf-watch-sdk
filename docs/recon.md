@@ -636,6 +636,7 @@ Ghidra (`scripts/recon/decomp`) and capstone on the functions below, the ux2sys 
 table; emulator probe `scripts/recon/hr_probe.py` (frames in `runs/hr/`, not tracked). The emulator has no PPG
 model, so every reading here is a synthetic value written with gdb. API built on this: `docs/abi-1.4.md`, "Heart
 rate". Heart-rate values are personal data: never log, commit or report a real one.
+Background periods, day records, stress, SpO2, sleep and activity: `docs/recon-health.md`.
 
 | Item | Value | Confidence |
 |---|---|---|
