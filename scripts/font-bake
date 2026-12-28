@@ -40,6 +40,98 @@ BIG_ICONS = ["SKIP_PREVIOUS", "PLAY", "PAUSE", "SKIP_NEXT"]  # U+E200.., 64 px
 RING_ICONS = ["FIRE", "DUMBBELL", "STAND", "STEPS"]  # U+E300.., 28 px
 SUB = 8  # samples a pixel, each way
 
+# The quick settings' battery levels (Material Symbols, filled, Apache-2.0; fig_icons.h has only BATTERY and
+# BOLT): the outline with 0..3 bars or full, the bolt inside for charging, the exclamation at critical. Their
+# paths are in the symbols' 960 box (viewBox 0 -960 960 960); svg_contours flattens them to 1/64 px of 24.
+BATTERY_ICONS = {
+    "BATTERY_0_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-80h240v-560H360v560Z",
+    "BATTERY_1_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-160h240v-480H360v480Z",
+    "BATTERY_2_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-240h240v-400H360v400Z",
+    "BATTERY_3_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-320h240v-320H360v320Z",
+    "BATTERY_FULL": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Z",
+    "BATTERY_CHARGING": "M660-80v-120H560l140-200v120h100L660-80Zm-340 0q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v280q-100 1-170 70.5T440-240q0 46 16 87t45 73H320Z",
+    "BATTERY_ALERT": "M440-400h80v-240h-80v240Zm40 160q17 0 28.5-11.5T520-280q0-17-11.5-28.5T480-320q-17 0-28.5 11.5T440-280q0 17 11.5 28.5T480-240ZM320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Z",
+}
+SMALL_ICONS += list(BATTERY_ICONS)  # U+E103..U+E109, after MUSIC_NOTE
+
+
+def svg_contours(d: str, steps: int = 24) -> list[list[tuple[int, int]]]:
+    """A Material Symbols path (MmLlHhVvQqTtCcZz, 960 box) to contours in 1/64 px of 24, curves flattened."""
+    toks, i, out, pts, cur, start, prev = re.findall(r"[MmLlHhVvQqTtCcZz]|-?\d*\.?\d+", d), 0, [], None, (0.0, 0.0), None, None
+    cmd = None
+
+    def num() -> float:
+        nonlocal i
+        v = float(toks[i])
+        i += 1
+        return v
+
+    def quad(p0, p1, p2):
+        for s in range(1, steps + 1):
+            t = s / steps
+            pts.append(((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t * t * p2[0],
+                        (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t * t * p2[1]))
+
+    def cubic(p0, p1, p2, p3):
+        for s in range(1, steps + 1):
+            t = s / steps
+            pts.append(((1 - t) ** 3 * p0[0] + 3 * (1 - t) ** 2 * t * p1[0] + 3 * (1 - t) * t * t * p2[0] + t ** 3 * p3[0],
+                        (1 - t) ** 3 * p0[1] + 3 * (1 - t) ** 2 * t * p1[1] + 3 * (1 - t) * t * t * p2[1] + t ** 3 * p3[1]))
+
+    while i < len(toks):
+        if toks[i].isalpha():
+            cmd = toks[i]
+            i += 1
+            if cmd in "Zz":
+                if pts:
+                    out.append(pts)
+                pts, cur, start, prev = None, start, start, None
+                continue
+            if cmd in "Mm":
+                x, y = num(), num()
+                cur = (x, y) if cmd == "M" else (cur[0] + x, cur[1] + y)
+                start, pts, prev = cur, [cur], None
+                cmd = "L" if cmd == "M" else "l"
+                continue
+        rel, c = cmd.islower(), cmd.upper()
+        if c == "L":
+            x, y = num(), num()
+            cur = (x, y) if not rel else (cur[0] + x, cur[1] + y)
+            pts.append(cur)
+            prev = None
+        elif c == "H":
+            x = num()
+            cur = (x if not rel else cur[0] + x, cur[1])
+            pts.append(cur)
+            prev = None
+        elif c == "V":
+            y = num()
+            cur = (cur[0], y if not rel else cur[1] + y)
+            pts.append(cur)
+            prev = None
+        elif c == "Q":
+            x1, y1, x, y = num(), num(), num(), num()
+            q = (x1, y1) if not rel else (cur[0] + x1, cur[1] + y1)
+            end = (x, y) if not rel else (cur[0] + x, cur[1] + y)
+            quad(cur, q, end)
+            prev, cur = q, end
+        elif c == "T":
+            x, y = num(), num()
+            end = (x, y) if not rel else (cur[0] + x, cur[1] + y)
+            q = (2 * cur[0] - prev[0], 2 * cur[1] - prev[1]) if prev else cur
+            quad(cur, q, end)
+            prev, cur = q, end
+        elif c == "C":
+            x1, y1, x2, y2, x, y = num(), num(), num(), num(), num(), num()
+            at = (lambda a, b: a if not rel else b + a)
+            cubic(cur, (at(x1, cur[0]), at(y1, cur[1])), (at(x2, cur[0]), at(y2, cur[1])), (at(x, cur[0]), at(y, cur[1])))
+            cur = pts[-1]
+            prev = None
+    if pts:
+        out.append(pts)
+    # the 960 box is 24 px: x/40 across, (y+960)/40 down from the top; in 1/64 px on both
+    return [[(round(x * 64 / 40), round((y + 960) * 64 / 40)) for x, y in contour] for contour in out]
+
 
 def pack(rows: list[list[int]]) -> bytes:
     """8-bit coverage to 4 bits, no padding between rows (LVGL)."""
@@ -118,9 +210,13 @@ def icons(names: list[str], size: int) -> tuple[bytes, list]:
 
     data, glyphs = b"", []
     for name in names:
-        p, s = array(f"FIG_ICON_{name}_P"), array(f"FIG_ICON_{name}_S")
-        pts = list(zip(p[::2], p[1::2]))
-        rows = icon([pts[a:b] for a, b in zip(s, s[1:])], size)
+        if name in BATTERY_ICONS:
+            contours = svg_contours(BATTERY_ICONS[name])
+        else:
+            p, s = array(f"FIG_ICON_{name}_P"), array(f"FIG_ICON_{name}_S")
+            pts = list(zip(p[::2], p[1::2]))
+            contours = [pts[a:b] for a, b in zip(s, s[1:])]
+        rows = icon(contours, size)
         glyphs.append((len(data), size * 16, size, size, 0, 0))
         data += pack(rows)
     return data, glyphs

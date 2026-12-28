@@ -317,7 +317,19 @@ fn states(root: Obj) {
     let (percent, charging) = ((battery as u8).min(100), battery >> 8 & 0xFF != 0);
     let pill = child(root, BATTERY);
     set_state(pill, CHECKED, prop(PROP_ECO) != 0);
-    set_text(child(pill, 0), if charging { "\u{E101}\0" } else { "\u{E100}\0" }.as_bytes());
+    // ICONS36 past MUSIC_NOTE (scripts/font-bake): the battery levels 0..3 bars and full, charging, alert
+    let glyph = if charging {
+        '\u{E108}'
+    } else if percent <= 10 {
+        '\u{E109}'
+    } else {
+        char::from_u32(0xE103 + ((percent - 1) / 20) as u32).unwrap_or('\u{E100}')
+    };
+    let mut icon = [0u8; 4];
+    let icon = glyph.encode_utf8(&mut icon).as_bytes();
+    let mut text_icon = [0u8; 4];
+    text_icon[..icon.len()].copy_from_slice(icon);
+    set_text(child(pill, 0), &text_icon[..=icon.len()]);
     let d = digits(percent);
     let text = [b'1', d[0], d[1], b'%', 0];
     set_text(child(pill, 1), &text[if percent == 100 { 0 } else if percent > 9 { 1 } else { 2 }..]);
