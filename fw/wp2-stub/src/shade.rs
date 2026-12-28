@@ -286,8 +286,11 @@ fn refresh(root: Obj) {
     states(root);
     let mut t = [0u8; 16];
     stock!(LOCAL_TIME, fn(*mut u8))(t.as_mut_ptr());
-    let (h, m) = (digits(t[2]), digits(t[1]));
-    set_text(child(root, TIME), &[h[0], h[1], b':', m[0], m[1], 0]);
+    // the watch's 12-hour setting: 6:05, as the loader's status bar
+    let twelve = prop(PROP_12H) == 1;
+    let hour = if twelve { (t[2] + 11) % 12 + 1 } else { t[2] };
+    let (h, m) = (digits(hour), digits(t[1]));
+    set_text(child(root, TIME), &[h[0], h[1], b':', m[0], m[1], 0][(twelve && hour < 10) as usize..]);
     set_text(child(root, LINE), if prop(PROP_CONNECTED) & 0xFF != 0 { b"Phone connected\0" } else { b"Phone not connected\0" });
 }
 

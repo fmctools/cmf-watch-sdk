@@ -13,6 +13,7 @@ fn use_twelve_hours(api: &Api) -> bool {
 The result affects display only. Keep using raw hours (0–23) for calculations and protocol messages.
 The WP2 status bar follows the same preference on its existing half-second refresh. It shows 6:05 or
 18:05 and keeps 12-hour formatting if the preference is unavailable. WP3 has no loader status bar.
+Ember's quick settings (`fw/wp2-stub/src/shade.rs`, both watches) read it each time they are pulled down.
 
 The [face-clock](../sdk/examples/face-clock/src/main.rs) and [API demo](../sdk/examples/api-demo/src/main.rs)
 examples check on redraw. They include AM/PM in 12-hour mode and keep their original 24-hour display on
