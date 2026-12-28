@@ -1,7 +1,7 @@
 //! Ember's own Activity screen on the Watch Pro 2 (header version 25, `activity`), after the Watch 3 Pro's: the proc of
 //! view 0x79 in place of the stock presenter (docs/recon.md "Activity screen"). Three rings, calories, exercise and
 //! stand, with today's steps below; or, by "Activity" in the stock Settings (activity_menu.rs), three arcs and the stand
-//! hours in twelve segments, with their numbers, after the Watch 3 Pro's old card 0x108 (whose segments are the steps).
+//! hours in segments, with their numbers, after the Watch 3 Pro's old card 0x108 (whose segments are the steps).
 //! The pages with the graphs next to it stay the stock's.
 
 use core::ffi::c_void;
@@ -9,7 +9,9 @@ use core::mem::transmute;
 use wp2_core::accent::RINGS;
 use wp2_core::cards::{FOCUS, PRELOAD};
 use wp2_core::layout::{ACTIVITY_ARCS, ACTIVITY_SETTINGS};
-use wp2_core::rings::{grouped, share, stadium, turn};
+use wp2_core::rings::{
+    grouped, segment_end, segments, segments_percent, share, stadium, turn, SEGMENTS_LEN, SEGMENT_GAP,
+};
 
 use crate::accent::{ring, rings_in_accent};
 use crate::card::Ctx;
@@ -17,6 +19,7 @@ use crate::font::{Font, ICONS28, TEXT24, TEXT28, TEXT32};
 use crate::shade::*;
 use crate::stock::*;
 
+const OBJ_GET_CHILD_CNT: u32 = 0x1012_C4AD;
 const LV_STYLE_PAD_LEFT: u32 = 0x12;
 const LV_STYLE_BORDER_WIDTH: u32 = 0x32;
 const LV_STYLE_ARC_WIDTH: u32 = 0x50;
@@ -52,12 +55,8 @@ static ARCS: [Arc; 3] = [
     ((152, 314), 60, (163, 267), b"Mins\0"),
     ((312, 314), 345, (295, 267), b"Steps\0"),
 ];
-/// Stand, top right: twelve segments, an hour each with the usual goal, that light up whole, with a bright rim.
-const SEGMENTS: u32 = 12;
+/// Stand, top right: a segment for each hour of the goal, that light up whole, with a bright rim.
 const SEGMENT_FROM: u32 = 226;
-const SEGMENT_STEP: u32 = 15;
-const SEGMENT_GAP: u32 = 2;
-const SEGMENTS_LEN: u32 = SEGMENTS * SEGMENT_STEP - SEGMENT_GAP;
 const SEGMENT_WIDTH: u32 = 42;
 const RIM_WIDTH: u32 = 13;
 const LIT_OPA: u32 = 140;
@@ -66,7 +65,7 @@ const LIT_OPA: u32 = 140;
 const PARTS: i32 = 6;
 const STEPS: i32 = 3 * PARTS + 4;
 // the arcs': ARC_PARTS each (the track's round end, the arc, the round ends of what is done, the number, the unit), then
-// the stand's: segments, rim, number
+// the stand's: segments, rim, number, unit, and the gaps, one less than segments
 const ARC_PARTS: i32 = 6;
 const SEGMENTS_AT: i32 = ARC_PARTS * ARCS.len() as i32;
 
@@ -169,9 +168,10 @@ fn arcs(scr: Obj) -> Obj {
     }
     text(arcs, &TEXT32, b"0\0", (295, 143), color);
     text(arcs, &TEXT24, b"Times\0", (295, 187), GREY);
-    for i in 1..SEGMENTS {
+    let count = segments(today()[2].1);
+    for i in 1..count {
         // without a value its indicator has the constructor's angles
-        let gap = piece(SEGMENT_WIDTH + 2, SEGMENT_FROM + SEGMENT_STEP * i - SEGMENT_GAP, SEGMENT_GAP, BLACK);
+        let gap = piece(SEGMENT_WIDTH + 2, SEGMENT_FROM + segment_end(i, count) - SEGMENT_GAP, SEGMENT_GAP, BLACK);
         style(gap, LV_STYLE_ARC_OPA, 0, INDICATOR);
     }
     arcs
@@ -212,9 +212,10 @@ fn refresh() {
             end_at(child(look, i + 3), mid, ARC_R, start as i32 + ARC_LEN as i32 * percent / 100);
             set_text(child(look, i + 4), &grouped(now));
         }
-        // the whole percent that ends in the gap after the last lit segment; there is one for each (2 degrees of 178)
+        // as many segments as were laid out: a goal changed since then waits for the next time
+        let count = stock!(OBJ_GET_CHILD_CNT, fn(Obj) -> u32)(look) - (SEGMENTS_AT as u32 + 3);
         let (now, goal) = today[2];
-        let lit = share(now, goal, SEGMENTS) * SEGMENT_STEP as i32 * 100 / SEGMENTS_LEN as i32;
+        let lit = segments_percent(share(now, goal, count) as u32, count);
         set(SEGMENTS_AT, lit);
         set(SEGMENTS_AT + 1, lit);
         set_text(child(look, SEGMENTS_AT + 2), &grouped(now));

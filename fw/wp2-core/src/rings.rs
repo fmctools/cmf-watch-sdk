@@ -9,6 +9,25 @@ pub fn share(now: u32, goal: u32, whole: u32) -> i32 {
     (part as i32).max((now > 0) as i32)
 }
 
+/// The segments of an arc, one for each hour of the stand goal: 2 degrees of a gap between them, SEGMENTS_LEN in all.
+pub const SEGMENTS_LEN: u32 = 178;
+pub const SEGMENT_GAP: u32 = 2;
+
+/// How many of them for `goal`: 12, the usual one, without a goal, and no more than are still wide enough to see.
+pub fn segments(goal: u32) -> u32 {
+    if goal == 0 { 12 } else { goal.min(24) }
+}
+
+/// Where the gap after segment `i` (from 1) of `count` ends, in degrees.
+pub fn segment_end(i: u32, count: u32) -> u32 {
+    (SEGMENTS_LEN + SEGMENT_GAP) * i / count
+}
+
+/// The whole percent of the arc that lights `lit` segments of `count`: it ends in the gap after them.
+pub fn segments_percent(lit: u32, count: u32) -> i32 {
+    (segment_end(lit, count) * 100 / SEGMENTS_LEN).min(100) as i32
+}
+
 /// How far a stadium (straight sides of `line`, ends of radius `r`) is filled at `part` of 1000, clockwise from the
 /// middle of its top: px of the top, degrees of the right end, px of the bottom, degrees of the left end, px of the top.
 pub fn stadium(part: i32, line: i32, r: i32) -> [i32; 5] {
@@ -60,6 +79,18 @@ mod tests {
         assert_eq!([share(0, 400, 1000), share(300, 400, 1000), share(400, 400, 100), share(900, 400, 100)], [0, 750, 100, 100]);
         assert_eq!([share(1, 100_000, 1000), share(5, 0, 1000), share(0, 0, 1000)], [1, 1, 0]);
         assert_eq!(share(u32::MAX - 1, u32::MAX, 1000), 999);
+    }
+
+    #[test]
+    fn segments_light_up_whole() {
+        assert_eq!([segments(0), segments(1), segments(8), segments(255)], [12, 1, 8, 24]);
+        for count in 1..=24 {
+            assert_eq!(segments_percent(0, count), 0);
+            for lit in 1..=count {
+                let (end, gap) = (segments_percent(lit, count) as u32 * SEGMENTS_LEN / 100, segment_end(lit, count));
+                assert!((gap - SEGMENT_GAP..=gap).contains(&end), "{lit} of {count}: {end}, the gap ends at {gap}");
+            }
+        }
     }
 
     #[test]

@@ -42,12 +42,12 @@ class ActivityTest(unittest.TestCase):
         emu.sleep(2)
         self.assertEqual(harness.focused(emu), VIEW)
 
-    def today(self, emu, kcal, minutes, stand, steps):
+    def today(self, emu, kcal, minutes, stand, steps, stand_goal=12):
         for at, v in ((KCAL, kcal), (TOTALS + 0x198, minutes), (STEPS, steps), (GOALS, 10000),
                       (GOALS + 8, 400), (GOALS + 0xC, 30)):
             emu.poke(at, struct.pack("<I", v))
         emu.poke(TOTALS + 0x1B0, bytes([stand]))
-        emu.poke(GOALS + 0x18, bytes([12]))
+        emu.poke(GOALS + 0x18, bytes([stand_goal]))
 
     def color(self, got, want, where):
         """The same hue: how bright the panel is, is the emulator's matter."""
@@ -121,6 +121,12 @@ class ActivityTest(unittest.TestCase):
                 self.today(emu, 1400, 30, hours, 12345)
                 self.repaint(emu)
                 self.assertEqual(segments(self.shot(emu, name)), [i < hours for i in range(12)], name)
+            self.today(emu, 300, 15, 5, 6543, stand_goal=8)  # laid out anew: a segment for each hour
+            emu.send("c 1", "c 0", pause=1.5)
+            self.open(emu)
+            px = self.shot(emu, "5-goal-of-8")
+            self.assertEqual([on(px, 152, 105, 226 + 22.5 * i + 10) for i in range(8)], [True] * 5 + [False] * 3)
+            self.assertFalse(any(on(px, 152, 105, 226 + 180 * i // 8 - 1) for i in range(1, 8)), "the gaps")
             emu.send("c 1", "c 0", pause=1.5)
             self.assertEqual(self.settings(emu, VIEW_Y, "s2"), b"\x00")
             self.open(emu)
