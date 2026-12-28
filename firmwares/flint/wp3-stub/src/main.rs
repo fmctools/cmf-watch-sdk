@@ -1,8 +1,9 @@
 #![no_std]
 #![no_main]
-//! Flint on the Watch 3 Pro: Ember's shell (firmwares/ember/wp3-stub) with Phone Call restored; Exercise stays
-//! deleted here. The FMC stub's hooks (firmwares/fmc/wp3-stub) and, from the same sources as on the Watch Pro 2,
-//! the quick settings, scroll bar, page dots, accent, text fonts and slot frame. stock.rs has what differs.
+//! Flint on the Watch 3 Pro: the latest Ember shell (firmwares/ember/wp3-stub) with Phone Call restored;
+//! Exercise stays deleted here. The FMC stub's hooks (firmwares/fmc/wp3-stub) and, from the same sources as
+//! on the Watch Pro 2, the quick settings, player, scroll bar, page dots, accent, text fonts and slot frame.
+//! stock.rs has what differs.
 
 use core::ffi::c_void;
 use core::mem::transmute;
@@ -17,6 +18,8 @@ mod dots;
 mod font;
 #[path = "../../../../fw/wp2-stub/src/frame.rs"]
 mod frame;
+#[path = "../../../../fw/wp2-stub/src/music.rs"]
+mod music;
 #[path = "../../../../fw/wp2-stub/src/scrollbar.rs"]
 mod scrollbar;
 #[path = "../../../../fw/wp2-stub/src/shade.rs"]
@@ -24,10 +27,9 @@ mod shade;
 mod stock;
 
 /// The stock apps that stay in the list, a bit per entry of its table (docs/firmwares.md "Flint"): 3 Heart Rate, 4 Blood
-/// Oxygen, 5 Active Score, 6 Activity, 7 Sleep, 8 Stress, 12 Recorder, 15 Phone Call, 16 Music, 22 Timers, 23 Alarms,
-/// 27 Find My Phone, 28 Settings. An app has no alarm and no microphone on this model, so nothing could take the place
-/// of 12, 22 and 23.
-const KEEP: u32 = 0x1F8 | 1 << 12 | 1 << 15 | 1 << 16 | 3 << 22 | 3 << 27;
+/// Oxygen, 5 Active Score, 6 Activity, 7 Sleep, 8 Stress, 12 Recorder, 15 Phone Call, 16 Music, 21 Stopwatch, 22 Timers,
+/// 23 Alarms, 27 Find My Phone, 28 Settings. An app has no files on this model, so nothing could take the place of 12.
+const KEEP: u32 = 0x1F8 | 1 << 12 | 3 << 15 | 7 << 21 | 3 << 27;
 
 /// In the order src/wp2apps/firmware.py reads them (WP3_STUB_HEADER_EMBER).
 #[repr(C)]
@@ -47,13 +49,15 @@ struct Ember {
     slot_frame: extern "C" fn(*mut u8, *const u8),
     scroll_bar: &'static scrollbar::Hooks,
     accent: &'static accent::Hooks,
+    /// the proc of views 0x90 and 0x10A (the music card) in place of the stock music screen's presenter (header version 0x11)
+    music: extern "C" fn(u32, u32, *mut c_void) -> i32,
 }
 unsafe impl Sync for Ember {}
 
 #[used]
 #[unsafe(link_section = ".header")]
 static HEADER: Ember = Ember {
-    header: Header { version: 0x10, applist_list: list, applist_grid: grid, view_proc: loader_view, ..fmc_wp3_stub::HEADER },
+    header: Header { version: 0x11, applist_list: list, applist_grid: grid, view_proc: loader_view, ..fmc_wp3_stub::HEADER },
     shade: view_1,
     post: dots::wp2_post,
     scroll,
@@ -63,6 +67,7 @@ static HEADER: Ember = Ember {
     slot_frame: frame::wp2_slot_frame,
     scroll_bar: &scrollbar::HOOKS,
     accent: &accent::HOOKS,
+    music: music::wp2_music,
 };
 
 extern "C" fn list(view: *mut u8) {

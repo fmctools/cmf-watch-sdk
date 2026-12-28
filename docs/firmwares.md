@@ -224,11 +224,13 @@ settings"; e2e: tests/test_ember_e2e.py.
 
 ## Flint
 
-Ember with two stock apps back: **Phone Call** on both watches, and **Exercise + Exercise Records** on the Watch
-Pro 2 only — without Exercise's 19 `.ajs` animation videos. About shows `<version>-flint`. Everything else is
-Ember's: Cinder's deleted apps (minus those two), app rows (24 slots), back swipe, slides, page dots, quick
-settings, Google Sans fonts, accent, scroll bar, slot frame and `/NAND2:` on the Watch Pro 2. The stub crates are
-copies of Ember's (`firmwares/flint/wp{2,3}-stub`, packages `flint-wp2-stub` / `flint-wp3-stub`); the shared hooks
+The latest Ember with two stock apps back: **Phone Call** on both watches, and **Exercise + Exercise Records**
+on the Watch Pro 2 only — without Exercise's 19 `.ajs` animation videos — plus the 10 % vibration ladder on
+the Watch Pro 2. About shows `<version>-flint`. Everything else is Ember's as of main + PR #128: Cinder's
+deleted apps (minus those two), the stock Stopwatch/Timers/Alarms, hidden installed apps, the ongoing-activity
+chip, the figOS music screen and widget, app rows (24 slots), back swipe, slides, page dots, quick settings,
+Google Sans fonts, accent, scroll bar, slot frame and `/NAND2:` on the Watch Pro 2. The stub crates are copies
+of Ember's (`firmwares/flint/wp{2,3}-stub`, packages `flint-wp2-stub` / `flint-wp3-stub`); the shared hooks
 stay in `fw/wp2-stub`.
 
 What differs from Ember, by `firmware.toml` and the stubs' `KEEP`:
@@ -277,6 +279,10 @@ The vibration ladder was boot-tested in the emulator (Watch Pro 2 image, QMP-dri
 opens at 100 % (90 % above it), and the Settings row's subtitle reads `100%` for the stored Standard level.
 A physical-watch check of the ladder (each step's buzz strength, and that the choice sticks across a
 reboot) is still TODO; the WP3 build is unchanged by it and remains untested there.
+
+Rebased onto the latest Ember (main + PR #128's hidden-apps work): the WP2 image boots in the emulator with
+Exercise, Phone Call, Stopwatch/Timers/Alarms and the Haptic ladder present; the physical Watch Pro 2 check
+above predates that rebase and should be repeated before calling the rebased build hardware-verified.
 
 ## Page dots (Cinder)
 
