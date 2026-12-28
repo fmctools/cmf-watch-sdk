@@ -3,13 +3,11 @@
 ## Mission
 
 Make the CMF Watch Pro 2 run separately installable apps: a minimal stub in the stock
-`app.bin`, a loader on NAND, a Rust SDK and apps installed over BLE. Firmwares here: FMC and
-Cinder (`firmwares/`, `docs/firmwares.md`).
+`app.bin`, a loader on NAND, a Rust SDK and apps installed over BLE. Firmwares here: FMC and Ember
+(Watch Pro 2 and Watch 3 Pro) and Cinder (Watch Pro 2); see `firmwares/` and `docs/firmwares.md`.
 
-figOS is the base going forward: the stock firmware keeps only drivers, OTA and the API, its UI
-goes, and the loader targets figOS. The figOS firmware itself is built and released by the
-fmctools/figOS fork (`boards/wp2/`), not here; this repo holds the stub side, `wp2apps` and
-figOS app packaging (`docs/figos-apps.md`).
+figOS is a firmware of its own, built and released by the fmctools/figOS fork (`boards/wp2/`), not here. This repo
+holds its stub side (the `figos` feature), `wp2apps` and figOS app packaging (`docs/figos-apps.md`).
 
 Building an app → read `docs/app-guide.md` first; images → `docs/bitmap-assets.md` (baked `bitmaps/*.png`,
 `Api::pixels`, LVGL `IMAGE_SRC`, phone streaming, limits) and `docs/emulator-windows.md` for the Windows
@@ -27,7 +25,7 @@ unless the owner asks.
 
 1. No writes to a physical watch without explicit approval from the owner. Read-only BLE
    (`scan`, `info`, known read-only AT queries) is fine. Everything is proven in the emulator first.
-2. No firmware binaries, vendor resources, built apps or personal data in commits. Personal data:
+2. No firmware binaries, built apps or personal data in commits. Personal data:
    MAC address, serial number, pairing secret, authkey, session key, GPS tracks, notification
    contents. Placeholder MAC: `AA:BB:CC:DD:EE:FF`.
 3. The stock OTA sequence is preserved (INIT2 to the OTA characteristic, mandatory end ack).
