@@ -1,8 +1,8 @@
 //! Ember's own Activity screen on the Watch Pro 2 (header version 25, `activity`), after the Watch 3 Pro's: the proc of
 //! view 0x79 in place of the stock presenter (docs/recon.md "Activity screen"). Three rings, calories, exercise and
-//! stand, with today's steps below; or, by "Activity" in the stock Settings (activity_menu.rs), three arcs and the steps
-//! in ten segments, with their numbers, after the Watch 3 Pro's old card 0x108. The pages with the graphs next to it
-//! stay the stock's.
+//! stand, with today's steps below; or, by "Activity" in the stock Settings (activity_menu.rs), three arcs and the stand
+//! hours in twelve segments, with their numbers, after the Watch 3 Pro's old card 0x108 (whose segments are the steps).
+//! The pages with the graphs next to it stay the stock's.
 
 use core::ffi::c_void;
 use core::mem::transmute;
@@ -41,7 +41,7 @@ const MID_Y: i32 = 234;
 const RING_ICONS: [&[u8]; 3] = ["\u{E300}\0".as_bytes(), "\u{E301}\0".as_bytes(), "\u{E302}\0".as_bytes()];
 const STEPS_ICON: &[u8] = "\u{E303}\0".as_bytes();
 
-/// the arcs: middle, where they begin, the middle of the number, and the unit; calories, exercise, stand
+/// the arcs: middle, where they begin, the middle of the number, and the unit; calories, exercise, steps
 const ARC_SIZE: i32 = 230;
 const ARC_WIDTH: u32 = 50;
 const ARC_LEN: u32 = 135;
@@ -50,21 +50,23 @@ type Arc = ((i32, i32), u32, (i32, i32), &'static [u8]);
 static ARCS: [Arc; 3] = [
     ((152, 152), 165, (163, 143), b"Kcal\0"),
     ((152, 314), 60, (163, 267), b"Mins\0"),
-    ((312, 152), 255, (295, 143), b"Times\0"),
+    ((312, 314), 345, (295, 267), b"Steps\0"),
 ];
-/// The steps: ten segments of 16 degrees, 18 apart, that light up whole, with a bright rim.
-const SEGMENTS: u32 = 10;
-const SEGMENT_FROM: u32 = 316;
+/// Stand, top right: twelve segments, an hour each with the usual goal, that light up whole, with a bright rim.
+const SEGMENTS: u32 = 12;
+const SEGMENT_FROM: u32 = 226;
+const SEGMENT_STEP: u32 = 15;
+const SEGMENT_GAP: u32 = 2;
+const SEGMENTS_LEN: u32 = SEGMENTS * SEGMENT_STEP - SEGMENT_GAP;
 const SEGMENT_WIDTH: u32 = 42;
 const RIM_WIDTH: u32 = 13;
-const LIT: u32 = 0x5ACB;
-const RIM: u32 = 0xA534;
+const LIT_OPA: u32 = 140;
 
 // the rings' children: PARTS a ring (track, right and left arc, top and bottom line, the round end of an arc), the icons, the title, the steps
 const PARTS: i32 = 6;
 const STEPS: i32 = 3 * PARTS + 4;
 // the arcs': ARC_PARTS each (the track's round end, the arc, the round ends of what is done, the number, the unit), then
-// the steps': segments, rim, number
+// the stand's: segments, rim, number
 const ARC_PARTS: i32 = 6;
 const SEGMENTS_AT: i32 = ARC_PARTS * ARCS.len() as i32;
 
@@ -142,7 +144,7 @@ fn rings(scr: Obj) -> Obj {
 
 fn arcs(scr: Obj) -> Obj {
     let arcs = boxed(scr, 466, 466, 0, BLACK);
-    for (&((x, y), start, number, unit), color) in ARCS.iter().zip((0..3).map(|i| ring(i).into())) {
+    for (&((x, y), start, number, unit), color) in ARCS.iter().zip([ring(0).into(), ring(1).into(), ON_SURFACE]) {
         let tail = end(arcs, ARC_WIDTH as i32, TRACK);
         end_at(tail, (x, y), ARC_R, (start + ARC_LEN) as i32);
         let o = arc(arcs, ARC_SIZE, ARC_WIDTH, start, ARC_LEN, TRACK);
@@ -156,17 +158,21 @@ fn arcs(scr: Obj) -> Obj {
     }
     let piece = |width, start, len, color| {
         let o = arc(arcs, ARC_SIZE, width, start, len, color);
-        at(o, 312, 314);
+        at(o, 312, 152);
         o
     };
-    for (width, lit) in [(SEGMENT_WIDTH, LIT), (RIM_WIDTH, RIM)] {
-        style(piece(width, SEGMENT_FROM, SEGMENTS * 18 - 2, TRACK), LV_STYLE_ARC_COLOR, lit, INDICATOR);
+    let color = ring(2).into();
+    for (width, opa) in [(SEGMENT_WIDTH, LIT_OPA), (RIM_WIDTH, 255)] {
+        let o = piece(width, SEGMENT_FROM, SEGMENTS_LEN, TRACK);
+        style(o, LV_STYLE_ARC_COLOR, color, INDICATOR);
+        style(o, LV_STYLE_ARC_OPA, opa, INDICATOR);
     }
-    text(arcs, &TEXT32, b"0\0", (295, 267), ON_SURFACE);
-    text(arcs, &TEXT24, b"Steps\0", (295, 311), GREY);
+    text(arcs, &TEXT32, b"0\0", (295, 143), color);
+    text(arcs, &TEXT24, b"Times\0", (295, 187), GREY);
     for i in 1..SEGMENTS {
         // without a value its indicator has the constructor's angles
-        style(piece(SEGMENT_WIDTH + 2, SEGMENT_FROM + 18 * i - 2, 2, BLACK), LV_STYLE_ARC_OPA, 0, INDICATOR);
+        let gap = piece(SEGMENT_WIDTH + 2, SEGMENT_FROM + SEGMENT_STEP * i - SEGMENT_GAP, SEGMENT_GAP, BLACK);
+        style(gap, LV_STYLE_ARC_OPA, 0, INDICATOR);
     }
     arcs
 }
@@ -198,7 +204,7 @@ fn refresh() {
     let today = today();
     if arcs {
         let set = |i, percent| stock!(LV_ARC_SET_VALUE, fn(Obj, i32))(child(look, i), percent);
-        for (i, (now, goal)) in today.into_iter().take(3).enumerate() {
+        for (i, (now, goal)) in [today[0], today[1], today[3]].into_iter().enumerate() {
             let (mid, start, ..) = ARCS[i];
             let i = ARC_PARTS * i as i32;
             let percent = share(now, goal, 100);
@@ -206,11 +212,11 @@ fn refresh() {
             end_at(child(look, i + 3), mid, ARC_R, start as i32 + ARC_LEN as i32 * percent / 100);
             set_text(child(look, i + 4), &grouped(now));
         }
-        // a tenth of the arc ends in the gap after a segment
-        let (now, goal) = today[3];
-        let lit = share(now, goal, 1000) / 100;
-        set(SEGMENTS_AT, lit * 10);
-        set(SEGMENTS_AT + 1, lit * 10);
+        // the whole percent that ends in the gap after the last lit segment; there is one for each (2 degrees of 178)
+        let (now, goal) = today[2];
+        let lit = share(now, goal, SEGMENTS) * SEGMENT_STEP as i32 * 100 / SEGMENTS_LEN as i32;
+        set(SEGMENTS_AT, lit);
+        set(SEGMENTS_AT + 1, lit);
         set_text(child(look, SEGMENTS_AT + 2), &grouped(now));
         return;
     }
