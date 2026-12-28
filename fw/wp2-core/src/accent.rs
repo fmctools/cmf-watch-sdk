@@ -394,6 +394,24 @@ pub fn tint(px: &mut [u8], to: u16) {
     }
 }
 
+/// The activity rings' icons, calories, exercise and stand: the colors of RINGS in src/wp2apps/firmware.py, which
+/// sets the rings.
+pub const RINGS: [u16; 3] = [0xF889, 0xA7E0, 0x07FE];
+
+/// A decoded one-color icon (RGB565, with alpha if `bpp` is 3) in `to`: its brightest pixel is `to`, black stays.
+pub fn recolor(px: &mut [u8], bpp: usize, to: u16) {
+    if !(2..=3).contains(&bpp) {
+        return;
+    }
+    let light = |p: &[u8]| rgb888(u16::from_le_bytes([p[0], p[1]])).into_iter().max().unwrap_or(0);
+    let top = px.chunks_exact(bpp).map(light).max().unwrap_or(0).max(1);
+    let to = rgb888(to);
+    for p in px.chunks_exact_mut(bpp) {
+        let l = light(p);
+        p[..2].copy_from_slice(&rgb565(to.map(|c| c * l / top)).to_le_bytes());
+    }
+}
+
 /// `from` to `to` after `gone` of `time` ms, on a cubic that starts fast and lands softly.
 pub fn ease_out(from: i32, to: i32, gone: i32, time: i32) -> i32 {
     let left = 256 - gone.clamp(0, time) * 256 / time.max(1);
@@ -442,6 +460,18 @@ mod tests {
         let mut px = [0xFF, 0xFF, 9, 0x9E, 0xF7, 255, 0, 0, 255, 0xA6, 0x31, 8];
         tint(&mut px, 0x267C);
         assert_eq!(px, [0x7C, 0x26, 9, 0x7C, 0x26, 255, 0, 0, 255, 0xA6, 0x31, 8]);
+    }
+
+    #[test]
+    fn recolor_keeps_the_shape() {
+        let mut px = [0x55, 0xAD, 0, 0, 0xA6, 0x52]; // grey, black, half grey
+        recolor(&mut px, 2, RINGS[0]);
+        assert_eq!(px[..4], [0x89, 0xF8, 0, 0]);
+        let [r, g, b] = rgb888(u16::from_le_bytes([px[4], px[5]]));
+        assert!((115..135).contains(&r) && g < 20 && (30..50).contains(&b), "{r} {g} {b}");
+        let mut px = [0x23, 0xFA, 7, 0, 0, 9];
+        recolor(&mut px, 3, RINGS[2]);
+        assert_eq!(px, [0xFE, 0x07, 7, 0, 0, 9]);
     }
 
     #[test]

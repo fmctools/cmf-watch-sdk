@@ -158,5 +158,7 @@ pub const PICTURES: usize = 0x3804_37D8;
 /// what is on in a stock list, all white: the switch (two copies) and the ticked circle (three), by their place in
 /// bt_watch.res from 1
 pub const ON: [u32; 5] = [610, 1564, 336, 593, 612];
+/// the icons beside the activity rings (views 0x78, 0x79), the same way: calories, exercise, stand
+pub const RING_ICONS: [u32; 3] = [537, 538, 539];
 pub const FACE_COLORS: usize = 10;
 pub const SOFT_FACES: [u16; FACE_COLORS] = accent::FACE_SOFT;

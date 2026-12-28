@@ -86,6 +86,13 @@ ACCENT_SERIES = tuple((at, 0x10136128) for at in (0x100707FE, 0x10081682, 0x100A
 ACCENT_PICTURE = ((0x10187C54, 0x101BEE00),)
 # and the literal of 0x100DAC8C, the ten colors a face can have (the editor's dots and every face read them there)
 ACCENT_FACES = (0x100DAC9C, 0x101FF59C)
+# and the activity rings, sRGB words and the RGB565 `movw r1` of the card's three numbers: calories, exercise and stand in
+# the colors of the Apple Watch (docs/recon.md "Activity rings"); the icons are accent.rs's
+RINGS = (0xFA114F, 0xA6FF00, 0x00FFF6)
+RING_WORDS = (((0x10081DC0, 0xFB471F), (0x1009BFB8, 0xFB471F)),
+              ((0x10081DD0, 0xE3E1E6), (0x1009BFC0, 0xE3E1E6)),
+              ((0x10081DD4, 0xABABAF), (0x1009BFC4, 0xABABAF)))
+RING_MOVW = ((0x1009BF04, 0xFA23), (0x1009BF4A, 0xE71C), (0x1009BF90, 0xAD55))
 # header version 20 adds the round scroll bar's look (scrollbar.rs, a table of 4 hooks): the event callback in the class
 # of jx_scroll_bar, its two scroll callbacks (down, sideways) and the callback of the timer that hides it
 STUB_HEADER_V20 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIII3II5I2I4I")
@@ -227,6 +234,10 @@ WP3_ACCENT_STYLE = ((0x101EBC90, 0x10148E04),)
 WP3_ACCENT_SERIES = tuple((at, 0x10144748) for at in (0x1005D188, 0x10075DD0, 0x1009AF12))
 WP3_ACCENT_PICTURE = ((0x1019BE4E, 0x101DC6DC),)
 WP3_ACCENT_FACES = (0x100D2C84, 0x10235316)
+# as RING_WORDS: views 0x78 and 0x79, card 0x112 (rings, numbers), card 0x108 (numbers, rings)
+WP3_RING_WORDS = (((0x1021A1F8, 0xFB471F), (0x1021A420, 0xFB471F), (0x100799A4, 0xFB471F), (0x1021A4DC, 0xFB471F), (0x1021A4BC, 0xFB471F)),
+                  ((0x1021A1FC, 0xE3E1E6), (0x1021A424, 0xE3E1E6), (0x100799AC, 0xF2F2F2), (0x1021A4E4, 0xE3E1E6), (0x1021A4C4, 0xE3E1E6)),
+                  ((0x1021A200, 0x777777), (0x1021A428, 0x777777), (0x100799B0, 0x777777), (0x1021A4E0, 0x767579), (0x1021A4C0, 0x767579)))
 # model.rs wgt_reg, wgt_free_id, wgt_reg_literal, wgt_reg_bound: 24 stock entries, read only by the lookup
 # 0x1009498C (`cmp r0, #0x17` there, the table's literal at 0x1009499C), which only the card layout calls
 WP3_WGT_REG, WP3_WGT_COUNT = 0x1021BEA0, 24
@@ -418,6 +429,16 @@ def set_res_e_version(app: bytearray, version: int) -> None:
     at = res_entry(app, RES_E_ID) + 4
     old = struct.unpack_from("<I", app, at - APP_VBASE)[0]
     put(app, at, struct.pack("<I", old), struct.pack("<I", old & 0x80000000 | version))
+
+
+def thumb_movw_r1(value: int) -> bytes:
+    return struct.pack("<HH", 0xF240 | value >> 1 & 0x400 | value >> 12, value << 4 & 0x7000 | 0x100 | value & 0xFF)
+
+
+def put_rings(app: bytearray, words) -> None:
+    for sites, color in zip(words, RINGS):
+        for at, stock in sites:
+            put(app, at, struct.pack("<I", stock), struct.pack("<I", color))
 
 
 def put(app: bytearray, addr: int, old: bytes, new: bytes) -> None:
@@ -763,6 +784,9 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             for at, stock in sites:
                 put(out, at, jump(at, stock), jump(at, hook & ~1))
         put(out, ACCENT_FACES[0], struct.pack("<I", ACCENT_FACES[1]), struct.pack("<I", faces))
+        put_rings(out, RING_WORDS)
+        for (at, stock), rgb in zip(RING_MOVW, RINGS):
+            put(out, at, thumb_movw_r1(stock), thumb_movw_r1(rgb >> 8 & 0xF800 | rgb >> 5 & 0x7E0 | rgb >> 3 & 0x1F))
     if scroll_bar:
         for (at, stock), hook in zip(SCROLL_BAR, scroll_bar):
             put(out, at, struct.pack("<I", stock), struct.pack("<I", hook))
@@ -954,6 +978,7 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
                                      (thumb_b_w, thumb_b_w, thumb_bl, thumb_bl), accent):
             for at, stock in sites:
                 put(out, at, jump(at, stock), jump(at, hook & ~1))
+        put_rings(out, WP3_RING_WORDS)
 
 
 def add_emoji(out: bytearray, font: bytes) -> None:

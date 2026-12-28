@@ -392,6 +392,16 @@ class FirmwareTest(unittest.TestCase):
             self.assertEqual((base[i:i + 4], out[i:i + 4]), (jump(at, stock), jump(at, hook & ~1)), hex(at))
         i = firmware.ACCENT_FACES[0] - 0x10000000
         self.assertEqual((base[i:i + 4], out[i:i + 4]), tuple(struct.pack("<I", p) for p in (firmware.ACCENT_FACES[1], table)))
+        # the activity rings: the core's colors, for the icons, are the patched ones
+        rings = re.search(r"RINGS: \[u16; 3\] = \[([^]]*)", (paths.ROOT / "fw/wp2-core/src/accent.rs").read_text())[1]
+        rings = [int(c, 16) for c in rings.split(",")]
+        for sites, (at, stock), rgb, ring in zip(firmware.RING_WORDS, firmware.RING_MOVW, firmware.RINGS, rings):
+            for word, _ in sites:
+                self.assertEqual(struct.unpack_from("<I", out, word - 0x10000000)[0], rgb)
+            for app, color in ((base, stock), (out, ring)):
+                a, b = struct.unpack_from("<HH", app, at - 0x10000000)  # movw r1, #color
+                self.assertEqual((a & 0xFBF0, b & 0x8F00), (0xF240, 0x100))
+                self.assertEqual((a & 15) << 12 | (a >> 10 & 1) << 11 | (b >> 12 & 7) << 8 | b & 255, color)
         # the colors the core has for the stock's table are the stock's
         colors = re.search(r"FACE_WP2: \[u16; 10\] = \[([^]]*)", (paths.ROOT / "fw/wp2-core/src/accent.rs").read_text())[1]
         self.assertEqual(struct.unpack_from("<10H", STOCK, firmware.ACCENT_FACES[1] - 0x10000000),
@@ -1010,7 +1020,9 @@ class FirmwareTest(unittest.TestCase):
         # in the stock's own code and data nothing else than on the plain stub
         sites = {at for at, _ in (firmware.WP3_GESTURE_SCROLL, *firmware.WP3_SCROLL_BAR, firmware.WP3_ACCENT_FACES,
                                   *firmware.WP3_ACCENT_OBJ, *firmware.WP3_ACCENT_STYLE, *firmware.WP3_ACCENT_SERIES,
-                                  *firmware.WP3_ACCENT_PICTURE, *calls)} | set(firmware.WP3_POST_CALLS)
+                                  *firmware.WP3_ACCENT_PICTURE, *calls, *sum(firmware.WP3_RING_WORDS, ()))} | set(firmware.WP3_POST_CALLS)
+        for words, color in zip(firmware.WP3_RING_WORDS, firmware.RINGS):
+            self.assertEqual({word(at) for at, _ in words}, {color})
         end = len(STOCK_WP3)
         for a, b in firmware.changed_ranges(plain[0x200:end], out[0x200:end], gap=1):  # past the ACTH header
             self.assertTrue(any(s <= 0x10000200 + a < s + 4 for s in sites), hex(a + 0x200))
