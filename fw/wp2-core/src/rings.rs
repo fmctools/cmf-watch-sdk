@@ -22,6 +22,16 @@ pub fn stadium(part: i32, line: i32, r: i32) -> [i32; 5] {
     [top, right * 180 / end, bottom, left_end * 180 / end, last]
 }
 
+/// Where `degrees` (LVGL's: from 3 o'clock, clockwise) is on a circle of radius `r`, from its middle: within a pixel.
+pub fn turn(r: i32, degrees: i32) -> (i32, i32) {
+    let sin = |d: i32| {
+        let p = d.rem_euclid(180) * (180 - d.rem_euclid(180));
+        let v = (16 * r * p / (40500 - p) + 2) / 4; // Bhaskara's
+        if d.rem_euclid(360) < 180 { v } else { -v }
+    };
+    (sin(degrees + 90), sin(degrees))
+}
+
 /// A number for a label, with commas between the thousands and the 0 after it.
 pub fn grouped(mut v: u32) -> [u8; 14] {
     let (mut back, mut n) = ([0u8; 14], 0);
@@ -58,6 +68,17 @@ mod tests {
             let got = grouped(v);
             assert_eq!(core::str::from_utf8(&got).unwrap().trim_end_matches('\0'), want);
             assert_eq!(got[13], 0);
+        }
+    }
+
+    #[test]
+    fn turns() {
+        for r in [52, 90, 92, 132] {
+            for d in -90..720 {
+                let (sin, cos) = f64::from(d).to_radians().sin_cos();
+                let (x, y) = turn(r, d);
+                assert!((f64::from(x) - f64::from(r) * cos).abs() < 0.8 && (f64::from(y) - f64::from(r) * sin).abs() < 0.8, "{r} {d}");
+            }
         }
     }
 
