@@ -13,9 +13,9 @@ use wp2_core::cards::{FOCUS, PRELOAD};
 use crate::stock::*;
 use crate::font::{Font, ICONS36, ICONS44, TEXT24, TEXT28, TEXT32};
 
-type Obj = *mut u8;
+pub type Obj = *mut u8;
 
-const LAYOUT: u32 = 3;
+pub const LAYOUT: u32 = 3;
 pub const DELETE: u32 = 4;
 pub const PAINT: u32 = 5;
 
@@ -31,15 +31,15 @@ const PROP_DND_NOW: u32 = 0x09;
 const AUTO: u32 = 0x100;
 const LEVELS: u32 = 5;
 
-const CHECKED: u32 = 1;
-const PRESSED: u32 = 0x20;
+pub const CHECKED: u32 = 1;
+pub const PRESSED: u32 = 0x20;
 const CLICKED: u32 = 7;
 const CLICKABLE: u32 = 1 << 1;
 const SCROLLABLE: u32 = 1 << 4;
 const TOP_LEFT: u32 = 1;
-const TOP_MID: u32 = 2;
-const CENTER: u32 = 9;
-const LEFT_MID: u32 = 7;
+pub const TOP_MID: u32 = 2;
+pub const CENTER: u32 = 9;
+pub const LEFT_MID: u32 = 7;
 const LABEL_DOT: u32 = 1;
 
 const fn rgb(c: u32) -> u32 {
@@ -47,10 +47,10 @@ const fn rgb(c: u32) -> u32 {
 }
 // figOS's neutral scheme (components/figos/core/theme.c)
 const SURFACE_LOW: u32 = rgb(0x212021); // its 0x272529 comes out blue in RGB565
-const SURFACE: u32 = rgb(0x323033);
-const SURFACE_HIGH: u32 = rgb(0x4B484D);
-const ON_SURFACE: u32 = rgb(0xECE6EB);
-const ON_SURFACE_VARIANT: u32 = rgb(0xD1CDD1);
+pub const SURFACE: u32 = rgb(0x323033);
+pub const SURFACE_HIGH: u32 = rgb(0x4B484D);
+pub const ON_SURFACE: u32 = rgb(0xECE6EB);
+pub const ON_SURFACE_VARIANT: u32 = rgb(0xD1CDD1);
 const OUTLINE: u32 = rgb(0x888489);
 const DISABLED: u32 = rgb(0x6A676B);
 
@@ -77,25 +77,26 @@ macro_rules! stock {
         unsafe { transmute::<usize, extern "C" fn($($t),*) $(-> $r)?>($addr as usize) }
     };
 }
+pub(crate) use stock;
 
-fn style(o: Obj, prop: u32, value: u32, state: u32) {
+pub fn style(o: Obj, prop: u32, value: u32, state: u32) {
     stock!(LV_OBJ_SET_LOCAL_STYLE_PROP, fn(Obj, u32, u32, u32))(o, prop, value, state)
 }
 
-fn child(o: Obj, i: i32) -> Obj {
+pub fn child(o: Obj, i: i32) -> Obj {
     stock!(LV_OBJ_GET_CHILD, fn(Obj, i32) -> Obj)(o, i)
 }
 
-fn align(o: Obj, to: u32, x: i32, y: i32) {
+pub fn align(o: Obj, to: u32, x: i32, y: i32) {
     stock!(LV_OBJ_ALIGN, fn(Obj, u32, i32, i32))(o, to, x, y)
 }
 
-fn set_state(o: Obj, state: u32, on: bool) {
+pub fn set_state(o: Obj, state: u32, on: bool) {
     let f = if on { LV_OBJ_ADD_STATE } else { LV_OBJ_CLEAR_STATE };
     stock!(f, fn(Obj, u32))(o, state)
 }
 
-fn set_text(o: Obj, text: &[u8]) {
+pub fn set_text(o: Obj, text: &[u8]) {
     debug_assert!(text.ends_with(&[0]));
     stock!(LV_LABEL_SET_TEXT, fn(Obj, *const u8))(o, text.as_ptr())
 }
@@ -150,7 +151,7 @@ pub fn animate(o: Obj, set: extern "C" fn(Obj, i32), from: i32, to: i32) {
     stock!(ANIM_START, fn(*const i32) -> *mut i32)(a.as_ptr());
 }
 
-extern "C" fn set_width(o: Obj, v: i32) {
+pub extern "C" fn set_width(o: Obj, v: i32) {
     style(o, LV_STYLE_WIDTH, v as u32, 0)
 }
 
@@ -159,7 +160,7 @@ extern "C" fn set_text_opa(o: Obj, v: i32) {
 }
 
 /// A filled box that takes no touch.
-fn boxed(parent: Obj, w: i32, h: i32, radius: u32, color: u32) -> Obj {
+pub fn boxed(parent: Obj, w: i32, h: i32, radius: u32, color: u32) -> Obj {
     let o = stock!(LV_OBJ_CREATE, fn(Obj) -> Obj)(parent);
     stock!(LV_OBJ_CLEAR_FLAG, fn(Obj, u32))(o, SCROLLABLE | CLICKABLE);
     stock!(LV_OBJ_SET_SIZE, fn(Obj, i32, i32))(o, w, h);
@@ -169,16 +170,23 @@ fn boxed(parent: Obj, w: i32, h: i32, radius: u32, color: u32) -> Obj {
     o
 }
 
-fn label(parent: Obj, font: &'static Font, text: &[u8]) -> Obj {
+pub fn label(parent: Obj, font: &'static Font, text: &[u8]) -> Obj {
     let o = stock!(LV_LABEL_CREATE, fn(Obj) -> Obj)(parent);
     style(o, LV_STYLE_TEXT_FONT, font as *const Font as u32, 0);
     set_text(o, text);
     o
 }
 
-fn tappable(o: Obj, index: usize) {
+/// `clicked` gets a tap on `o`, with `user_data`.
+pub fn on_click(o: Obj, clicked: extern "C" fn(*mut u8), user_data: usize) {
     stock!(LV_OBJ_ADD_FLAG, fn(Obj, u32))(o, CLICKABLE);
-    stock!(LV_OBJ_ADD_EVENT_CB, fn(Obj, extern "C" fn(*mut u8), u32, usize) -> *mut u8)(o, tapped, CLICKED, index);
+    stock!(LV_OBJ_ADD_EVENT_CB, fn(Obj, extern "C" fn(*mut u8), u32, usize) -> *mut u8)(o, clicked, CLICKED, user_data);
+}
+
+/// Colors and corners go to those of a new state in small steps.
+pub fn moving(o: Obj) {
+    style(o, LV_STYLE_TRANSITION, &SETTLE as *const Transition as u32, 0);
+    style(o, LV_STYLE_TRANSITION, &PRESS as *const Transition as u32, PRESSED);
 }
 
 fn prop(id: u32) -> u32 {
@@ -187,7 +195,7 @@ fn prop(id: u32) -> u32 {
     out[0]
 }
 
-fn set(id: u32, value: u32) {
+pub fn set(id: u32, value: u32) {
     stock!(UX2SYS_SET_LEN, fn(u32, *const u32, u32) -> i32)(id, &value, 4);
 }
 
@@ -234,7 +242,7 @@ fn layout(scr: Obj) -> Obj {
     align(icon, LEFT_MID, 14, 0);
     let percent = label(pill, &TEXT28, b"100%\0");
     align(percent, LEFT_MID, 54, 0);
-    tappable(pill, BATTERY_TAP);
+    on_click(pill, tapped, BATTERY_TAP);
 
     for i in 0..6 {
         let tile = boxed(root, TILE_W, TILE_H, 44, SURFACE);
@@ -246,12 +254,11 @@ fn layout(scr: Obj) -> Obj {
         }
         // U+E000 + i in UTF-8
         align(label(tile, &ICONS44, &[0xEE, 0x80, 0x80 + i as u8, 0]), CENTER, 0, 0);
-        tappable(tile, i as usize);
+        on_click(tile, tapped, i as usize);
     }
     for i in BATTERY..LINE {
         let o = child(root, i);
-        style(o, LV_STYLE_TRANSITION, &SETTLE as *const Transition as u32, 0);
-        style(o, LV_STYLE_TRANSITION, &PRESS as *const Transition as u32, PRESSED);
+        moving(o);
         style(o, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
         // figOS: on = the accent and a tighter corner, pressed = tighter still
         style(o, LV_STYLE_RADIUS, if i == BATTERY { 24 } else { 36 }, CHECKED);

@@ -107,6 +107,15 @@ NOTE_SITES = (
     (0x100D7496, 0x100E58D0),  # the popup's open
     (0x100E595A, 0x100E08B8),  # its vibration
 )
+# header version 23 adds extended BLE BAS (0x2A19 + 0x2BED) & HFP battery sync (fw/wp2-stub/src/bat.rs)
+STUB_HEADER_V23 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIIII3II5I2I9I2I")
+BAS_SVC_ENTRY, STOCK_BAS_ATTRS, STOCK_BAS_COUNT = 0x101DF304, 0x101FCE2C, 4
+BAT_CHECK_CALL, STOCK_BAT_GET = 0x1014A4FE, 0x101CE70E
+# header version 24 adds Ember's player: the proc of the music view (music.rs) and the entry of the music widget
+# (music_widget.rs)
+STUB_HEADER_V24 = struct.Struct("<4sIIIIIII5I5IIIIIIIIIIIIIIIII3II5I2I9I2II")
+MUSIC_VIEW, MUSIC_PRESENTER = 0x90, 0x10073F59
+MUSIC_WGT, STOCK_MUSIC_WGT = 0x5C, 0x101F0758
 AOD_CALL, STOCK_AOD_ENTER = 0x1005E13C, 0x100677C0
 # header version 12 adds the launcher's key callback (fw/wp2-stub/src/key.rs): the literal it registers with
 # ui_manager_register_callback(3, …) at 0x1005DEAC (docs/recon.md "Launcher key handler"); and setlist_view's layout
@@ -199,10 +208,13 @@ WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
 # composer's post, the gesture table's scroll callback, CardList's read of the cards, the proc of a deleted view, the
 # text fonts' open, the picture of a slot's frame, the scroll bar's table (4) and the accent's (4 and the face colors)
 WP3_STUB_HEADER_EMBER = struct.Struct("<4sI21I")
+# version 0x11 adds the proc of the music view and of the music card
+WP3_STUB_HEADER_EMBER_11 = struct.Struct("<4sI22I")
 WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
-               0x10: WP3_STUB_HEADER_EMBER}
+               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11}
 # Ember's sites (docs/recon.md "Watch 3 Pro: Ember"), as CTRL_*, POST_CALL, SCROLL_BAR and ACCENT_* on the Watch Pro 2
 WP3_CTRL_VIEW, WP3_CTRL_PRESENTER = 1, 0x1005A471
+WP3_MUSIC_PRESENTERS = {MUSIC_VIEW: 0x10060A81, 0x10A: 0x10060A9D}  # the screen, the card next to the face
 WP3_CARDS_READ = (0x100949EC, 0x100DA35C)
 WP3_FONT_OPEN = (0x101968FA, 0x10115F18)
 WP3_SLOT_FRAME = (0x100D60B0, 0x101C675C)
@@ -808,24 +820,25 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               10: STUB_HEADER_V10, 11: STUB_HEADER_V11, 12: STUB_HEADER_V12,
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
-              19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21, 22: STUB_HEADER_V22}.get(version, STUB_HEADER)
+              19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21, 22: STUB_HEADER_V22,
+              23: STUB_HEADER_V23, 24: STUB_HEADER_V24}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
         popup, buzz, shade, font_open, accent, scroll_bar, slot_frame, pop, de, \
-        boxes, heap = (*rest[5:], *(0,) * 40)[:40]
+        boxes, heap, bas_attrs, bat_report, music, music_widget = (*rest[5:], *(0,) * 44)[:44]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
     hooks = (ble, applist, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, push, face,
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
-             slot_frame, pop, de, boxes, heap)
+             slot_frame, pop, de, boxes, heap, bat_report, music)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 23) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 25) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -854,6 +867,12 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         wid, callbacks = entry[0], entry[5:]
         if wid != WGT_ID or not all(p & 1 and base <= p & ~1 < base + len(stub) for p in callbacks):
             raise ValueError("bad stub widget entry")
+    if music_widget:
+        if music_widget % 4 or not base <= music_widget <= base + len(stub) - WGT_ENTRY.size:
+            raise ValueError("bad stub music widget entry")
+        entry = WGT_ENTRY.unpack_from(stub, music_widget - base)
+        if entry[0] != MUSIC_WGT or not all(p & 1 and base <= p & ~1 < base + len(stub) for p in entry[5:]):
+            raise ValueError("bad stub music widget entry")
     if types:
         _check_proc_types(out, stub, types)
     if len(out) != STUB_OFFSET:
@@ -888,6 +907,10 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             if rec[2] != CTRL_PRESENTER:
                 raise ValueError(f"control centre presenter {rec[2]:#x}, expected {CTRL_PRESENTER:#x}")
             VIEW_RECORD.pack_into(out, at, rec[0], shade, 0, *rec[3:])
+        elif music and rec[4] == MUSIC_VIEW:
+            if rec[2] != MUSIC_PRESENTER:
+                raise ValueError(f"music view presenter {rec[2]:#x}, expected {MUSIC_PRESENTER:#x}")
+            VIEW_RECORD.pack_into(out, at, rec[0], music, 0, *rec[3:])
         elif boxes and rec[4] == BOX_VIEW:
             if rec[2] != BOX_PRESENTER:
                 raise ValueError(f"box view presenter {rec[2]:#x}, expected {BOX_PRESENTER:#x}")
@@ -913,6 +936,8 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         put(out, CARDS_READ_CALL, thumb_bl(CARDS_READ_CALL, STOCK_PROP_READ), thumb_bl(CARDS_READ_CALL, cards_read & ~1))
     if widget:
         put(out, WGT_REG + 4 * WGT_ID, bytes(4), struct.pack("<I", widget))
+    if music_widget:
+        put(out, WGT_REG + 4 * MUSIC_WGT, struct.pack("<I", STOCK_MUSIC_WGT), struct.pack("<I", music_widget))
     if proc_list:
         put(out, PROC_LIST_CALL, thumb_bl(PROC_LIST_CALL, STOCK_IMAGE_LIST), thumb_bl(PROC_LIST_CALL, proc_list & ~1))
     for call, target, hook in (*((at, STOCK_IMAGE_CF, image_cf) for at in IMAGE_CF_CALLS),
@@ -960,6 +985,12 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     if slot_frame:
         at, stock = SLOT_FRAME
         put(out, at, thumb_bl(at, stock), thumb_bl(at, slot_frame & ~1))
+    if bas_attrs:
+        if bas_attrs % 4 or not base <= bas_attrs <= base + len(stub) - 7 * 20:
+            raise ValueError("bad stub bas_attrs table")
+        put(out, BAS_SVC_ENTRY, struct.pack("<II", STOCK_BAS_ATTRS, STOCK_BAS_COUNT), struct.pack("<II", bas_attrs, 7))
+    if bat_report:
+        put(out, BAT_CHECK_CALL, thumb_bl(BAT_CHECK_CALL, STOCK_BAT_GET), thumb_bl(BAT_CHECK_CALL, bat_report & ~1))
     if msg_copy_title:
         put(out, *MSG_BODY_OFF_FIX)
         put(out, MSG_TITLE_COPY_CALL, thumb_bl(MSG_TITLE_COPY_CALL, STOCK_MEMCPY),
@@ -1048,7 +1079,7 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         if version >= 4:
             widget = fields[11]
     base = APP_VBASE + WP3_STUB_OFFSET
-    if version == 0x10:
+    if version >= 0x10:
         ember = fields[12:]
         for at, size in zip(ember[7:], (16, 20)):
             if at % 4 or not base <= at <= base + len(stub) - size:
@@ -1057,7 +1088,7 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         *accent, faces = struct.unpack_from("<5I", stub, ember[8] - base)
         if faces % 2 or not base <= faces <= base + len(stub) - 14:
             raise ValueError("bad stub header")
-        code += (*ember[:7], *scroll_bar, *accent)
+        code += (*ember[:7], *scroll_bar, *accent, *ember[9:])
     elif drop_views or keep_widgets is not None:
         raise ValueError("drop_views and keep_widgets need Ember's stub (header version 0x10)")
     if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in code):
@@ -1121,6 +1152,8 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
             name = out[text - APP_VBASE:out.index(0, text - APP_VBASE)].decode()
             if view_id == WP3_CTRL_VIEW:
                 put(out, at + 4, struct.pack("<2I", 0, WP3_CTRL_PRESENTER), struct.pack("<2I", shade, 0))
+            elif view_id in WP3_MUSIC_PRESENTERS and ember[9:]:
+                put(out, at + 4, struct.pack("<2I", 0, WP3_MUSIC_PRESENTERS[view_id]), struct.pack("<2I", ember[9], 0))
             elif name in drop_views:  # keeps its id and name; closes itself again (as in add_stub)
                 struct.pack_into("<2I", out, at + 4 - APP_VBASE, gone, 0)
                 dropped.add(name)

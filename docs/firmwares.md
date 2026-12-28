@@ -93,8 +93,8 @@ from `/NAND:/wp2apps` to `/NAND2:/wp2apps`. From then on installs, data and widg
 goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
 An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
-the stub puts it in place of an installed one with a lower package version, or of none. That version is 6: 2 came with
-the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them) (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+the stub puts it in place of an installed one with a lower package version, or of none. That version is 8: 2 came with
+the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms, 8 with ongoing activities (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
 
 Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`
@@ -133,17 +133,21 @@ Grid View (Settings > App view, the stock waterfall style) has the same 25 icons
 `applist::grid_apps(data, keep)` (a firmware's own `applist_grid_layout`) puts an icon per installed app first and
 hides the stock icons not in `keep`.
 
-### Hidden stock apps
+### Hidden apps
 
-Cinder and Ember, stub 43 with the App Loader inside them (package version 5 or later). A long press on a kept stock row or icon
-opens the loader's sheet: "Hide" takes the app off the list and the grid. "Hidden apps", the last row of the stock
-Settings, says how many there are and lists them; a tap on one shows it again. Settings itself cannot be hidden. Only the
-list changes: the app's widget cards and pages stay, and nothing is deleted.
+Cinder and Ember: the stock apps from stub 43, the installed ones from stub 48 with the App Loader inside it (package
+version 9 or later). A long press on a row or icon of the list opens the loader's sheet: "Hide" takes the app off the
+list and the grid. "Hidden apps", the last row of the stock Settings, says how many there are and lists them; a tap on
+one shows it again, a long press opens its sheet, with "Show" in place of "Hide" (an installed app's widget, page, watch
+face and delete are there too). Settings itself cannot be hidden. Only the list changes: the app's widget cards and
+pages stay, nothing is deleted, and the double press still starts it.
 
-The state is a bit per stock row in `/NAND:/wp2apps/hide.cfg` (`wp2_core::hidden`), written by the loader and read by the
-stub at every layout of the list. There is no new hook: `app_rows` and `grid_apps` filter `keep`, and a firmware takes the
-Settings row with `settings_layout: Some(settings::wp2_settings_layout_hidden)`. The loader takes the icons and the names
-(in the watch's language) from the stock list's own scene. FMC and the Watch 3 Pro do not have it. e2e:
+The state is a u64 in `/NAND:/wp2apps/hide.cfg` (`wp2_core::hidden`): a bit per stock row, from bit 32 on a bit per app slot
+(stubs 43 to 47 read and write only the first four bytes). The loader writes it, the stub reads it at every layout of the
+list. An update of an app keeps it hidden; when it is deleted, or another app takes its slot, the bit goes (`ble.rs`
+`drop_data`, the loader's Delete). There is no new hook: `app_rows` and `grid_apps` leave the hidden ones out, and a firmware
+takes the Settings row with `settings_layout: Some(settings::wp2_settings_layout_hidden)`. The loader takes the stock icons
+and names (in the watch's language) from the stock list's own scene. FMC and the Watch 3 Pro do not have it. e2e:
 tests/test_hidden_apps_e2e.py.
 
 Watch 3 Pro (FMC, stub 21): the List style always shows a row per installed app first, with its package icon and its
@@ -160,8 +164,12 @@ offers only the newest `patched` record, so FMC users are never offered Cinder),
 
 ## Ember
 
-A copy of Cinder (the same deleted stock apps, app rows, back swipe, slides, page dots) with figOS's look on
-the stock LVGL, without figOS's own renderer. Three hooks of header version 19, one of 20 and one of 21:
+A copy of Cinder (the same deleted stock apps except Phone Call (both watches) and Exercise and Exercise Records
+(Watch Pro 2 only), which stay, app rows, back swipe, slides, page dots) with figOS's look on the stock LVGL,
+without figOS's own renderer. Exercise returns without its 19 `.ajs` animation videos (59 MB): `res_e` still carries
+only the fonts and the App Loader, `sport_prepartion_view` finds no `/NAND:E/<n>.ajs` and carries on, and `/NAND2:`
+keeps its space. Three hooks of header version 19, one each of 20, 21
+and 24:
 
 - `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
   pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
@@ -184,16 +192,23 @@ the stock LVGL, without figOS's own renderer. Three hooks of header version 19, 
 - `slot_frame: Some(frame::wp2_slot_frame)`: in the watch face editor ("Function") a slot has figOS's dashes in the
   accent in place of the face's own red frame, a circle or a rectangle as that frame is (`fw/wp2-core/src/dashes.rs`,
   docs/recon.md "Face slots"). A frame of another shape (a half disc) stays the stock's.
+- `music: Some(music::wp2_music)`: our player is the music view (`0x90`), opened from the lists or as a page next to the
+  face, with the stock's own phone link: title and artist, previous, play or pause, next, two volume buttons and the
+  level. The crown turns the volume in the stock popup's steps, and the Quick Gestures (on the Watch 3 Pro the user's
+  button too) work as on the stock screen. The volume popup is gone. e2e: tests/test_player_e2e.py.
+- `music_widget: Some(&music_widget::WIDGET)`: the same in the music widget on the cards (`0x5C`, 344 x 166): title,
+  artist, previous, play or pause, next; a tap past the buttons opens the player. The Watch 3 Pro has no music widget:
+  its music card is a view of its own (`0x10A`), which gets the player.
 
-On the Watch 3 Pro (`wp3-stub`, stub header 0x10) it is FMC's Watch 3 Pro stub plus the quick settings, the accent, the
+On the Watch 3 Pro (`wp3-stub`, stub header 0x11) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
 scroll bar, the page dots, the slot frame and the text fonts, out of the same sources as on the Watch Pro 2:
-`fw/wp2-stub/src/{shade,accent,scrollbar,dots,frame,font}.rs` take everything that differs between the watches from the
+`fw/wp2-stub/src/{shade,music,accent,scrollbar,dots,frame,font}.rs` take everything that differs between the watches from the
 stub's own `stock.rs`. `[wp3]` in `firmware.toml` takes `drop_views`, `keep_widgets`, `res_e` and `fonts` as `[wp2]` does.
 What is different there:
 
-- The same stock apps are deleted, but Alarms, Timers and the Recorder stay: on this watch the app API has no alarm, no
-  microphone and no files (docs/abi-1.4.md "Watch models"), so no app could take their place. Left are Heart Rate,
-  Blood Oxygen, Active Score, Activity, Sleep, Stress, Recorder, Music, Timers, Alarms, Find My Phone and Settings, in
+- The same stock apps are deleted, but the Recorder stays: on this watch the app API has no files (docs/abi-1.4.md
+  "Watch models"), so no app could take its place; Exercise is deleted here. Left are Heart Rate, Blood Oxygen, Active
+  Score, Activity, Sleep, Stress, Recorder, Phone Call, Music, Stopwatch, Timers, Alarms, Find My Phone and Settings, in
   the List and in the Grid, where the installed apps have their icons too (`KEEP` in the stub, `applist::app_rows` and
   `app_grid` in FMC's).
 - Messages are in `sans36` at 2 bits a pixel, made of `font36`'s letters.

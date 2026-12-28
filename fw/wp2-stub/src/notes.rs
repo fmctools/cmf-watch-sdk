@@ -8,15 +8,11 @@ use core::mem::transmute;
 use wp2_core::fs;
 use wp2_core::layout::{named_path, slot_path, stub_ram, StubRam};
 use wp2_core::notes::{self, Buzz, CFG_MAX, ENTRIES, ENTRY, REC};
-use wp2_core::stock::UX2SYS_SET_LEN;
+use wp2_core::stock::{MOTOR_OURS, MOTOR_PATTERNS, MOTOR_STOP, PROP_MOTOR, UX2SYS_SET_LEN};
 
 const POPUP_OPEN: usize = 0x100E_58D1;
-const PROP_MOTOR: u32 = 0x26;
 const MESSAGE_BOX: u32 = 0x105;
 const LIST: usize = 0x3800_BFD4;
-// the stock's pattern table in RAM: 10 entries, the last one empty and used by nobody
-const PATTERNS: usize = 0x3802_35B0;
-const OURS: u32 = 9;
 /// StubRam.note_slot: no app has the file
 const NONE: u8 = 0xFF;
 
@@ -54,9 +50,9 @@ extern "C" fn buzz(prop: u32, value: *const u32, size: u32, mid: u32) -> i32 {
 /// Plays a pattern table entry (on, off, count, gap, total ms) at the user's vibration level.
 pub fn play(p: [u16; 6]) -> i32 {
     let set: extern "C" fn(u32, *const u32, u32) -> i32 = unsafe { transmute(UX2SYS_SET_LEN as usize) };
-    set(PROP_MOTOR, &0xFFF, 4); // stop, as the popup does: the player would go on with the same entry
-    unsafe { ((PATTERNS + 12 * OURS as usize) as *mut [u16; 6]).write_volatile(p) };
-    set(PROP_MOTOR, &OURS, 4)
+    set(PROP_MOTOR, &MOTOR_STOP, 4); // stop, as the popup does: the player would go on with the same entry
+    unsafe { ((MOTOR_PATTERNS + 12 * MOTOR_OURS) as *mut [u16; 6]).write_volatile(p) };
+    set(PROP_MOTOR, &MOTOR_OURS, 4)
 }
 
 fn list() -> &'static [[u8; ENTRY]; ENTRIES] {

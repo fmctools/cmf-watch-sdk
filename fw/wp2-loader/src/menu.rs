@@ -4,6 +4,9 @@ use wp2_core::pkg::{check_slot, parse_header, HEADER_SIZE};
 // only the first 16 (`StubRam::slots`)
 pub const ROWS: usize = if cfg!(feature = "wp3") { wp2_core::model::WP3.app_slots } else { wp2_core::model::WP2.app_slots } as usize;
 
+// the most rows the list shows: "Hidden apps" has installed and stock apps
+pub const LIST: usize = if cfg!(feature = "wp3") { ROWS } else { ROWS + wp2_core::hidden::ROWS as usize };
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Entry {
     pub slot: u8,
@@ -22,6 +25,12 @@ const STOCK_SLOT: u8 = wp2_core::layout::LAUNCH_STOCK - 1;
 impl Entry {
     pub fn stock_row(&self) -> Option<u8> {
         self.slot.checked_sub(STOCK_SLOT).filter(|&i| i < wp2_core::hidden::ROWS)
+    }
+
+    /// its bit in wp2_core::hidden
+    #[cfg_attr(feature = "wp3", allow(dead_code))]
+    pub fn hide_bit(&self) -> u8 {
+        self.stock_row().unwrap_or(wp2_core::hidden::slot(self.slot))
     }
 }
 
@@ -73,8 +82,9 @@ pub fn rank(e: &Entry, order: &Order) -> (usize, u8) {
 }
 
 // Entries are packed from index 0 in the phone's order; row i shows entries[i].
+// `only`: a bit per slot whose app is listed.
 #[cfg(target_os = "none")]
-pub fn scan() -> [Option<Entry>; ROWS] {
+pub fn scan(only: u32) -> [Option<Entry>; LIST] {
     use crate::plat::fs; use wp2_core::layout::slot_path;
     let mut found: [(Option<Entry>, *mut u8); ROWS] = [(None, core::ptr::null_mut()); ROWS];
     let mut n = 0;
@@ -89,6 +99,10 @@ pub fn scan() -> [Option<Entry>; ROWS] {
         // a package that opens is an app, even one this loader can't list (a newer abi_minor, a read error): its
         // named files stay
         present |= 1 << slot;
+        if only >> slot & 1 == 0 {
+            fs::close(&mut file);
+            continue;
+        }
         let mut raw = [0u8; HEADER_SIZE];
         let ok = fs::read_exact(&mut file, &mut raw);
         if let Some(mut e) = entry(slot, &raw).filter(|_| ok) {
@@ -121,7 +135,7 @@ pub fn scan() -> [Option<Entry>; ROWS] {
             j -= 1;
         }
     }
-    let mut out = [None; ROWS];
+    let mut out = [None; LIST];
     for (row, &(e, icon)) in found.iter().enumerate() {
         out[row] = e;
         lv::set_icon(row, e.map_or(255, |e| e.slot), icon);
@@ -259,6 +273,7 @@ pub enum Glyph {
     Face,
     Delete,
     Hide,
+    Show,
     /// a plain centred button (Cancel)
     None,
 }
@@ -284,7 +299,7 @@ pub fn size_text(bytes: u32) -> Text {
 }
 
 // the double press picker's "Off" row: its CLICKED user data, past every app row; then the actions (stub 36)
-pub const PICK_OFF: usize = ROWS;
+pub const PICK_OFF: usize = LIST;
 
 // "No apps" sits where row 0 would
 #[cfg(test)]
@@ -342,15 +357,15 @@ pub mod lv {
     #[repr(C)]
     struct Ui {
         cont: Obj,
-        names: [Obj; ROWS],
+        names: [Obj; LIST],
         font: [u32; 8],
         font_open: bool,
         bar: Obj,
-        icons: [*mut u8; ROWS],
-        slots: [u8; ROWS],
-        thumbs: [*mut u8; ROWS],
-        thumb_dsc: [ImgDsc; ROWS],
-        dsc: [ImgDsc; ROWS],
+        icons: [*mut u8; LIST],
+        slots: [u8; LIST],
+        thumbs: [*mut u8; LIST],
+        thumb_dsc: [ImgDsc; LIST],
+        dsc: [ImgDsc; LIST],
         // the long-press sheet over the list, on the screen, and its scroll bar; NULL when closed
         confirm: Obj,
         // the "Apps" title: recolored with the user's accent each time the list shows (an app may have changed it)
@@ -373,15 +388,15 @@ pub mod lv {
 
     static mut UI: Ui = Ui {
         cont: null_mut(),
-        names: [null_mut(); ROWS],
+        names: [null_mut(); LIST],
         font: [0; 8],
         font_open: false,
         bar: null_mut(),
-        icons: [null_mut(); ROWS],
-        slots: [255; ROWS],
-        thumbs: [null_mut(); ROWS],
-        thumb_dsc: [NO_DSC; ROWS],
-        dsc: [NO_DSC; ROWS],
+        icons: [null_mut(); LIST],
+        slots: [255; LIST],
+        thumbs: [null_mut(); LIST],
+        thumb_dsc: [NO_DSC; LIST],
+        dsc: [NO_DSC; LIST],
         confirm: null_mut(),
         title: null_mut(),
         confirm_bar: null_mut(),
@@ -420,15 +435,16 @@ pub mod lv {
     }
 
     /// The stock apps in `mask` (a bit per stock row) as list rows, with their icons and names in the watch's language from
-    /// the stock list's own resources (docs/recon.md "Stock app list"). Rows of the list as `scan` packs them.
+    /// the stock list's own resources (docs/recon.md "Stock app list"), after the rows `out` has from `scan`.
     #[cfg(not(feature = "wp3"))]
-    pub fn stock_apps(mask: u32) -> [Option<Entry>; ROWS] {
-        let mut out = [None; ROWS];
+    pub fn stock_apps(mask: u32, out: &mut [Option<Entry>; LIST]) {
+        let first = out.iter().flatten().count();
         let mut scene = [0u32; 3];
         let lang = stock!(SCENE_LANG, fn() -> u32)();
         let open = stock!(SCENE_OPEN, fn(u32, *mut u32, u32, u32, u32) -> i32)(APPLIST_SCENE, scene.as_mut_ptr(), SCENE_STY,
                                                                               SCENE_RES, lang) >= 0;
-        for (row, i) in (0..wp2_core::hidden::ROWS).filter(|i| mask & 1 << i != 0).take(ROWS).enumerate() {
+        for (row, i) in (0..wp2_core::hidden::ROWS).filter(|i| mask & 1 << i != 0).enumerate() {
+            let row = first + row;
             // {icon id, label id, target}
             let ids = APPLIST_TABLE + 12 * u32::from(i);
             let (mut img, mut name) = ([0u32; 3], [0u32; 2]);
@@ -460,7 +476,6 @@ pub mod lv {
         if open {
             stock!(SCENE_CLOSE, fn(*mut u32))(scene.as_mut_ptr());
         }
-        out
     }
 
     pub fn set_icon(row: usize, slot: u8, block: *mut u8) {
@@ -479,7 +494,7 @@ pub mod lv {
         const TOTAL: u32 = HEAD as u32 + BYTES;
         let u = ui();
         style(obj, LV_STYLE_BG_IMG_SRC, 0, 0);
-        let Some(i) = (0..ROWS).find(|&i| u.slots[i] == slot && !u.icons[i].is_null()) else {
+        let Some(i) = (0..LIST).find(|&i| u.slots[i] == slot && !u.icons[i].is_null()) else {
             return Ok(());
         };
         if side == ICON_SIDE as u8 {
@@ -519,7 +534,7 @@ pub mod lv {
             unsafe { heap::free(RES, *b) };
             *b = null_mut();
         }
-        u.thumb_dsc = [NO_DSC; ROWS];
+        u.thumb_dsc = [NO_DSC; LIST];
     }
 
     fn style(obj: Obj, prop: u32, value: u32, selector: u32) {
@@ -559,8 +574,8 @@ pub mod lv {
     // UI thread (view msg 3). `click` gets CLICKED with the row index as user data.
     // `long` gets LONG_PRESSED likewise (a CLICKED still follows on release).
     // `pick`: the double press picker (stub 25), Some(the picked slot): "Off" first (PICK_OFF), the picked row's name red
-    // `hidden`: the hidden stock apps (stub 43), a plus on each: a tap shows it again
-    pub fn build(scr: Obj, entries: &[Option<Entry>; ROWS], click: Cb, long: Cb, pick: Option<Option<u8>>, hidden: bool) {
+    // `hidden`: the hidden apps (stub 43), a plus on each in place of a version: a tap shows it again
+    pub fn build(scr: Obj, entries: &[Option<Entry>; LIST], click: Cb, long: Cb, pick: Option<Option<u8>>, hidden: bool) {
         let u = ui();
         u.font_open = stock!(LVGL_BITMAP_FONT_OPEN, fn(*mut u32, *const u8) -> i32)(u.font.as_mut_ptr(), FONT_PATH.as_ptr()) == 0;
         let font = if u.font_open { u.font.as_ptr() as u32 } else { LV_FONT_DEFAULT };
@@ -628,7 +643,7 @@ pub mod lv {
                 img
             };
             stock!(LV_OBJ_CLEAR_FLAG, fn(Obj, u32))(icon, FLAG_CLICKABLE);
-            let shown = version_fits(e.version);
+            let shown = !hidden && version_fits(e.version);
             let name_w = if shown { NAME_W } else if hidden { NAME_W + 8 + VER_W - PLUS - 12 } else { NAME_W + 8 + VER_W };
             u.names[i] = label(row, TEXT_X, ty, name_w, lh, &name_text(e));
             if hidden {
@@ -811,11 +826,14 @@ pub mod lv {
                 bar(p, x + 16, y + 19, 3, 18, ROW_BG, 1);
                 bar(p, x + 25, y + 19, 3, 18, ROW_BG, 1);
             }
-            // an eye crossed out
-            Glyph::Hide => {
+            // an eye, crossed out to hide
+            Glyph::Hide | Glyph::Show => {
                 bar(p, x, y + 9, 44, 26, WHITE, 13);
                 bar(p, x + 4, y + 13, 36, 18, ROW_BG, 9);
                 disc(p, x + 16, y + 16, 12, WHITE);
+                if g == Glyph::Show {
+                    return;
+                }
                 for i in 0..17 {
                     bar(p, x + 5 + 2 * i, y + 2 + 2 * i, 7, 5, ROW_BG, 1);
                 }
@@ -917,12 +935,12 @@ pub mod lv {
             *b = null_mut();
         }
         clear_app_icons();
-        u.slots = [255; ROWS];
-        u.dsc = [NO_DSC; ROWS];
+        u.slots = [255; LIST];
+        u.dsc = [NO_DSC; LIST];
         u.cont = null_mut();
         u.bar = null_mut();
         u.title = null_mut();
-        u.names = [null_mut(); ROWS];
+        u.names = [null_mut(); LIST];
         u.font_open = false;
     }
 }
@@ -997,6 +1015,9 @@ mod tests {
         assert_eq!(e.stock_row(), None);
         e.slot = STOCK_SLOT + 12;
         assert_eq!((e.stock_row(), e.slot + 1), (Some(12), wp2_core::layout::LAUNCH_STOCK + 12));
+        assert_eq!(e.hide_bit(), 12);
+        e.slot = 12;
+        assert_eq!(e.hide_bit(), wp2_core::hidden::slot(12));
         let cut = |s: &str| { let mut t = [0; 50]; copy_text(&mut t, s.as_bytes()); cstr(&t).to_vec() };
         assert_eq!(cut("Blood Oxygen"), b"Blood Oxygen");
         assert_eq!(cut(&"я".repeat(30)), "я".repeat(24).as_bytes());

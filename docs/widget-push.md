@@ -2,7 +2,8 @@
 
 The phone sets an app's widget card text, and a small blob the app gets when it starts, without the app running.
 One new stub command, `PUSH` (`0x90A8`), from **stub 8** on (the same OTA as 16 slots). The stub writes the same
-NAND files the app would: the widget card shows the text the next time the cards are laid out.
+NAND files the app would. From stub 45 on a Watch Pro 2 and stub 32 on a Watch 3 Pro the widget card shows the text
+within a second of being in view; an older Watch Pro 2 stub shows it the next time the cards are laid out.
 
 ## Why the stub
 

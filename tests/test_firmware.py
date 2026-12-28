@@ -37,7 +37,7 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
               entry=None, guard=None, types=None,
               proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None, grid=None, emoji=None,
               cards_read=None, gone=None, gesture=None, push=None, ble_disconn=None, post=None, msg_hooks=None,
-              notes=None, ember=None):
+              notes=None, ember=None, bat=None, music=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
     image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
@@ -49,7 +49,13 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     notification/ANCS hooks (0 = none); notes: a header version 18 with the message popup's open and buzz hooks (0 =
     none); ember: a header version 19 with the quick settings, the font open and the accent table's address, or a
     version 20 with the scroll bar table's after them, a version 21 with the slot frame hook after that, or a version
-    22 with the pop and the display engine's hooks after that."""
+    22 with the pop and the display engine's hooks after that; bat: a header version 23 with the battery service's
+    table and the periodic battery report hook; music: a header version 24 with the music view's proc
+    and the music widget's entry."""
+    if music is not None:
+        bat = bat or (0,) * 2
+    if bat is not None:
+        ember = (ember or ()) + (0,) * (9 - len(ember or ()))
     if ember is not None:
         notes = notes or (0,) * 2
     if notes is not None:
@@ -88,6 +94,10 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
         fields, version = fields + tuple(notes), 18
     if ember is not None:
         fields, version = fields + tuple(ember), min(16 + len(ember), 22)
+    if bat is not None:
+        fields, version = fields + tuple(bat), 23
+    if music is not None:
+        fields, version = fields + tuple(music), 24
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -201,11 +211,14 @@ def synthetic_app():
     for at, old, _ in (firmware.MSG_BODY_OFF_FIX, firmware.MSG_BLE_TITLE_LIMIT, firmware.MSG_DETAIL_TITLE_WRAP):
         app[at - 0x10000000:at - 0x10000000 + len(old)] = old
     struct.pack_into("<I", app, firmware.APPLIST_LAYOUT - 0x10000000, firmware.STOCK_APPLIST_LAYOUT)
+    struct.pack_into("<II", app, firmware.BAS_SVC_ENTRY - 0x10000000,
+                     firmware.STOCK_BAS_ATTRS, firmware.STOCK_BAS_COUNT)
     for at, target in ((firmware.BOOT_CALL, firmware.STOCK_HEAP_INIT), (firmware.BLE_CALL, firmware.STOCK_BLE_READ),
                        *((at, target) for at, target, _ in firmware.GUARD_WP2),
                        (PROC_LIST_CALL, STOCK_IMAGE_LIST), *((c, STOCK_IMAGE_CF) for c in IMAGE_CF_CALLS),
                        (IMAGE_UNPACK_CALL, STOCK_IMAGE_UNPACK), (WAKE_CALL, STOCK_RESUME),
                        *firmware.BLE_DISCONN_SITES, *firmware.NOTE_SITES,
+                       (firmware.BAT_CHECK_CALL, firmware.STOCK_BAT_GET),
                        (firmware.MSG_TITLE_COPY_CALL, firmware.STOCK_MEMCPY),
                        (firmware.MSG_BODY_COPY_CALL, firmware.STOCK_MEMCPY),
                        (firmware.ANCS_TITLE_COPY_CALL, firmware.STOCK_MEMCPY),
@@ -434,6 +447,25 @@ class FirmwareTest(unittest.TestCase):
             i = at - 0x10000000
             self.assertEqual((base[i:i + 4], out[i:i + 4]),
                              (firmware.thumb_bl(at, firmware.STOCK_HEAP_ALLOC), firmware.thumb_bl(at, hook & ~1)))
+
+    def test_v24_music(self):
+        hook = 0x1025A0C1
+        for p, want in ((0, (0, firmware.MUSIC_PRESENTER)), (hook, (hook, 0))):
+            out = firmware.patch(STOCK, fake_stub(music=(p, 0)))
+            table, end = (struct.unpack_from("<I", out, lit - 0x10000000)[0] - 0x10000000
+                          for lit in (firmware.VIEW_START_LITERALS[0], firmware.VIEW_END_LITERALS[0]))
+            self.assertEqual([r[1:3] for r in firmware.VIEW_RECORD.iter_unpack(out[table:end]) if r[4] == 0x90], [want])
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, fake_stub(music=(0x10000001, 0)))  # a hook outside the stub
+        slot = firmware.WGT_REG + 4 * firmware.MUSIC_WGT - 0x10000000
+        self.assertEqual(struct.unpack_from("<I", out, slot)[0], firmware.STOCK_MUSIC_WGT)
+        at = TYPES_AT - 0x1025A080  # past this long header
+        stub = bytearray(fake_stub(music=(0, TYPES_AT)))
+        stub[at:at + firmware.WGT_ENTRY.size] = widget_entry(wid=0x5C)
+        self.assertEqual(struct.unpack_from("<I", firmware.patch(STOCK, bytes(stub)), slot)[0], TYPES_AT)
+        stub[at] = 0x40
+        with self.assertRaisesRegex(ValueError, "music widget"):
+            firmware.patch(STOCK, bytes(stub))  # another widget's entry
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]
@@ -1040,6 +1072,13 @@ class FirmwareTest(unittest.TestCase):
         end = len(STOCK_WP3)
         for a, b in firmware.changed_ranges(plain[0x200:end], out[0x200:end], gap=1):  # past the ACTH header
             self.assertTrue(any(s <= 0x10000200 + a < s + 4 for s in sites), hex(a + 0x200))
+        # version 0x11: the player's proc too, and that view alone differs
+        v11 = bytearray(stub)
+        struct.pack_into("<I", v11, 4, 0x11)
+        struct.pack_into("<I", v11, 8 + 4 * 21, hook(0))
+        player = views(firmware.patch_wp3(STOCK_WP3, bytes(v11)))
+        self.assertEqual({k: v for k, v in player.items() if v != views(out)[k]}, {0x90: (hook(0), 0), 0x10A: (hook(0), 0)})
+        self.assertEqual({k: views(out)[k][1] for k in (0x90, 0x10A)}, firmware.WP3_MUSIC_PRESENTERS)
         # the deleted stock apps: their views get the gone proc, their widgets leave the registry's copy
         less = firmware.patch_wp3(STOCK_WP3, bytes(stub), drop_views=("calc_view",), keep_widgets=(1, 20), res_e_version=77)
         self.assertEqual({k: v for k, v in views(less).items() if v != views(out)[k]}, {0xCD: (hook(4), 0)})
@@ -1276,6 +1315,26 @@ class FirmwareTest(unittest.TestCase):
     def test_note_sites_are_the_stocks(self):
         for at, stock in firmware.NOTE_SITES:
             self.assertEqual(STOCK[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_bl(at, stock))
+
+    def test_bat_hooks_patched(self):
+        out = synthetic_app()
+        firmware.add_stub(out, fake_stub(bat=(0x1025A100, 0x1025A111)))
+        self.assertEqual(struct.unpack_from("<II", out, firmware.BAS_SVC_ENTRY - 0x10000000), (0x1025A100, 7))
+        self.assertEqual(out[firmware.BAT_CHECK_CALL - 0x10000000:firmware.BAT_CHECK_CALL - 0x10000000 + 4],
+                         firmware.thumb_bl(firmware.BAT_CHECK_CALL, 0x1025A110))
+        skipped = synthetic_app()
+        firmware.add_stub(skipped, fake_stub(bat=(0, 0)))
+        self.assertEqual(struct.unpack_from("<II", skipped, firmware.BAS_SVC_ENTRY - 0x10000000),
+                         (firmware.STOCK_BAS_ATTRS, firmware.STOCK_BAS_COUNT))
+        self.assertEqual(skipped[firmware.BAT_CHECK_CALL - 0x10000000:firmware.BAT_CHECK_CALL - 0x10000000 + 4],
+                         firmware.thumb_bl(firmware.BAT_CHECK_CALL, firmware.STOCK_BAT_GET))
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_bat_sites_are_the_stocks(self):
+        self.assertEqual(struct.unpack_from("<II", STOCK, firmware.BAS_SVC_ENTRY - 0x10000000),
+                         (firmware.STOCK_BAS_ATTRS, firmware.STOCK_BAS_COUNT))
+        self.assertEqual(STOCK[firmware.BAT_CHECK_CALL - 0x10000000:firmware.BAT_CHECK_CALL - 0x10000000 + 4],
+                         firmware.thumb_bl(firmware.BAT_CHECK_CALL, firmware.STOCK_BAT_GET))
 
     def test_stage_nor_too_big(self):
         with self.assertRaises(ValueError):

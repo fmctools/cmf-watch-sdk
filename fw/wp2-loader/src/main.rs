@@ -76,7 +76,7 @@ mod view {
     const ERROR_MS: u32 = 2000;
 
     struct Menu {
-        entries: [Option<menu::Entry>; menu::ROWS],
+        entries: [Option<menu::Entry>; menu::LIST],
         // row of the running (or last) app
         launched: usize,
         failed: Option<usize>,
@@ -103,8 +103,8 @@ mod view {
         // opened from the "Double press" row of the stock Settings (StubRam.launch LAUNCH_PICK, stub 25): the rows pick
         // the app, then the view pops back there
         pick: bool,
-        // opened from the "Hidden apps" row of the stock Settings (LAUNCH_HIDDEN, stub 43): the rows are the hidden stock
-        // apps, a tap shows one again
+        // opened from the "Hidden apps" row of the stock Settings (LAUNCH_HIDDEN, stub 43): the rows are the hidden
+        // apps, a tap shows one again, a long press opens its sheet
         hidden: bool,
         // the face app is in its always-on display (AOD sent with delta 1)
         ambient: bool,
@@ -121,7 +121,7 @@ mod view {
 
     // Lives in the loader block: zero again on every open of the view.
     static mut MENU: Menu = Menu {
-        entries: [None; menu::ROWS],
+        entries: [None; menu::LIST],
         launched: 0,
         failed: None,
         failed_at: 0,
@@ -245,21 +245,26 @@ mod view {
         }
     }
 
-    // the list's rows: the hidden stock apps, the stock app whose sheet opens over it (stub 43), else the installed apps
-    fn entries(launch: u8) -> [Option<menu::Entry>; menu::ROWS] {
+    // the list's rows: the hidden apps, the stock app whose sheet opens over it (stub 43), else the installed apps
+    fn entries(launch: u8) -> [Option<menu::Entry>; menu::LIST] {
         #[cfg(not(feature = "wp3"))]
         {
             use wp2_core::{hidden, layout::{LAUNCH_BACK, LAUNCH_HIDDEN, LAUNCH_SHEET, LAUNCH_STOCK}};
             if launch == LAUNCH_HIDDEN {
-                return menu::lv::stock_apps(hidden::read());
+                let hide = hidden::read();
+                let mut rows = menu::scan((hide >> hidden::slot(0)) as u32);
+                menu::lv::stock_apps(hide as u32, &mut rows);
+                return rows;
             }
             let row = (launch & !(LAUNCH_BACK | LAUNCH_SHEET)).wrapping_sub(LAUNCH_STOCK);
-            if launch & LAUNCH_SHEET != 0 && hidden::can_hide(row) {
-                return menu::lv::stock_apps(1 << row);
+            if launch & LAUNCH_SHEET != 0 && row < hidden::ROWS && hidden::can_hide(row) {
+                let mut rows = [None; menu::LIST];
+                menu::lv::stock_apps(1 << row, &mut rows);
+                return rows;
             }
         }
         let _ = launch;
-        menu::scan()
+        menu::scan(u32::MAX)
     }
 
     fn show_app(on: bool) {
@@ -542,7 +547,7 @@ mod view {
     // LONG_PRESSED on a menu row: what the app declared (widget, page) on or off, delete, cancel
     extern "C" fn long_cb(e: *mut c_void) {
         let row = menu::lv::row_of(e);
-        if app::running() || st().pick || st().hidden {
+        if app::running() || st().pick {
             return;
         }
         sheet(st(), row);
@@ -553,11 +558,17 @@ mod view {
         let Some(entry) = m.entries.get(row).copied().flatten() else { return };
         let at = |ask: u8| usize::from(ask) << 8 | row;
         let r = |glyph, title, state, on, ask| SheetRow { glyph, title, state, on, data: at(ask) };
-        let mut b = [r(Glyph::None, b"", b"", false, 0); 5];
+        let mut b = [r(Glyph::None, b"", b"", false, 0); 6];
         let mut n = 0;
         #[cfg(not(feature = "wp3"))]
+        let hide = if m.hidden {
+            r(Glyph::Show, b"Show", b"Back to the app list", false, ASK_SHOW)
+        } else {
+            r(Glyph::Hide, b"Hide", b"Settings > Hidden apps", false, ASK_HIDE)
+        };
+        #[cfg(not(feature = "wp3"))]
         if entry.stock_row().is_some() {
-            b[0] = r(Glyph::Hide, b"Hide", b"Settings > Hidden apps", false, ASK_HIDE);
+            b[0] = hide;
             b[1] = r(Glyph::None, b"Cancel", b"", false, ASK_CLOSE);
             return menu::lv::confirm(m.scr, row, &entry, &b[..2], sheet_cb);
         }
@@ -578,6 +589,12 @@ mod view {
         #[cfg(not(feature = "wp3"))] if entry.features & F_FACE != 0 {
             let on = face_slot() == Some(entry.slot);
             b[n] = r(Glyph::Face, b"Watch face", if on { b"Is the watch face" } else { b"Use as the watch face" }, on, ASK_FACE);
+            n += 1;
+        }
+        // only over the stock list (or from Settings): a firmware whose list has no app rows has nothing to hide them from
+        #[cfg(not(feature = "wp3"))]
+        if (m.sheet_back || m.hidden) && crate::plat::stub_ram().version() >= wp2_core::layout::STUB_HIDE_APPS {
+            b[n] = hide;
             n += 1;
         }
         b[n] = r(Glyph::Delete, b"Delete", b"The app and its data", false, ASK_DELETE);
@@ -666,9 +683,7 @@ mod view {
                 return set_face((face_slot() != Some(entry.slot)).then_some(entry.slot));
             }
             #[cfg(not(feature = "wp3"))] ASK_HIDE | ASK_SHOW => {
-                use wp2_core::hidden;
-                let Some(row) = entry.stock_row() else { return };
-                hidden::write(hidden::with(hidden::read(), row, answer == ASK_HIDE));
+                wp2_core::hidden::set(entry.hide_bit(), answer == ASK_HIDE);
                 if m.hidden {
                     rebuild(m, layout::LAUNCH_HIDDEN);
                 }
@@ -692,11 +707,13 @@ mod view {
         fs::unlink(&layout::blob_path(entry.slot));
         #[cfg(not(feature = "wp3"))]
         crate::alarm::set(entry.slot, 0);
+        #[cfg(not(feature = "wp3"))]
+        wp2_core::hidden::set(entry.hide_bit(), false);
         if face_slot() == Some(entry.slot) {
             set_face(None);
         }
         m.failed = None;
-        rebuild(m, 0);
+        rebuild(m, if m.hidden { layout::LAUNCH_HIDDEN } else { 0 });
     }
 
     fn rebuild(m: &mut Menu, launch: u8) {

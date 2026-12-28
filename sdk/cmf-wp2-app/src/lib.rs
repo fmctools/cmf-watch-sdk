@@ -73,6 +73,30 @@ pub const MOTION: u8 = 13;
 /// once a minute), 0 the watch woke up (the full screen again). No other app gets it; without AOD the face app only
 /// stops being shown while the screen is dark.
 pub const AOD: u8 = 14;
+/// What the ring of [`Api::ongoing`] says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ongoing {
+    /// `left_ms` of `total_ms` to go; the ring runs out by itself, with the app closed and the watch asleep.
+    Countdown { total_ms: u32, left_ms: u32 },
+    /// This much of the ring, 0..=1000, until the next call: a download, a timer that is paused.
+    Progress(u16),
+    /// An arc that turns: something runs and nobody knows how long, a stopwatch or a recording. It is drawn 30 times a
+    /// second while the face is lit, the other two only when they move.
+    Running,
+}
+
+#[doc(hidden)] // public for the loader's tests
+pub fn ongoing_record(what: Option<Ongoing>) -> [u8; 13] {
+    let (total, left, kind) = match what {
+        None => (0, 0, 0),
+        Some(Ongoing::Countdown { total_ms, left_ms }) => (total_ms, left_ms, 1),
+        Some(Ongoing::Progress(permille)) => (1000, permille.into(), 0),
+        Some(Ongoing::Running) => (1, 1, 2),
+    };
+    let ([a, b, c, d], [e, f, g, h]) = (u32::to_le_bytes(total), u32::to_le_bytes(left));
+    [0x27, 9, 0, 0, a, b, c, d, e, f, g, h, kind]
+}
+
 /// The app's [`Api::alarm`] is due. An app that did not run is started for it and gets this first.
 pub const ALARM: u8 = 15;
 /// The crown's double press started the app (Settings, "Double press"; stub 36): its first event. An app with one
@@ -268,6 +292,19 @@ pub struct Time {
     pub utc_offset_min: i16,
 }
 
+impl Time {
+    /// Local milliseconds since 2000-01-01, for a time that has to go on with the app closed: it runs through deep sleep
+    /// and a restart, [`Api::now`] through neither. It jumps when the watch's clock is set or changes its zone.
+    pub fn ms(&self) -> u64 {
+        let (y, m) = (u32::from(self.year.clamp(2000, 2130)) - 2000, u32::from(self.month.clamp(1, 12)));
+        // days before the month in a year that starts in March
+        let (y, m) = if m > 2 { (y + 1, m - 3) } else { (y, m + 9) };
+        let days = y * 365 + (y + 3) / 4 + (153 * m + 2) / 5 + u32::from(self.day.clamp(1, 31)) - 1 - 306;
+        let s = ((days * 24 + u32::from(self.hour)) * 60 + u32::from(self.minute)) * 60 + u32::from(self.second);
+        u64::from(s) * 1000 + u64::from(self.millis)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Battery {
     pub percent: u8,
@@ -389,6 +426,8 @@ impl Api {
         (self.motor)(duty_permille, freq_hz)
     }
 
+    /// Milliseconds since the watch started, wrapping. It may stand still in deep sleep: what has to go on with the
+    /// screen dark counts by [`Time::ms`].
     pub fn now(&self) -> u32 {
         (self.millis)()
     }
@@ -542,12 +581,23 @@ impl Api {
 
     /// Sets the app's one alarm `delay_ms` from now (at most 24 days), 0 = none; a new one replaces it. The watch wakes
     /// for it, also from deep sleep, lights the screen for 5 s and gives the app an [`ALARM`] event; an app that does
-    /// not run is started. While another app runs, that one stays and a notification names this app, which gets the
-    /// event when it is opened. Kept in RAM: a reboot loses it. `0`; `-1` too long; `-95` an older stub (before 28) or
+    /// not run is started. While another app runs, that one stays, a notification names this app and the watch buzzes;
+    /// the event comes when the other app is gone, with `x` = 1 (told already: do not ring again). A reboot does not
+    /// lose it from stub 45 on. `0`; `-1` too long; `-95` an older stub (before 28) or
     /// the Watch 3 Pro; `-22` an older loader.
     pub fn alarm(&self, delay_ms: u32) -> i32 {
         let b = delay_ms.to_le_bytes();
         self.record(&[0x23, 4, 0, 0, b[0], b[1], b[2], b[3]])
+    }
+
+    /// Shows this app on the watch face while it goes on without being open: a chip at 6 o'clock with the app's icon in
+    /// a ring (`None` takes it off). It outlives the app; a tap on it opens the app again. A [`Ongoing::Countdown`]
+    /// runs by itself and goes at its end, the other two stay for 12 hours after the last call. The face shows one
+    /// chip, the newest app's, and none for an app that is the face itself. It makes no sound: set an [`Api::alarm`]
+    /// for the end too. Kept in RAM: a reboot loses it, so set it again when the app is opened. `0`; `-1` out of range
+    /// (24 days at most); `-12` no memory; `-95` an older stub (before 46) or the Watch 3 Pro; `-22` an older loader.
+    pub fn ongoing(&self, what: Option<Ongoing>) -> i32 {
+        self.record(&ongoing_record(what))
     }
 
     /// A notification like the phone's: popup, vibration (not under do-not-disturb) and an entry in the watch's list.
@@ -1150,6 +1200,24 @@ mod tests {
     extern crate std;
     use super::*;
     use std::boxed::Box;
+
+    #[test]
+    fn time_in_ms_goes_on_over_every_day() {
+        let at = |year, month, day| Time { year, month, day, ..Time::default() }.ms();
+        assert_eq!(at(2000, 1, 1), 0);
+        let mut want = 0;
+        for y in 2000..2060u16 {
+            for m in 1..=12u8 {
+                let days = [31, if y % 4 == 0 { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][usize::from(m) - 1];
+                for d in 1..=days {
+                    assert_eq!(at(y, m, d), want, "{y}-{m}-{d}");
+                    want += 86_400_000;
+                }
+            }
+        }
+        let t = Time { year: 2000, month: 1, day: 2, hour: 1, minute: 2, second: 3, millis: 4, ..Time::default() };
+        assert_eq!(t.ms(), 86_400_000 + 3_723_004);
+    }
 
     #[test]
     fn widget_record_truncates_at_char_boundary() {

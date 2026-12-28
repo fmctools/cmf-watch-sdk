@@ -826,7 +826,8 @@ Proven with gdb breakpoints on the stub's callbacks (probe scripts and logs in `
 App widgets (`fw/wp2-stub/src/card.rs`): `param_id` 0 is the "Apps" tile (opens the menu). `N` = 1…8 is the app in
 slot `N − 1`: create reads its 64-byte record `/NAND:/wp2apps/<slot>.wgt` (title at 0, value at 24, NUL-terminated)
 and draws a grey title and a white value in `font32M`; without a record it shows the package name (header `+8`),
-without a package "Apps". Update reads nothing. The tap function stores `N` in `StubRam.launch` (`+0xB`, was
+without a package "Apps". Update draws the tile again once `StubRam.widget_generation` changed. The tap function
+stores `N` in `StubRam.launch` (`+0xB`, was
 padding) and opens view `0xF0`; the loader takes it at LAYOUT and launches that slot as a row tap does (an
 uninstalled slot leaves the menu; an older loader ignores the byte and shows the menu). A refused loader load
 clears it. The app writes the record with an `lv_submit` WIDGET record (op `0x14`, alone in a batch, payload 64 B,
@@ -989,7 +990,18 @@ entry in it for the apps' alarms (`fw/wp2-stub/src/alarm.rs`). JX402 `1.0.0.73`.
 | Clock | `0x100E5B58()` → u64 ms from the PMU's 8 Hz counter, which runs in deep sleep | high (static) |
 | Interrupt | PMU notify 5 → `0x101212F8(dev)`, dev = `**0x100E5DDC` → the runner again. The emulator counts the 8 Hz clock but never raises the alarm (the stock's planned runs do not come either) | high (emulator) |
 | From a dark screen | a full wake lock (`0x101B59A8(id)`), then `OPEN_VIEW` from the runner: the view is laid out, `Exit S1`, `display blanking off` | high (emulator, S1); deep sleep not checked |
+| Alarms over a reboot | stub 45: `/NAND:/wp2apps/alarm.cfg`, 24 × u32 UTC seconds (`0x100C148C`), read at the first face's load: the RTC runs through the reset and the time zone is loaded by then | high (emulator) |
 | Message time | `0x100C148C()` → now as the message record has it (the ANCS parser `0x10052A64` writes it big-endian at `+2`); app type `0xFF` = an app without its own icon | high (static) |
+
+## Battery level over Bluetooth
+
+Stub 45 (`fw/wp2-stub/src/bat.rs`, PR #117). JX402 `1.0.0.73`. The stock always answers 100 %.
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Service | the static GATT table has the Battery Service at handles 16–19 (entry `0x101DF304`: attributes, count); the stub's has three attributes more (Battery Level Status `0x2BED`), so every later handle moves by 3. A host that kept the old handles over the update has to look again: Service Changed (`0x2A05`) is there; iOS copes, a bonded Android phone is not tried | high (emulator), medium (phones) |
+| Report | the battery check calls the stub at `0x1014A4FE`: it notifies a changed level or state, and sends the level over HFP | high (emulator: BLE), HFP not seen here |
+| Level | the watch's own percent `0x101CE6FC`, charger state `0x101CE702` (1 discharging, 3 charging, 4 full), plugged `0x101CE70E` | high |
 
 ## App crashes
 
@@ -1021,7 +1033,8 @@ handler's own storage flush (`0x100C6234`) hits, so the first fault is masked.
 | Persistence | the mirror is inside data_storage type 1 (`0x3800ACD0`, 0x12F8 B, NOR ring at 0x488000, table `0x101F2C78`). `0x101B5A6E(type, -1)` writes a record. Type 1 is written only by `0x100C6234` (power-off `0x10148C60`, menu reboot `0x10148CF4`, `0x101CE678`, the fatal handler) and the factory reset. `AT REBOOT` and a watchdog reset go straight to `0x100EEFF4` and lose a list change: in the emulator a `0x9055` unlist was gone after `AT REBOOT` | high (static + emulator) |
 
 The guard (wp2-core `wfguard.rs`, the same code for both models; stub header version 2, fields 9..13) keeps
-`/NAND:/wp2wfgrd`: 8 B `'G', stage, deaths, 0, u32 id`, for the active face only.
+`/NAND:/wp2wfgrd`: 12 B `'G', stage, deaths, 0, u32 id, u32 clock` (UTC seconds when it was set; 8 B without it before
+stub 45), for the active face only.
 
 | Stage | Set by | A boot that finds it for the active face |
 |---|---|---|
@@ -1029,6 +1042,11 @@ The guard (wp2-core `wfguard.rs`, the same code for both models; stub header ver
 | 1 loading | boot, or the parser getting a picked face | falls back at once |
 | 2 loaded | `lv_timer` 3 s after "loading" | a death; the 3rd in a row falls back |
 | no file | `lv_timer` 65 s after "loading" (covers the first minute tick); power off, menu reboot, OTA reboot | loading |
+
+Since stub 45 a flag that was set 65 s ago or earlier by the RTC counts as no file, whatever its stage: glances of a
+few seconds never let the 65 s `lv_timer` run out, so three unrelated restarts in as many days used to cost the face
+(issue #123). A clock that was never set or went back, and an older stub's flag, keep the table's rules. The clock is
+`0x100C148C()` (Watch 3 Pro `0x100B3CCC()`). A hung face cannot pass as one that ran: the watchdog resets after 11 s.
 
 A flag of another id is stale (the change to that face was lost with the reset) and is replaced. A fallback makes the
 next listed built-in after the bad one active, round the list (with none listed the active entry becomes the next of
@@ -1074,8 +1092,8 @@ Not covered:
   list editor preview;
 - the photo face and new content under the id that is already active: picked at run time they are not armed by the
   parser and cost one more fault;
-- three hard resets in a row within 65 s of screen-on time fall back without need, and so does one reset in the 3 s
-  after a load;
+- three hard resets in a row, each within 65 s of the last load, fall back without need, and so does one reset in the
+  3 s after a load; a clock set forward in that time spares a bad face one death;
 - `AT REBOOT` counts as a death (kept on purpose: it is a way out of a hung face);
 - if NAND does not take the flag there is no guard;
 - four of the nine sites never ran in the e2e, on either model (checked against the stock bytes only): power off and
@@ -1328,17 +1346,17 @@ emulator: `GETVERSION:1.0.1.77-fmc`). Emulator (virtual BLE only): both models s
 ## Cinder: deleted stock apps
 
 Cinder (firmwares/cinder) hides the stock app list rows outside `KEEP` (2 Heart Rate, 3 Blood Oxygen,
-4 Active Score, 5 Activity, 6 Sleep, 7 Stress, 12 Music, 23 Find My Phone, 24 Settings) and deletes those apps: their
+4 Active Score, 5 Activity, 6 Sleep, 7 Stress, 12 Music, 17 Stopwatch, 18 Timers, 19 Alarms, 23 Find My Phone, 24 Settings) and deletes those apps: their
 views, their widgets and the Exercise videos. Static work on the stock 1.0.0.73 `app.bin` (capstone), checked in the
 emulator (`tests/test_cinder_delete_e2e.py`). The code of the deleted apps stays in `app.bin`; nothing can reach it.
 
 | Item | Finding | Confidence |
 |---|---|---|
-| Row targets | `0x101EAF40` `{icon, label, target}`: a target ≤ `0xF4` is a view id, above it a launch function. Functions: row 1 opens `0x6D`/`0x6E` (Exercise records), 2 `0x101D7EF8(…, 0xB2)` app_heart, 4 `(…, 0xE8)` vitality data, 5 `(…, 0x79)` activity, 6 `(…, 0xE9)` sleep data, 7 `OPEN_VIEW(0x9B)` stress, 8 `0xDA`/`0xD9` cycles, 9 `0xEB` world clock connect, 14 `(…, 0x5A)` weather. `drop_views` in firmware.toml names every view of rows 0, 1, 8–11, 13–21 (49 views) | high (static) |
+| Row targets | `0x101EAF40` `{icon, label, target}`: a target ≤ `0xF4` is a view id, above it a launch function. Functions: row 1 opens `0x6D`/`0x6E` (Exercise records), 2 `0x101D7EF8(…, 0xB2)` app_heart, 4 `(…, 0xE8)` vitality data, 5 `(…, 0x79)` activity, 6 `(…, 0xE9)` sleep data, 7 `OPEN_VIEW(0x9B)` stress, 8 `0xDA`/`0xD9` cycles, 9 `0xEB` world clock connect, 14 `(…, 0x5A)` weather. `drop_views` in firmware.toml names every view of rows 0, 1, 8–11, 13–16, 20, 21 (40 views) | high (static) |
 | Missing view entry | with the entry taken out of the table, `OPEN_VIEW` refuses cleanly (`view(106) entry not registered`, returns −1), but the launch function `0x101D7EF8` (rows, widget taps) jumps the stack to the missing id (`jump 16 -> 233`): the face loses focus and touch does nothing until the crown resets to the clock. So the entries stay | high (emulator) |
 | `gone_view` (stub header 6) | a dropped entry keeps its id and name, its proc becomes the stub's `view::wp2_gone_view` (desc 0): at PRELOAD it starts a one-shot `lv_timer` on the stock pop `0x101897FD` and returns 0. Both paths come back where they started within a tick: `jump 16 -> 106`, `jump 106 -> 16`; `jump 16 -> 233`, `jump 233 -> 16` (launch function called on `ui_service`) | high (emulator) |
 | Other openers | a scan for `movs r0/r1, #id` before `OPEN_VIEW`/jump/`0x101D7EF8` finds the jumps to dropped ids (`0x45`, `0xD9`, `0xDE`) only inside dropped views' own code; `OPEN_VIEW(0xCD)` at `0x1005DCB0` is the launcher's side-key shortcut (Calculator); `OPEN_VIEW(0x6A)` at `0x1006C926` opens the Exercise list from outside. 22 call sites load the id another way (tables, presenters): `gone_view` covers them as well | medium (static) |
-| Widgets | `wgt_reg` slots of deleted apps (`keep_widgets` leaves `0x00`, `0x01`–`0x18` and `0x5D` activity, `0x19`–`0x1E` heart rate, `0x1F`–`0x24` blood oxygen, `0x25`–`0x2A` stress, `0x2B`–`0x30` sleep, `0x5E` active score, `0x44`–`0x47`, `0x5C` music) are cleared. A card then draws a red placeholder with the id for each (`wgt_reg not found, wgt_id:46`), so the list itself is pruned: the stub replaces CardList's read of property 0x2F (`bl 0x100E096C` at `0x1009B7F8`) with `card::wp2_cards_read`, which drops widgets whose slot is empty and view cards whose view is missing or has `gone_view` (`wp2_core::cards::prune`), then empty cards. The emulator's default list (`93,97 | 25,46,35 | 92,4,90/2 | 72,81,83`) becomes activity alone, heart rate with sleep and blood oxygen, the music and steps tiles (`CardList: 208 209 210`) | high (emulator) |
+| Widgets | `wgt_reg` slots of deleted apps (`keep_widgets` leaves `0x00`, `0x01`–`0x18` and `0x5D` activity, `0x19`–`0x1E` heart rate, `0x1F`–`0x24` blood oxygen, `0x25`–`0x2A` stress, `0x2B`–`0x30` sleep, `0x36`–`0x3A` timer, `0x3F` and `0x41`–`0x43` stopwatch, `0x5E` active score, `0x44`–`0x47`, `0x5C` music) are cleared. A card then draws a red placeholder with the id for each (`wgt_reg not found, wgt_id:46`), so the list itself is pruned: the stub replaces CardList's read of property 0x2F (`bl 0x100E096C` at `0x1009B7F8`) with `card::wp2_cards_read`, which drops widgets whose slot is empty and view cards whose view is missing or has `gone_view` (`wp2_core::cards::prune`), then empty cards. The emulator's default list (`93,97 | 25,46,35 | 92,4,90/2 | 72,81,83`) becomes activity alone, heart rate with sleep and blood oxygen, the music and steps tiles (`CardList: 208 209 210`) | high (emulator) |
 | Widget tap actions | ids 1–24 activity views, 25–30 app_heart (`0x101D7EF8`), 31–36 SpO2 `0x73`, 37–42 stress `0x9B`, 43–48 sleep `0xE9`, 49–53 and 97–98 weather `0x5A`, 54–58 timer `0x63`, 59–62 breathing `0x8C`, 63, 65–67 stopwatch `0x1C`, 68–71 no action, 72–86 phone call views, 87–91 Exercise `0x6B`, 92 music `0x90`, 93 activity `0x79`, 94 vitality `0xE8`, 95–96 cycles `0xDA` | high (static) |
 | `/NAND:E` | the only path on it is `"/NAND:E/%d.ajs"` (`0x10218005`), read from three places between `sport_prepartion_view`'s desc and `sport_prompt_sel_view`'s (Exercise preparation, a dropped view); the other `"/NAND:E"` reference is the mount table (`0x101DF778`) | high (static) |
 | Empty res_e | `ota-image --empty-res-e` (firmware.toml `empty_res_e`): res_e is a 64-byte SDFS with no files, byte for byte the empty SDFS the stock fixture NAND holds at `0x5BE9000` (`"sdfs.bin"`, count 0, size `0x40`). ota.xml: `file_size` the stored bytes, `orig_size` 64, `checksum` CRC32 of the raw bytes (as the stock: `0xA8749CF2` is the CRC of the unpacked res_e), `version` 5 → 6. The image is 17.7 MB instead of 56.9 MB; `fwkit verify` ok | high (static) |
@@ -1628,7 +1646,7 @@ Stub 25 (fw/wp2-stub/src/settings.rs, key.rs). Emulator, JX402 1.0.0.73.
 | Row content | `0x101B429E(row, icon, title, subtitle, data)`: icon at (0x18, 0x28), title at (0x54, 0x13), subtitle at (0x54, 0x3D) colour `0xAD55`; title and subtitle are `{char *, 0}` records that the label re-reads on refresh. Icons are `lv_img_dsc` at `data+0x84+12i`, titles at `data+0x144+8i` | high |
 | Order | 0 Watch face settings, 1 App view, 2 Display & Brightness, 3 Sounds, 4 Return to watch, 5 Do Not Disturb, 6 Quick Gestures, 7 Haptic, 8 Workout detection, 9 Language, 10 System Menu, 11 User Guide, 12 About | high (emulator) |
 | Our row | 14th, below About, with row 0's watch icon. Its subtitle is `StubRam.pick_name`, read from `dbl.cfg` at layout. The loader's pop back lays Settings out again, so the subtitle is fresh | high (emulator) |
-| "Hidden apps" | 15th row, Cinder and Ember from stub 43, with row 1's icon (App view): docs/firmwares.md "Hidden stock apps" | high (emulator) |
+| "Hidden apps" | 15th row, Cinder and Ember from stub 43, with row 1's icon (App view): docs/firmwares.md "Hidden apps" | high (emulator) |
 | Double press | the launcher key callback (literal `0x1005E170` → `0x1005DB09`) gets `0x04000001` only when no view took it. A second press within 400 ms → `launch = slot + 1`, `OPEN_VIEW(0xF0)`. The first press stays the stock's (face → app list, else the clock) | high (emulator) |
 
 From stub 36 the byte may be an action (`layout::DOUBLE_ACTIONS`): ux2sys `0x4E` 1 / 2 (play / pause, by `0x4D`), the
@@ -1689,6 +1707,22 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 | Transitions | style property `0x67` = `{u16 *props (0 ends it), user_data, path_cb, time, delay}` works on states; `lv_obj_get_style_prop(obj, part, prop) 0x101C6E07`; clip corner is `0x17` and cuts children | high (emulator) |
 | Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
 | Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |
+
+## Music screen (Ember, stub header 24)
+
+JX402 1.0.0.73 and jx402_08 1.0.1.77, disassembly, then the emulator with a phone made of RAM stubs (2026-12-28;
+tests/test_player_e2e.py, tests/test_ember_wp3_e2e.py `test_player`). Our proc: `fw/wp2-stub/src/music.rs`.
+
+| Item | Watch Pro 2 | Watch 3 Pro | Confidence |
+|---|---|---|---|
+| View | `0x90` `music_main_view`, presenter `0x10073F59`, descriptor `0x101ED228` | `0x90`, presenter `0x10060A81`, descriptor `0x10218564` | high |
+| Properties | link `0x31`, media there `0x4C`, playing `0x4D`, command `0x4E`, info `0x4F`, volume `0x50` | `0x34`, `0x53`, `0x54`, `0x55`, `0x56`, `0x57` | high |
+| Info, volume, commands | title at 0, artist at `0x41`, 0x41 bytes each; `{u8 most, u8 now}`; 1 play, 2 pause, 3 previous, 4 next, 5 louder, 6 quieter | the same | high |
+| Repaint | the phone's media message posts event `0xD3`; the launcher (table at `0x1005E054`, entry 8, `0x1005E3F9`) posts PAINT to `0x90`, `0x91` and `0x64` through `0x101AD11E(view)`. Nothing repaints it by a timer | launcher table at `0x10045A78`, `0x10045FB9`: `0x1019DD58(5, …, {0x90, 0x10A, 0x91}, 3)`; one view: `0x101D5720(view)` | high (static); the post itself: emulator |
+| Keys | message 13, data `{u32 key, u8 taken}`. Quick Gestures `0x20000036`, `0x10000036`: properties `0x8F`, `0x90`, bit 2 next, bit 3 previous | the same keys: property `0xBB` asked with 2 or 3 in its first byte, +0 u8 on, +0x1A u16 action (1 play or pause, 2 previous, 3 next, 4 louder, 5 quieter). The user's button `0x40000001`: asked with 0, three slots of 8 bytes from +9 `{u8 kind, u16 action}`, kind 2 is music | high (static), emulator with faked settings |
+| On the cards | widget `0x5C` (class 3, tap `0x90`, entry in `wgt_reg`): create `0x100A3165`, update `0x100A2FF5` every second, title and three pictures, no artist | no music widget in `wgt_reg`; view `0x10A` `card_music_main_view`, presenter `0x10060A9D`, descriptor `0x10218534`: the music screen as a card | high |
+| Volume popup | hides after 2 s; the crown sends a step every 6 events and buzzes (property `0x26` = 8) | the same | high (static) |
+| Not checked | a real phone: how fast the answers come, long titles, the volume of an Android phone | | — |
 
 ## Watch 3 Pro: Ember (jx402_08 1.0.1.77, stub header 0x10)
 

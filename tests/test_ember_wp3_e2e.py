@@ -8,10 +8,11 @@ import subprocess
 import unittest
 from unittest import mock, skipUnless
 
+from tests import test_music_e2e as media
 from tests.e2e import harness
 from tests.test_demo_e2e import save_png
 from tests.test_wfguard_e2e import wp3_preview
-from wp2apps import paths
+from wp2apps import firmware, paths
 
 APP = paths.ROOT / "target/ember/app-wp3.bin"
 RES_E = APP.with_name("res_e-wp3.bin")
@@ -209,7 +210,7 @@ class EmberWp3Test(unittest.TestCase):
 
     def test_stock_apps(self):
         """The deleted ones are gone from the List and the Grid (frames), and their views go back at once."""
-        emu, (gone, kept) = self.emu, ((0x6A, 0xCD), (0xF6, 0x81, 0x61))
+        emu, (gone, kept) = self.emu, ((0x6A, 0xCD), (0xF6, 0x81, 0x61, 0x1C))
         self.button()
         self.on(LIST_VIEW)
         self.shot("0-list")
@@ -236,6 +237,63 @@ class EmberWp3Test(unittest.TestCase):
             harness.swipe(emu, 233, 380, 233, 100, steps=4, pause=1)
         at = self.shot("3-grid-end")
         self.assertGreater(sum(max(at(x, y)) > 60 for x in range(0, 466, 4) for y in range(0, 466, 4)), 200)
+        self.no_faults()
+
+    def test_player(self):
+        """As tests/test_player_e2e.py on this watch: its own properties, its Quick Gestures setting (0xBB)."""
+        emu, view = self.emu, 0x90
+        ids = dict(S=STUB_RAM, VOL=STUB_RAM + 0xFE0, REC=STUB_RAM + 0xFE8, UX2SYS_GETTERS=0x10220DE4, PHONE_LINK=0x34,
+                   MEDIA_AVAILABLE=0x53, MEDIA_PLAYING=0x54, MEDIA_CMD=0x55, MEDIA_INFO=0x56, VOLUME=0x57)
+        self.enterContext(mock.patch.multiple(media, **ids))
+        proc = struct.unpack_from("<I", APP.read_bytes(), firmware.WP3_STUB_OFFSET + 0x5C)[0]
+
+        def repaint():
+            emu.call(0x101D5721, view)  # posts PAINT, as the launcher does on the phone's media events (0xD3)
+            emu.sleep(1.5)
+
+        emu.call(harness.OPEN_VIEW, view, 0)
+        emu.sleep(2)
+        self.on(view)
+        self.shot("0-no-phone")
+        media.fake_media(emu)
+        media.fake_volume(emu)
+        repaint()
+        self.shot("1-playing")
+        for x, y, cmd in ((233, 240, 2), (233, 240, 1), (95, 240, 3), (371, 240, 4), (285, 356, 5), (181, 356, 6)):
+            n = media.recorded(emu)[1]
+            self.tap(x, y)
+            self.assertEqual(media.recorded(emu), (cmd, n + 1))
+        for step, cmd in ((-80, 5), (80, 6)):
+            n = media.recorded(emu)[1]
+            emu.send(*[f"r {step}"] * 6, pause=0.5)
+            self.assertEqual(media.recorded(emu), (cmd, n + 1), "the crown")
+        emu.poke(STUB_RAM + 0xF30, "夜に駆ける".encode().ljust(0x41, b"\0") + "Кино".encode().ljust(0x41, b"\0"))
+        repaint()
+        self.shot("2-scripts")
+        # 0xBB: the gesture on with next (3); the user's button (0x40000001) with previous (2) in its first slot
+        get, at = STUB_RAM + 0xEC0, STUB_RAM + 0xFF0
+        emu.poke(get, struct.pack("<10H", 0x2101, 0x7001, 0x2103, 0x8341, 0x2102, 0x7241, 0x8141, 0x2000, 0x4770, 0))
+        emu.poke(media.UX2SYS_GETTERS + 0xBB * 12 + 4, struct.pack("<I", get | 1))
+        for key, cmd in ((0x20000036, 4), (0x40000001, 3)):
+            emu.poke(at, struct.pack("<2I", key, 0))
+            n = media.recorded(emu)[1]
+            emu.call(proc, view, 13, at, thread=b"ui_s")
+            self.assertEqual((harness.u32(emu, at + 4), media.recorded(emu)), (1, (cmd, n + 1)), hex(key))
+        for _ in range(3):
+            self.button()
+            self.on(CLOCK_VIEW)
+            emu.call(harness.OPEN_VIEW, view, 0)
+            emu.sleep(2)
+            self.on(view)
+        # the card next to the face is another view with the same proc; both are laid out here
+        emu.call(harness.OPEN_VIEW, 0x10A, 0)
+        emu.sleep(2)
+        self.on(0x10A)
+        self.shot("3-card")
+        n = media.recorded(emu)[1]
+        self.tap(371, 240)
+        self.assertEqual(media.recorded(emu), (4, n + 1))
+        self.button()
         self.no_faults()
 
     def test_slot_frame(self):

@@ -51,7 +51,7 @@ const OUT_RIGHT_MID: u32 = 0x14;
 pub(crate) const ICON: usize = 96;
 // The emulator's GPU model reads 3-byte pixels only behind this header (cmf-watch-utils acts_vg_resource_packed);
 // the firmware programs the GPU the same way for stock icons and ours.
-const HEAD: usize = 64;
+pub(crate) const HEAD: usize = 64;
 const CIRCLE: u16 = 0x2966;
 const GLYPH: u16 = 0xF79E;
 
@@ -163,7 +163,7 @@ fn chain(cont: Obj, first: Obj, hidden: &[u8]) {
 
 /// A row per installed app at the top of the list (its package icon, else the Custom Apps one, and its name; a tap
 /// starts it, its end comes back here), then the stock rows whose index is in `keep` (stock order, docs/firmwares.md
-/// lists them) and the user did not hide (wp2_core::hidden; a long press on one offers it). Apps in slot order.
+/// lists them) and, of both, only what the user did not hide (wp2_core::hidden; a long press offers it). Apps in slot order.
 /// Without the stock rows built, the list stays stock.
 pub fn app_rows(data: *mut u8, keep: &[u8]) {
     let cont = container(data);
@@ -171,14 +171,15 @@ pub fn app_rows(data: *mut u8, keep: &[u8]) {
         return;
     }
     let mut first: Obj = core::ptr::null_mut();
-    for slot in 0..SLOTS {
+    let hide = hidden::read();
+    for slot in slots(hide) {
         if let Some(row) = app_row(cont, data, slot) {
             first = if first.is_null() { row } else { first };
         }
     }
     let mut hidden = [0u8; ROWS as usize];
     let mut n = 0;
-    let shown = shown(keep);
+    let shown = shown(keep, hide);
     for i in 0..ROWS {
         let row = stock!(OBJ_GET_CHILD, fn(Obj, i32) -> Obj)(cont, i.into());
         if shown(i) {
@@ -214,10 +215,14 @@ fn long_press(obj: Obj, slot: u8) {
                                                                                        app_user(slot));
 }
 
-/// The stock rows that show: in `keep` and not hidden by the user.
-fn shown(keep: &[u8]) -> impl Fn(u8) -> bool + '_ {
-    let mask = hidden::read();
-    move |i| keep.contains(&i) && mask & 1 << i == 0
+/// The stock rows that show: in `keep` and not hidden by the user (`hide`: hidden::read).
+fn shown(keep: &[u8], hide: u64) -> impl Fn(u8) -> bool + '_ {
+    move |i| keep.contains(&i) && !hidden::is_hidden(hide, i)
+}
+
+/// The app slots whose app, if there is one, shows.
+fn slots(hide: u64) -> impl Iterator<Item = u8> {
+    (0..SLOTS).filter(move |&s| !hidden::is_hidden(hide, hidden::slot(s)))
 }
 
 /// A long press on a stock row or icon: the loader's sheet with "Hide"
@@ -225,6 +230,22 @@ fn stock_long_press(obj: Obj, i: u8) {
     if hidden::can_hide(i) {
         long_press(obj, LAUNCH_STOCK - 1 + i);
     }
+}
+
+pub(crate) const SMALL: usize = ICON / 2;
+
+/// The icon of the app in `slot` at half its size, as `image_block`.
+pub(crate) fn small_icon(slot: u8) -> Option<(*mut u8, *const ImgDsc)> {
+    let (big, _, _) = app_icon(slot)?;
+    let px = unsafe { core::slice::from_raw_parts(big.add(HEAD), ICON * ICON * 3) };
+    let made = image_block(SMALL, |out| {
+        for (rows, out) in px.chunks_exact(2 * ICON * 3).zip(out.chunks_exact_mut(SMALL * 3)) {
+            wp2_core::ongoing::halve(rows, out);
+        }
+        true
+    });
+    unsafe { heap::free(RES, big) };
+    made
 }
 
 fn app_user(slot: u8) -> *mut u8 {
@@ -298,12 +319,13 @@ pub extern "C" fn wp2_applist_grid(view: *mut u8) -> i32 {
 }
 
 /// An icon per installed app first (slot order; a tap starts it, its end comes back here), then the stock icons whose
-/// index is in `keep` and the user did not hide. Without the stock icons built, the grid stays stock.
+/// index is in `keep`; of both only what the user did not hide. Without the stock icons built, the grid stays stock.
 pub fn grid_apps(data: *mut u8, keep: &[u8]) {
     let cont = grid_container(data);
     let mut ours: [Obj; SLOTS as usize] = [core::ptr::null_mut(); SLOTS as usize];
     let mut n = 0;
-    for slot in 0..SLOTS {
+    let hide = hidden::read();
+    for slot in slots(hide) {
         if let Some(img) = app_icon(slot).and_then(|(block, dsc, _)| grid_icon(cont, block, dsc, open_app, app_user(slot))) {
             long_press(img, slot);
             ours[n] = img;
@@ -313,7 +335,7 @@ pub fn grid_apps(data: *mut u8, keep: &[u8]) {
     if cont.is_null() {
         return;
     }
-    let shown = shown(keep);
+    let shown = shown(keep, hide);
     let objs = unsafe { *(data.add(G_OBJS) as *const *mut Obj) };
     for i in (0..ROWS).filter(|&i| shown(i)) {
         stock_long_press(unsafe { *objs.add(i.into()) }, i);

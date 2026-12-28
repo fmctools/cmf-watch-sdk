@@ -5,6 +5,7 @@ use wp2_core::fs;
 use wp2_core::layout::{slot_path, stub_ram, StubRam, E_NOMEM, FACE_PATH, LOADER_SLOT, NO_FACE};
 use wp2_core::load::load;
 
+const LAYOUT: u32 = 3;
 const DELETE: u32 = 4;
 const PAINT: u32 = 5;
 const DEFOCUS: u32 = 8;
@@ -76,6 +77,7 @@ pub extern "C" fn wp2_view_proc(view_id: u32, msg: u32, data: *mut c_void) -> i3
         ram.note_slot = 0; // an app may have written `ncfg` (notes.rs)
         release(ram);
         ram.loader_state = 0;
+        crate::alarm::view_gone();
     }
     rc
 }
@@ -115,6 +117,7 @@ fn load_loader(ram: &mut StubRam, view_id: u32, data: *mut c_void) -> i32 {
 }
 
 const SUSPEND: u32 = 0x82;
+const RESUME: u32 = 0x83;
 // JX402 1.0.0.73 (docs/recon.md, "figOS firmware, AOD"): the ux2sys getter and the AOD-on property early-suspend reads
 // right after SUSPEND; the view stack's top id; the panel's mode (1 lit, AOD); the launcher's state, whose +0x1D bit 0
 // makes late-resume run AOD exit; the stock AOD enter (opens the overlay, msgbox 0x113)
@@ -156,6 +159,19 @@ type Presenter = extern "C" fn(u32, *mut c_void, u32, *mut c_void) -> i32;
 /// gives the stock face, and so does every later message of that view. A presenter gets (id, view data, msg, param),
 /// a proc (id, msg, param, or the view data for none, docs/recon.md "View table").
 pub extern "C" fn wp2_face_presenter(view_id: u32, data: *mut c_void, msg: u32, param: *mut c_void) -> i32 {
+    if msg == DELETE {
+        crate::ongoing::leave();
+    }
+    let rc = face(view_id, data, msg, param);
+    match msg {
+        LAYOUT if rc >= 0 => crate::ongoing::laid_out(data),
+        FOCUS | SUSPEND | RESUME => crate::ongoing::update(),
+        _ => {}
+    }
+    rc
+}
+
+fn face(view_id: u32, data: *mut c_void, msg: u32, param: *mut c_void) -> i32 {
     let ram = stub_ram();
     if msg == PRELOAD {
         ram.face_app = face_slot(true);

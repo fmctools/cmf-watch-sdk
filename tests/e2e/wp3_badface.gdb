@@ -37,7 +37,7 @@ commands
   continue
 end
 # every flag the stub writes
-break *0x1011617c if $r2 == 8 && *(unsigned char *)$r1 == 0x47
+break *0x1011617c if $r2 == 12 && *(unsigned char *)$r1 == 0x47
 commands
   silent
   printf "FLAG id=%u stage=%u deaths=%u\n", *(unsigned *)($r1 + 4), *(unsigned char *)($r1 + 1), *(unsigned char *)($r1 + 2)

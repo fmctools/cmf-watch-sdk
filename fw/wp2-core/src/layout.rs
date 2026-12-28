@@ -19,7 +19,7 @@ pub const LAUNCH_SHEET: u8 = 0x40;
 pub const LAUNCH_SHELL: u8 = 0x3F;
 // StubRam.launch: the "Double press" row in the stock Settings (stub 25): the loader shows its app picker
 pub const LAUNCH_PICK: u8 = 0x3E;
-// StubRam.launch: the "Hidden apps" row in the stock Settings (stub 43): the loader lists the hidden stock apps
+// StubRam.launch: the "Hidden apps" row in the stock Settings (stub 43): the loader lists the hidden apps
 pub const LAUNCH_HIDDEN: u8 = 0x3D;
 // StubRam.launch (stub 43): LAUNCH_STOCK + i stands for stock app i (0..24) where an app has its slot + 1; only with
 // LAUNCH_BACK | LAUNCH_SHEET, a long press on its row. Past every slot + 1, before the codes above
@@ -97,7 +97,18 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      Settings brings it back; no new hook
 // 44 = Cinder, Ember: screens slide in and out on the composer (fw/wp2-stub/src/fx.rs, StubRam::fx), with a copy of the
 //      screen they leave; stub header version 22
-pub const STUB_VERSION: u32 = 44;
+// 45 = Watch Pro 2: the phone sees the watch's real battery and that it charges (bat.rs, header version 23), and a
+//      pushed widget record shows on a card that is already laid out (card.rs `update`), an app's alarm outlives a
+//      reboot and opens its app once another one that ran is gone (alarm.rs). Both watches: a restart later
+//      than SURVIVED_MS after the face came up does not count against it (wfguard.rs). Cinder, Ember: the stock
+//      Stopwatch, Timers and Alarms are back in the list
+// 46 = Watch Pro 2: ongoing activities, a chip on the watch face for what an app left running (fw/wp2-stub/src/ongoing.rs,
+//      StubRam.ongoing); no new hook
+// 47 = Ember: our player in place of the stock music screen (music.rs, header version 24; 0x11 on the Watch 3 Pro)
+// 48 = Cinder and Ember: installed apps hide from the app list as the stock ones do (hidden.rs); the loader offers it
+//      from STUB_HIDE_APPS on. Ember: the stock Phone Call is back, on the Watch Pro 2 Exercise and its records too
+pub const STUB_VERSION: u32 = 48;
+pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
 pub fn has_volume(version: u32) -> bool {
@@ -121,6 +132,10 @@ pub const WASM_SLOT: u8 = 0xFB;
 pub const VOLUME_SLOT: u8 = 0xFA;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
+/// The Watch Pro 2's last words of it, past StubRam (up to 0xE00) and msg.rs's buffer: the subscription to the battery's
+/// power state, the stack's struct _bt_gatt_ccc (bat.rs; zeroed at boot)
+pub const BAS_CCC_SIZE: u32 = 0x38;
+pub const BAS_CCC: u32 = STUB_RAM + STUB_RAM_SIZE - BAS_CCC_SIZE;
 // stub 11: 128 KiB. A budget, not a reserve: the stub allocates exactly the image from ResFbHeap, and only while the
 // loader's view is open. Stubs up to 10 take 64 KiB and refuse a bigger loader (END Invalid).
 pub const LOADER_SIZE: u32 = 0x2_0000;
@@ -356,8 +371,8 @@ pub struct StubRam {
     pub push_at_hi: [[u32; 2]; (SLOTS_MAX - SLOTS_STUB8) as usize],
     // stub 31: tick (ms | 1) of the last BLE disconnect alert, for 4-second debounce across the 3 hooks (ble.rs)
     pub disconn_tick: u32,
-    // stub 32: bumped after every write of a `.wgt` record (the stub's PUSH, the loader's save_widget). The Watch 3
-    // Pro keeps a card view alive across swipes to the face and back, so its card redraws on a change (update, 1 s)
+    // stub 32: bumped after every write of a `.wgt` record (the stub's PUSH, the loader's save_widget). Both watches
+    // keep a card view alive across swipes to the face and back, so the card redraws on a change (update, 1 s)
     pub widget_generation: u32,
     // stub 33: Cinder's page dots (fw/wp2-stub/src/dots.rs): when they show, their lv_timer, the block
     // with two graphic buffers (drawn into in turn) and the dots::mask for `dots_n` pages, 1 = they are on the panel
@@ -391,6 +406,21 @@ pub struct StubRam {
     pub swipe_speed: i16,
     pub swipe_at: u32,
     pub swipe_dev: u32,
+    // stub 45 (fw/wp2-stub/src/bat.rs): the last power state sent and the last percent + 1 sent over HFP, 0 = none
+    // since the connect
+    pub last_bas_ps: u16,
+    pub last_hfp_bat: u8,
+    // stub 45 (alarm.rs view_gone): a bit per slot whose due alarm opened its app a second time already
+    pub alarm_again: u32,
+    // stub 46 (fw/wp2-stub/src/ongoing.rs): its `extern "C" fn(slot, total, left, kind) -> i32`, ui_service only, 0 on
+    // the Watch 3 Pro; its State in ResFbHeap, 0 = nothing is going on; the watch face's LVGL screen, 0 = it is not laid
+    // out; a bit per slot whose app was deleted
+    pub ongoing: u32,
+    pub ongoing_state: u32,
+    pub ongoing_screen: u32,
+    pub ongoing_gone: core::sync::atomic::AtomicU32,
+    // Ember's player (fw/wp2-stub/src/music.rs): its state while view 0x90 is laid out, 0 = it is not
+    pub music: u32,
 }
 
 pub const NO_FACE: u8 = 0xFF;
@@ -477,6 +507,8 @@ mod tests {
         // stub 44, fx.api is read by the loader, fx.phase by tests/test_open_anim_e2e.py
         assert_eq!(offset_of!(StubRam, fx), 0xD58);
         assert_eq!(offset_of!(crate::fx::Fx, phase), 0x2A);
+        // stub 46, read by tests/test_ongoing_e2e.py; the loader reads `ongoing`
+        assert_eq!((offset_of!(StubRam, ongoing), offset_of!(StubRam, ongoing_state)), (0xDEC, 0xDF0));
         assert!(size_of::<StubRam>() <= 0xE00);
     }
 
