@@ -118,7 +118,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 54 = Watch Pro 2: "Custom" in the stock's Haptic (vibration.rs, StubRam.vibration, header version 26). Ember on
 //      it: the charging screen by @krtkygpta (charge.rs). Ember, both watches: a color picked in the face editor puts
 //      the accent back to the face's (accent.rs; header version 0x12 on the Watch 3 Pro)
-pub const STUB_VERSION: u32 = 54;
+// 55 = Ember on the Watch Pro 2: the stock's charging objects stay hidden under ours (charge.rs); no new hook
+pub const STUB_VERSION: u32 = 55;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

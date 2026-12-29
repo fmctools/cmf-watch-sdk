@@ -15,6 +15,8 @@ use crate::stock::*;
 const BOX: u32 = 0x106;
 const STOCK_PROC: usize = 0x1006_8CA5;
 const MSGBOX_CLOSE: usize = 0x101B_9EF7;
+/// LVGL's hidden flag (activity.rs's hide): kept on every stock object from CREATE on — see hide_stock
+const HIDDEN: u32 = 1;
 // what the box's proc gets
 const CREATE: u32 = 0x19;
 const GONE: [u32; 2] = [0x1A, 0x1B];
@@ -58,6 +60,7 @@ pub extern "C" fn wp2_charge(id: u32, event: u32, arg: *mut c_void, o: Obj) -> i
             // the box itself stays for the next one, so nothing is set on it
             let root = boxed(o, 466, 466, 0, 0);
             layout(root);
+            hide_stock(o, root);
             refresh(root);
             state(o).timer =
                 stock!(LV_TIMER_CREATE, fn(extern "C" fn(*const Obj), u32, Obj) -> *mut u8)(tick, 1000, root);
@@ -82,6 +85,19 @@ extern "C" fn tick(timer: *const Obj) {
 
 extern "C" fn tapped(_e: *mut u8) {
     stock!(MSGBOX_CLOSE, fn(u32, u32))(BOX, 0);
+}
+
+/// The stock's objects in the box stay hidden, always: our root covers the panel while shown, and the
+/// view under the box is the face while closed — a tap goes there, never to the stock's charging
+/// animation showing through a gap our fade leaves. They stay alive for the stock's own delete.
+fn hide_stock(o: Obj, ours: Obj) {
+    let n = stock!(LV_OBJ_GET_CHILD_CNT, fn(Obj) -> u32)(o) as i32;
+    for i in 0..n {
+        let c = child(o, i);
+        if !c.is_null() && c != ours {
+            stock!(LV_OBJ_ADD_FLAG, fn(Obj, u32))(c, HIDDEN);
+        }
+    }
 }
 
 fn layout(o: Obj) {
