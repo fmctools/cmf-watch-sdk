@@ -54,6 +54,58 @@ class AdapterTest(unittest.TestCase):
                                             (link.CMD_W, bytes(200), True), (link.CMD_W, bytes(20), False)])
         self.assertEqual(got, [b"\x01\x02"])
 
+    def repeats(self, *notifications):
+        """What passes the filter of (time, data) notifications on one characteristic."""
+        now = [0.0]
+        r = blegatt.Repeats(clock=lambda: now[0])
+        seen = []
+        for at, data in notifications:
+            now[0] = at
+            if not r.repeat(link.CMD_N, data):
+                seen.append((at, data))
+        return seen
+
+    def test_repeats(self):
+        # each pair gives one; the third "b" and the late "c" are genuine
+        self.assertEqual(self.repeats((0.000, b"a"), (0.002, b"a"), (0.120, b"a"), (0.121, b"a"), (0.123, b"b"),
+                                      (0.124, b"b"), (0.125, b"b"), (0.200, b"c"), (0.300, b"c")),
+                         [(0.000, b"a"), (0.120, b"a"), (0.123, b"b"), (0.125, b"b"), (0.200, b"c"), (0.300, b"c")])
+
+    def test_repeats_interleaved(self):
+        self.assertEqual(self.repeats((0.000, b"s"), (0.002, b"s"), (0.100, b"a"), (0.101, b"b"), (0.102, b"a"),
+                                      (0.103, b"b")),
+                         [(0.000, b"s"), (0.100, b"a"), (0.101, b"b")])
+
+    def test_link_without_doubling_keeps_equal_replies(self):
+        # the replies to pipelined messages (channel.Pipe) are equal bytes, a few ms apart
+        single = [(0.000, b"s"), (0.100, b"ok"), (0.105, b"ok"), (0.110, b"ok"), (0.115, b"ok")]
+        self.assertEqual(self.repeats(*single), single)
+
+    def test_repeats_per_characteristic(self):
+        r = blegatt.Repeats(clock=lambda: 0.0)
+        self.assertEqual([r.repeat(u, b"a") for u in (link.CMD_N, link.SHELL_N, link.CMD_N, link.SHELL_N)],
+                         [False, False, True, True])
+
+    def test_subscribe_drops_a_doubled_notification(self):
+        got, clients = [], []
+
+        def make(target, **kw):
+            clients.append(FakeClient(target, **kw))
+            return clients[0]
+
+        async def run(filtered):
+            got.clear()
+            clients.clear()
+            with mock.patch.object(blegatt, "BleakClient", make), mock.patch.object(blegatt, "FILTER_REPEATS", filtered):
+                async with blegatt.gatt_over_ble(ADDR) as gatt:
+                    await gatt.subscribe(link.CMD_N, got.append)
+                    for data in (b"\x01", b"\x01", b"\x02"):
+                        clients[0].notify[link.CMD_N](None, bytearray(data))
+            return list(got)
+
+        self.assertEqual(asyncio.run(run(True)), [b"\x01", b"\x02"])
+        self.assertEqual(asyncio.run(run(False)), [b"\x01", b"\x01", b"\x02"])
+
     def test_name_not_found(self):
         async def run():
             with mock.patch.object(blegatt.BleakScanner, "find_device_by_filter", mock.AsyncMock(return_value=None)):

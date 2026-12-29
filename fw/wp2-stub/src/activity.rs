@@ -1,19 +1,25 @@
 //! Ember's own Activity screen on the Watch Pro 2 (header version 25, `activity`), after the Watch 3 Pro's: the proc of
 //! view 0x79 in place of the stock presenter (docs/recon.md "Activity screen"). Three rings, calories, exercise and
-//! stand, with today's steps below; or, by "Activity" in the stock Settings (settings.rs), three arcs and the steps
-//! in ten segments, with their numbers, after the Watch 3 Pro's old card 0x108. The pages with the graphs next to it
-//! stay the stock's.
+//! stand, with today's steps below; or, by "Activity" in the stock Settings (activity_menu.rs), three arcs and the stand
+//! hours in segments, with their numbers, after the Watch 3 Pro's old card 0x108 (whose segments are the steps).
+//! The pages with the graphs next to it stay the stock's.
 
 use core::ffi::c_void;
 use core::mem::transmute;
 use wp2_core::accent::RINGS;
 use wp2_core::cards::{FOCUS, PRELOAD};
-use wp2_core::rings::{grouped, share, stadium};
+use wp2_core::layout::{ACTIVITY_ARCS, ACTIVITY_SETTINGS};
+use wp2_core::rings::{
+    grouped, segment_end, segments, segments_percent, share, stadium, turn, SEGMENTS_LEN, SEGMENT_GAP,
+};
 
+use crate::accent::{ring, rings_in_accent};
+use crate::card::Ctx;
 use crate::font::{Font, ICONS28, TEXT24, TEXT28, TEXT32};
 use crate::shade::*;
 use crate::stock::*;
 
+const OBJ_GET_CHILD_CNT: u32 = 0x1012_C4AD;
 const LV_STYLE_PAD_LEFT: u32 = 0x12;
 const LV_STYLE_BORDER_WIDTH: u32 = 0x32;
 const LV_STYLE_ARC_WIDTH: u32 = 0x50;
@@ -38,29 +44,30 @@ const MID_Y: i32 = 234;
 const RING_ICONS: [&[u8]; 3] = ["\u{E300}\0".as_bytes(), "\u{E301}\0".as_bytes(), "\u{E302}\0".as_bytes()];
 const STEPS_ICON: &[u8] = "\u{E303}\0".as_bytes();
 
-/// the arcs: middle, where they begin, the middle of the number, and the unit; calories, exercise, stand
+/// the arcs: middle, where they begin, the middle of the number, and the unit; calories, exercise, steps
 const ARC_SIZE: i32 = 230;
 const ARC_WIDTH: u32 = 50;
 const ARC_LEN: u32 = 135;
+const ARC_R: i32 = (ARC_SIZE - ARC_WIDTH as i32) / 2; // of the middle of the band
 type Arc = ((i32, i32), u32, (i32, i32), &'static [u8]);
 static ARCS: [Arc; 3] = [
     ((152, 152), 165, (163, 143), b"Kcal\0"),
     ((152, 314), 60, (163, 267), b"Mins\0"),
-    ((312, 152), 255, (295, 143), b"Times\0"),
+    ((312, 314), 345, (295, 267), b"Steps\0"),
 ];
-/// The steps: ten segments of 16 degrees, 18 apart, that light up whole, with a bright rim.
-const SEGMENTS: u32 = 10;
-const SEGMENT_FROM: u32 = 316;
+/// Stand, top right: a segment for each hour of the goal, that light up whole, with a bright rim.
+const SEGMENT_FROM: u32 = 226;
 const SEGMENT_WIDTH: u32 = 42;
 const RIM_WIDTH: u32 = 13;
-const LIT: u32 = 0x5ACB;
-const RIM: u32 = 0xA534;
+const LIT_OPA: u32 = 140;
 
-// the rings' children: PARTS a ring (track, right and left arc, top and bottom line), the icons, the title, the steps
-const PARTS: i32 = 5;
+// the rings' children: PARTS a ring (track, right and left arc, top and bottom line, the round end of an arc), the icons, the title, the steps
+const PARTS: i32 = 6;
 const STEPS: i32 = 3 * PARTS + 4;
-// the arcs': an arc, its number and its unit each, then the steps': segments, rim, number
-const SEGMENTS_AT: i32 = 3 * ARCS.len() as i32;
+// the arcs': ARC_PARTS each (the track's round end, the arc, the round ends of what is done, the number, the unit), then
+// the stand's: segments, rim, number, unit, and the gaps, one less than segments
+const ARC_PARTS: i32 = 6;
+const SEGMENTS_AT: i32 = ARC_PARTS * ARCS.len() as i32;
 
 fn hide(o: Obj, on: bool) {
     stock!(if on { LV_OBJ_ADD_FLAG } else { LV_OBJ_CLEAR_FLAG }, fn(Obj, u32))(o, HIDDEN);
@@ -68,6 +75,17 @@ fn hide(o: Obj, on: bool) {
 
 fn at(o: Obj, x: i32, y: i32) {
     align(o, CENTER, x - 233, y - 233)
+}
+
+/// The round end of an arc `width` wide. LVGL's own (arc_rounded) stands up to 2 px too far in.
+fn end(parent: Obj, width: i32, color: u32) -> Obj {
+    boxed(parent, width, width, width as u32 / 2, color)
+}
+
+/// ... put at `degrees` of the circle of radius `r` around (x, y).
+fn end_at(o: Obj, (x, y): (i32, i32), r: i32, degrees: i32) {
+    let (dx, dy) = turn(r, degrees);
+    at(o, x + dx, y + dy);
 }
 
 /// An arc of `size` that begins at `start` degrees, `len` long.
@@ -79,7 +97,7 @@ fn arc(parent: Obj, size: i32, width: u32, start: u32, len: u32, color: u32) -> 
     stock!(LV_ARC_SET_BG_ANGLES, fn(Obj, u32, u32))(o, 0, len);
     for part in [0, INDICATOR] {
         style(o, LV_STYLE_ARC_WIDTH, width, part);
-        style(o, LV_STYLE_ARC_ROUNDED, 1, part);
+        style(o, LV_STYLE_ARC_ROUNDED, 0, part);
     }
     style(o, LV_STYLE_ARC_COLOR, color, 0);
     style(o, LV_STYLE_BG_OPA, 0, KNOB);
@@ -96,7 +114,7 @@ fn text(parent: Obj, font: &'static Font, words: &[u8], (x, y): (i32, i32), colo
 fn rings(scr: Obj) -> Obj {
     let rings = boxed(scr, 466, 466, 0, BLACK);
     for i in 0..3 {
-        let (r, color) = (R[i], RINGS[i].into());
+        let (r, color) = (R[i], ring(i).into());
         let track = boxed(rings, LINE + 2 * r + BAND, 2 * r + BAND, r as u32 + BAND as u32 / 2, BLACK);
         style(track, LV_STYLE_BG_OPA, 0, 0);
         style(track, LV_STYLE_BORDER_COLOR, TRACK, 0);
@@ -107,8 +125,9 @@ fn rings(scr: Obj) -> Obj {
             style(o, LV_STYLE_ARC_OPA, 0, INDICATOR);
             at(o, 233 + x, MID_Y);
         }
-        boxed(rings, BAND, BAND, BAND as u32 / 2, color);
-        boxed(rings, BAND, BAND, BAND as u32 / 2, color);
+        for _ in 0..3 {
+            end(rings, BAND, color);
+        }
     }
     for (r, icon) in R.into_iter().zip(RING_ICONS) {
         text(rings, &ICONS28, icon, (233, MID_Y - r), BLACK);
@@ -124,28 +143,36 @@ fn rings(scr: Obj) -> Obj {
 
 fn arcs(scr: Obj) -> Obj {
     let arcs = boxed(scr, 466, 466, 0, BLACK);
-    for (&((x, y), start, number, unit), color) in ARCS.iter().zip(RINGS.map(u32::from)) {
+    for (&((x, y), start, number, unit), color) in ARCS.iter().zip([ring(0).into(), ring(1).into(), ON_SURFACE]) {
+        let tail = end(arcs, ARC_WIDTH as i32, TRACK);
+        end_at(tail, (x, y), ARC_R, (start + ARC_LEN) as i32);
         let o = arc(arcs, ARC_SIZE, ARC_WIDTH, start, ARC_LEN, TRACK);
         style(o, LV_STYLE_ARC_COLOR, color, INDICATOR);
         at(o, x, y);
+        for _ in 0..2 {
+            end_at(end(arcs, ARC_WIDTH as i32, color), (x, y), ARC_R, start as i32);
+        }
         text(arcs, &TEXT32, b"0\0", number, color);
         text(arcs, &TEXT24, unit, (number.0, number.1 + 44), GREY);
     }
     let piece = |width, start, len, color| {
         let o = arc(arcs, ARC_SIZE, width, start, len, color);
-        style(o, LV_STYLE_ARC_ROUNDED, 0, 0);
-        style(o, LV_STYLE_ARC_ROUNDED, 0, INDICATOR);
-        at(o, 312, 314);
+        at(o, 312, 152);
         o
     };
-    for (width, lit) in [(SEGMENT_WIDTH, LIT), (RIM_WIDTH, RIM)] {
-        style(piece(width, SEGMENT_FROM, SEGMENTS * 18 - 2, TRACK), LV_STYLE_ARC_COLOR, lit, INDICATOR);
+    let color = ring(2).into();
+    for (width, opa) in [(SEGMENT_WIDTH, LIT_OPA), (RIM_WIDTH, 255)] {
+        let o = piece(width, SEGMENT_FROM, SEGMENTS_LEN, TRACK);
+        style(o, LV_STYLE_ARC_COLOR, color, INDICATOR);
+        style(o, LV_STYLE_ARC_OPA, opa, INDICATOR);
     }
-    text(arcs, &TEXT32, b"0\0", (295, 267), ON_SURFACE);
-    text(arcs, &TEXT24, b"Steps\0", (295, 311), GREY);
-    for i in 1..SEGMENTS {
+    text(arcs, &TEXT32, b"0\0", (295, 143), color);
+    text(arcs, &TEXT24, b"Times\0", (295, 187), GREY);
+    let count = segments(today()[2].1);
+    for i in 1..count {
         // without a value its indicator has the constructor's angles
-        style(piece(SEGMENT_WIDTH + 2, SEGMENT_FROM + 18 * i - 2, 2, BLACK), LV_STYLE_ARC_OPA, 0, INDICATOR);
+        let gap = piece(SEGMENT_WIDTH + 2, SEGMENT_FROM + segment_end(i, count) - SEGMENT_GAP, SEGMENT_GAP, BLACK);
+        style(gap, LV_STYLE_ARC_OPA, 0, INDICATOR);
     }
     arcs
 }
@@ -166,7 +193,7 @@ fn today() -> [(u32, u32); 4] {
 /// The screen laid out, null without one, and whether it is the arcs.
 fn state() -> (Obj, bool) {
     let word = stub_ram().activity;
-    ((word & !1) as Obj, word & 1 != 0)
+    ((word & !ACTIVITY_SETTINGS) as Obj, word & ACTIVITY_ARCS != 0)
 }
 
 fn refresh() {
@@ -177,16 +204,20 @@ fn refresh() {
     let today = today();
     if arcs {
         let set = |i, percent| stock!(LV_ARC_SET_VALUE, fn(Obj, i32))(child(look, i), percent);
-        for (i, (now, goal)) in today.into_iter().take(3).enumerate() {
-            let i = 3 * i as i32;
-            set(i, share(now, goal, 100));
-            set_text(child(look, i + 1), &grouped(now));
+        for (i, (now, goal)) in [today[0], today[1], today[3]].into_iter().enumerate() {
+            let (mid, start, ..) = ARCS[i];
+            let i = ARC_PARTS * i as i32;
+            let percent = share(now, goal, 100);
+            set(i + 1, percent);
+            end_at(child(look, i + 3), mid, ARC_R, start as i32 + ARC_LEN as i32 * percent / 100);
+            set_text(child(look, i + 4), &grouped(now));
         }
-        // a tenth of the arc ends in the gap after a segment
-        let (now, goal) = today[3];
-        let lit = share(now, goal, 1000) / 100;
-        set(SEGMENTS_AT, lit * 10);
-        set(SEGMENTS_AT + 1, lit * 10);
+        // as many segments as were laid out: a goal changed since then waits for the next time
+        let count = stock!(OBJ_GET_CHILD_CNT, fn(Obj) -> u32)(look) - (SEGMENTS_AT as u32 + 3);
+        let (now, goal) = today[2];
+        let lit = segments_percent(share(now, goal, count) as u32, count);
+        set(SEGMENTS_AT, lit);
+        set(SEGMENTS_AT + 1, lit);
         set_text(child(look, SEGMENTS_AT + 2), &grouped(now));
         return;
     }
@@ -201,6 +232,10 @@ fn refresh() {
         line(part(3), 233 - last, 233 + top, MID_Y - R[i]);
         hide(part(4), bottom == 0);
         line(part(4), 233 + LINE / 2 - bottom, 233 + LINE / 2, MID_Y + R[i]);
+        // where it ends on an arc
+        hide(part(5), right == 0 || bottom > 0 && left == 0);
+        let (x, degrees) = if left > 0 { (-LINE / 2, 90 + left) } else { (LINE / 2, 270 + right) };
+        end_at(part(5), (233 + x, MID_Y), R[i], degrees);
     }
     set_text(child(look, STEPS), &grouped(today[3].0));
 }
@@ -217,8 +252,8 @@ pub extern "C" fn wp2_activity(view_id: u32, msg: u32, data: *mut c_void) -> i32
         PRELOAD => return stock!(VIEW_LAYOUT, fn(u32) -> i32)(view_id),
         LAYOUT if root.is_null() && !data.is_null() => {
             let scr = stock!(LV_DISP_GET_SCR_ACT, fn(Obj) -> Obj)(unsafe { *(data as *const Obj) });
-            let as_arcs = crate::settings::arcs();
-            stub_ram().activity = if as_arcs { arcs(scr) as u32 | 1 } else { rings(scr) as u32 };
+            let look = if state().1 { arcs(scr) } else { rings(scr) };
+            stub_ram().activity |= look as u32;
             refresh();
         }
         FOCUS | PAINT => {
@@ -229,9 +264,37 @@ pub extern "C" fn wp2_activity(view_id: u32, msg: u32, data: *mut c_void) -> i32
         }
         DELETE if !root.is_null() => {
             stock!(LV_OBJ_DEL, fn(Obj))(root);
-            stub_ram().activity = 0;
+            stub_ram().activity &= ACTIVITY_SETTINGS;
         }
         _ => {}
     }
     0
+}
+
+/// The stock creates of the grey activity widgets, by id, with the ring of each (RING_WGTS in src/wp2apps/firmware.py).
+static GREY_WIDGETS: [(u16, usize, usize); 6] = [
+    (7, 0x1009_DD61, 0),
+    (8, 0x1009_E0D5, 0),
+    (13, 0x100A_6F41, 2),
+    (14, 0x100A_72C9, 2),
+    (19, 0x100A_0279, 1),
+    (20, 0x100A_05E9, 1),
+];
+
+/// A grey activity widget: the stock's, with the icon in its ring's color. The picture itself is also in the widgets filled
+/// with the accent, where it stays white, as it does here with the rings in the accent.
+pub extern "C" fn wp2_ring_widget(ctx: *mut Ctx) -> i32 {
+    let (id, obj) = unsafe { ((*ctx).id, (*ctx).obj) };
+    let Some(&(_, create, i)) = GREY_WIDGETS.iter().find(|w| w.0 == id) else { return -1 };
+    let result = stock!(create, fn(*mut Ctx) -> i32)(ctx);
+    let body = child(obj, 0);
+    // (what the stock's return is no sign of success; one that failed made no objects)
+    if !rings_in_accent() && !body.is_null() {
+        let icon = child(body, i32::from(id == 13)); // its chart's background is first
+        if !icon.is_null() {
+            style(icon, LV_STYLE_IMG_RECOLOR, RINGS[i].into(), 0);
+            style(icon, LV_STYLE_IMG_RECOLOR_OPA, 255, 0);
+        }
+    }
+    result
 }

@@ -397,6 +397,8 @@ pub fn tint(px: &mut [u8], to: u16) {
 /// The activity rings' icons, calories, exercise and stand: the colors of RINGS in src/wp2apps/firmware.py, which
 /// sets the rings.
 pub const RINGS: [u16; 3] = [0xF889, 0xA7E0, 0x07FE];
+/// The stock's own, for the rings in the accent: that, white and grey.
+pub const RINGS_STOCK: [u16; 3] = [STOCK, 0xE71C, 0xAD55];
 
 /// A decoded one-color icon (RGB565, with alpha if `bpp` is 3) in `to`: its brightest pixel is `to`, black stays.
 pub fn recolor(px: &mut [u8], bpp: usize, to: u16) {
@@ -409,6 +411,27 @@ pub fn recolor(px: &mut [u8], bpp: usize, to: u16) {
     for p in px.chunks_exact_mut(bpp) {
         let l = light(p);
         p[..2].copy_from_slice(&rgb565(to.map(|c| c * l / top)).to_le_bytes());
+    }
+}
+
+/// The values of an icon of scripts/icon-bake, 0..15, a pixel each.
+fn runs(icon: &[u8]) -> impl Iterator<Item = u8> + '_ {
+    icon.iter().flat_map(|run| core::iter::repeat_n(run >> 4, usize::from(run & 15) + 1))
+}
+
+/// An app's icon in place of the colors of a decoded picture (RGB565 and alpha); its alpha, the disc, stays.
+pub fn paint(px: &mut [u8], icon: &[u8]) {
+    let Some((colors, icon)) = icon.split_at_checked(32) else { return };
+    for (p, c) in px.chunks_exact_mut(3).zip(runs(icon)) {
+        p[..2].copy_from_slice(&colors[usize::from(c) * 2..][..2]);
+    }
+}
+
+/// A one-color icon in `color` in place of a decoded picture (RGB565 and alpha).
+pub fn stencil(px: &mut [u8], color: u16, icon: &[u8]) {
+    for (p, a) in px.chunks_exact_mut(3).zip(runs(icon)) {
+        p[..2].copy_from_slice(&color.to_le_bytes());
+        p[2] = a * 17;
     }
 }
 
@@ -472,6 +495,22 @@ mod tests {
         let mut px = [0x23, 0xFA, 7, 0, 0, 9];
         recolor(&mut px, 3, RINGS[2]);
         assert_eq!(px, [0xFE, 0x07, 7, 0, 0, 9]);
+    }
+
+    #[test]
+    fn icons_unpack() {
+        let mut icon = [0u8; 34];
+        icon[..4].copy_from_slice(&[1, 2, 3, 4]);
+        icon[30..32].copy_from_slice(&[5, 6]);
+        icon[32..].copy_from_slice(&[0x11, 0xF0]); // two of value 1, one of 15
+        let mut px = [9u8; 12];
+        paint(&mut px, &icon);
+        assert_eq!(px, [3, 4, 9, 3, 4, 9, 5, 6, 9, 9, 9, 9]);
+        stencil(&mut px, 0x0807, &icon[32..]);
+        assert_eq!(px, [7, 8, 17, 7, 8, 17, 7, 8, 255, 9, 9, 9]);
+        paint(&mut px[..3], &icon); // a longer icon ends with the picture
+        paint(&mut px, &[]);
+        assert_eq!(px[..6], [3, 4, 17, 7, 8, 17]);
     }
 
     #[test]

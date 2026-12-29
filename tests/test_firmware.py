@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import skipUnless
 
-from wp2apps import build, cli, emoji, firmware, paths
+from wp2apps import bitfont, build, cli, emoji, firmware, paths
 
 try:
     STOCK = paths.stock_app()
@@ -51,7 +51,8 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     version 20 with the scroll bar table's after them, a version 21 with the slot frame hook after that, or a version
     22 with the pop and the display engine's hooks after that; bat: a header version 23 with the battery service's
     table and the periodic battery report hook; music: a header version 24 with the music view's proc
-    and the music widget's entry; activity: a header version 25 with the Activity view's proc."""
+    and the music widget's entry; activity: a header version 25 with the Activity
+    view's proc and the grey activity widgets' create."""
     if activity is not None:
         music = music or (0,) * 2
     if music is not None:
@@ -101,7 +102,7 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     if music is not None:
         fields, version = fields + tuple(music), 24
     if activity is not None:
-        fields, version = fields + (activity,), 25
+        fields, version = fields + tuple(activity), 25
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -394,6 +395,11 @@ class FirmwareTest(unittest.TestCase):
         for at, stock, jump in sites:
             i = at - 0x10000000
             self.assertEqual((base[i:i + 4], out[i:i + 4]), (jump(at, stock), jump(at, hook & ~1)), hex(at))
+        at, narrow, wide = firmware.GPS_LABEL_WIDTH  # "GPS" on the exercise screen stays on one line in our letters
+        i = at - 0x10000000
+        self.assertEqual((base[i:i + 2], out[i:i + 2]), (narrow, wide))
+        letters = bitfont.parse((paths.ROOT / "fw/fonts/font32.font").read_bytes()).glyphs
+        self.assertLessEqual(sum(letters[ord(c)].adv for c in "GPS"), wide[0])
         i = firmware.ACCENT_FACES[0] - 0x10000000
         self.assertEqual((base[i:i + 4], out[i:i + 4]), tuple(struct.pack("<I", p) for p in (firmware.ACCENT_FACES[1], table)))
         # the activity rings: the core's colors, for the icons, are the patched ones
@@ -484,13 +490,19 @@ class FirmwareTest(unittest.TestCase):
     def test_v25_activity(self):
         hook = 0x1025A0C1
         for p, want in ((0, (0, firmware.ACTIVITY_PRESENTER)), (hook, (hook, 0))):
-            out = firmware.patch(STOCK, fake_stub(activity=p))
+            out = firmware.patch(STOCK, fake_stub(activity=(p, p)))
             table, end = (struct.unpack_from("<I", out, lit - 0x10000000)[0] - 0x10000000
                           for lit in (firmware.VIEW_START_LITERALS[0], firmware.VIEW_END_LITERALS[0]))
             views = {r[4]: r[1:3] for r in firmware.VIEW_RECORD.iter_unpack(out[table:end])}
             self.assertEqual((views[0x79], views[0x78]), (want, (0, 0x10081DD9)))
-        with self.assertRaises(ValueError):
-            firmware.patch(STOCK, fake_stub(activity=0x10000001))  # a hook outside the stub
+            for wid in (7, 8, 13, 14, 19, 20, 11):
+                entry, = struct.unpack_from("<I", out, firmware.WGT_REG + 4 * wid - 0x10000000)
+                fields = firmware.WGT_ENTRY.unpack_from(out, entry - 0x10000000)
+                self.assertEqual(fields[0], wid)
+                self.assertEqual(fields[6] == hook, p == hook and wid != 11, wid)
+        for bad in ((0x10000001, 0), (0, 0x10000001)):  # a hook outside the stub
+            with self.assertRaises(ValueError):
+                firmware.patch(STOCK, fake_stub(activity=bad))
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]

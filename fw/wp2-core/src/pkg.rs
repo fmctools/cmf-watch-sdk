@@ -5,7 +5,7 @@ const MAGIC: &[u8; 4] = b"WP2A";
 const CRC_SPAN: usize = 0x34;
 pub const KIND_APP: u8 = 0;
 pub const KIND_LOADER: u8 = 1;
-// a whole replacement UI (figOS, docs/specs/2026-12-19-figos-firmware-design.md): an app with no menu row
+// a whole replacement UI (figOS, built in the fmctools/figOS fork): an app with no menu row
 pub const KIND_SHELL: u8 = 2;
 // a figOS app (WebAssembly, the image is the .wasm module): only a figOS firmware takes it, into WASM_SLOT, and figOS
 // installs it from there (docs/figos-apps.md). A stub before this kind refuses it (Kind), so it never lands on a

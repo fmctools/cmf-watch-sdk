@@ -9,6 +9,25 @@ pub fn share(now: u32, goal: u32, whole: u32) -> i32 {
     (part as i32).max((now > 0) as i32)
 }
 
+/// The segments of an arc, one for each hour of the stand goal: 2 degrees of a gap between them, SEGMENTS_LEN in all.
+pub const SEGMENTS_LEN: u32 = 178;
+pub const SEGMENT_GAP: u32 = 2;
+
+/// How many of them for `goal`: 12, the usual one, without a goal, and no more than are still wide enough to see.
+pub fn segments(goal: u32) -> u32 {
+    if goal == 0 { 12 } else { goal.min(24) }
+}
+
+/// Where the gap after segment `i` (from 1) of `count` ends, in degrees.
+pub fn segment_end(i: u32, count: u32) -> u32 {
+    (SEGMENTS_LEN + SEGMENT_GAP) * i / count
+}
+
+/// The whole percent of the arc that lights `lit` segments of `count`: it ends in the gap after them.
+pub fn segments_percent(lit: u32, count: u32) -> i32 {
+    (segment_end(lit, count) * 100 / SEGMENTS_LEN).min(100) as i32
+}
+
 /// How far a stadium (straight sides of `line`, ends of radius `r`) is filled at `part` of 1000, clockwise from the
 /// middle of its top: px of the top, degrees of the right end, px of the bottom, degrees of the left end, px of the top.
 pub fn stadium(part: i32, line: i32, r: i32) -> [i32; 5] {
@@ -20,6 +39,16 @@ pub fn stadium(part: i32, line: i32, r: i32) -> [i32; 5] {
         here
     });
     [top, right * 180 / end, bottom, left_end * 180 / end, last]
+}
+
+/// Where `degrees` (LVGL's: from 3 o'clock, clockwise) is on a circle of radius `r`, from its middle: within a pixel.
+pub fn turn(r: i32, degrees: i32) -> (i32, i32) {
+    let sin = |d: i32| {
+        let p = d.rem_euclid(180) * (180 - d.rem_euclid(180));
+        let v = (16 * r * p / (40500 - p) + 2) / 4; // Bhaskara's
+        if d.rem_euclid(360) < 180 { v } else { -v }
+    };
+    (sin(degrees + 90), sin(degrees))
 }
 
 /// A number for a label, with commas between the thousands and the 0 after it.
@@ -53,11 +82,34 @@ mod tests {
     }
 
     #[test]
+    fn segments_light_up_whole() {
+        assert_eq!([segments(0), segments(1), segments(8), segments(255)], [12, 1, 8, 24]);
+        for count in 1..=24 {
+            assert_eq!(segments_percent(0, count), 0);
+            for lit in 1..=count {
+                let (end, gap) = (segments_percent(lit, count) as u32 * SEGMENTS_LEN / 100, segment_end(lit, count));
+                assert!((gap - SEGMENT_GAP..=gap).contains(&end), "{lit} of {count}: {end}, the gap ends at {gap}");
+            }
+        }
+    }
+
+    #[test]
     fn thousands_have_commas() {
         for (v, want) in [(0, "0"), (300, "300"), (1000, "1,000"), (12_345, "12,345"), (u32::MAX, "4,294,967,295")] {
             let got = grouped(v);
             assert_eq!(core::str::from_utf8(&got).unwrap().trim_end_matches('\0'), want);
             assert_eq!(got[13], 0);
+        }
+    }
+
+    #[test]
+    fn turns() {
+        for r in [52, 90, 92, 132] {
+            for d in -90..720 {
+                let (sin, cos) = f64::from(d).to_radians().sin_cos();
+                let (x, y) = turn(r, d);
+                assert!((f64::from(x) - f64::from(r) * cos).abs() < 0.8 && (f64::from(y) - f64::from(r) * sin).abs() < 0.8, "{r} {d}");
+            }
         }
     }
 

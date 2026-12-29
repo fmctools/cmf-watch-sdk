@@ -56,7 +56,7 @@ class BitfontTest(unittest.TestCase):
         self.assertLessEqual(max(sum(glyphs[ord(c)].adv for c in t) for t in times), width)
 
     def test_stock_fonts_with_our_letters(self):
-        for image, names, count in ((paths.FIRMWARE, ("res", "fonts"), 20), (paths.FIRMWARE_WP3, ("res", "fonts", "res_b"), 22)):
+        for image, names, count in ((paths.FIRMWARE, ("res", "fonts"), 25), (paths.FIRMWARE_WP3, ("res", "fonts", "res_b"), 27)):
             with self.subTest(image.name):
                 self.stock_fonts(image, names, count)
 
@@ -69,6 +69,13 @@ class BitfontTest(unittest.TestCase):
         self.assertEqual(len(ours), count, sorted(ours))
         for name, body in ours.items():
             a, b = bitfont.parse(stock[name]), bitfont.parse(body)
+            if name.startswith("num"):  # the widgets' digits: all ours, and no digit past its line
+                self.assertEqual(a.glyphs.keys() | {0x20}, b.glyphs.keys())
+                up, down = struct.unpack_from("<hh", b.head, 0x10)
+                for code in range(0x30, 0x3A):
+                    g = b.glyphs[code]
+                    self.assertTrue(down <= g.y and g.y + g.h <= up, (name, chr(code)))
+                continue
             self.assertLessEqual(a.glyphs.keys(), b.glyphs.keys())
             self.assertEqual(a.head[:0x22], b.head[:0xC] + a.head[0xC:0xE] + b.head[0xE:0x22])  # the stock's metrics
             for code in {0x4E00, 0x4E2D, 0x0915, 0xFE8E} & a.glyphs.keys():  # not ours: the stock's pixels

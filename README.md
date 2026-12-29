@@ -6,7 +6,6 @@ The watch is never reflashed to add or remove an app.
 
 Status: proven in the emulator. On a real watch: the stub firmware (OTA), the 1.2 loader and the example apps, see [docs/ota.md](docs/ota.md).
 
-- Design: [docs/specs/2026-11-10-wp2-app-loader-design.md](docs/specs/2026-11-10-wp2-app-loader-design.md)
 - Writing an app (quick start, platform limits, API, Mac channel, testing): [docs/app-guide.md](docs/app-guide.md)
 - Bitmap assets and streaming images (`Api::pixels`, `Batch::set_image`, `bitmaps!`, wire protocol,
   limits, receiver pattern): [docs/bitmap-assets.md](docs/bitmap-assets.md)
@@ -17,7 +16,6 @@ Status: proven in the emulator. On a real watch: the stub firmware (OTA), the 1.
 - App ABI 1.2 (LVGL apps: command buffers, stock widgets and fonts, events, budgets): [docs/abi-1.2.md](docs/abi-1.2.md)
 - The active watch face's accent color for an app: [docs/accent-color.md](docs/accent-color.md)
 - herdr agents on the watch (example app + Mac daemon): [docs/herdr-agents.md](docs/herdr-agents.md)
-- Plan, part 1: [docs/plans/2026-11-10-wp2-app-loader-foundations.md](docs/plans/2026-11-10-wp2-app-loader-foundations.md)
 
 ## Relation to cmf-watch-utils
 

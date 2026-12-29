@@ -36,6 +36,7 @@ pub const OPEN_VIEW: usize = 0x1018_98BD;
 pub const ASK_ECO: u32 = 10; // 0x1006E790
 pub const LOCAL_TIME: u32 = RTC_GET_TIME;
 pub const PROP_CONNECTED: u32 = 0x0C;
+pub const PROP_12H: u32 = 0x7C; // 1 = a 12-hour clock (docs/hour-format.md)
 pub const PROP_DND: u32 = 0x1C;
 pub const PROP_ECO: u32 = 0x61;
 pub const PROP_AOD: u32 = 0x6D; // 0 off, 1 its hours, 2 while worn
@@ -160,5 +161,12 @@ pub const PICTURES: usize = 0x3804_37D8;
 pub const ON: [u32; 5] = [610, 1564, 336, 593, 612];
 /// the icons beside the activity rings (views 0x78, 0x79), the same way: calories, exercise, stand
 pub const RING_ICONS: [u32; 3] = [537, 538, 539];
+/// the icons of the app list and the Grid, then of Settings, the same way, in the order of fw/icons
+pub const APPS: usize = 15;
+pub const GLYPH: u16 = 0xF79E; // the white of the stock's icons
+pub const ICONS: [u32; 28] = [
+    544, 545, 546, 547, 568, 548, 549, 550, 551, 552, 557, 558, 559, 563, 564,
+    577, 578, 579, 580, 581, 582, 583, 584, 590, 585, 586, 587, 588,
+];
 pub const FACE_COLORS: usize = 10;
 pub const SOFT_FACES: [u16; FACE_COLORS] = accent::FACE_SOFT;
