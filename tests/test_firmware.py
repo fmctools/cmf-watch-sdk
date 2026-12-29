@@ -37,7 +37,7 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
               entry=None, guard=None, types=None,
               proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None, grid=None, emoji=None,
               cards_read=None, gone=None, gesture=None, push=None, ble_disconn=None, post=None, msg_hooks=None,
-              notes=None, ember=None, bat=None, music=None, activity=None, vibration=None):
+              notes=None, ember=None, bat=None, music=None, activity=None, vibration=None, vis_proc=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
     image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
@@ -53,7 +53,9 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     table and the periodic battery report hook; music: a header version 24 with the music view's proc
     and the music widget's entry; activity: a header version 25 with the Activity
     view's proc and the grey activity widgets' create; vibration: a header version 26 with the motor hook and
-    "Custom" in Haptic: its rows and three hooks."""
+    "Custom" in Haptic: its rows and three hooks; vis_proc: a header version 28 with Menu visibility view 0xF1 proc."""
+    if vis_proc is not None:
+        vibration = vibration or (0,) * 5
     if vibration is not None:
         activity = activity or (0,) * 2
     if activity is not None:
@@ -78,17 +80,17 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
         fields, version = fields + (TYPES_AT, proc_list or 0, image_cf or 0, image_unpack or 0, source or 0), 3
     if wake is not None:
         fields, version = fields + (wake,), 4
-    later = (emoji, cards_read, gone, gesture, push, ble_disconn)
+    later = (emoji, cards_read, gone, gesture, push, ble_disconn, post, msg_hooks, notes, ember, bat, music, activity, vibration, vis_proc)
     if grid is not None or any(p is not None for p in later):
         fields += ((SKIP,) * 5 + (0,) * 5 + (0,))[len(fields) - 6:]
         fields, version = fields + (grid or 0,), 5
     if any(p is not None for p in later):
         fields, version = fields + (emoji or 0,), 6
-    if cards_read is not None or gone is not None or gesture is not None or push is not None or ble_disconn is not None:
+    if any(p is not None for p in (cards_read, gone, gesture, push, ble_disconn, post, msg_hooks, notes, ember, bat, music, activity, vibration, vis_proc)):
         fields, version = fields + (cards_read or 0, gone or 0), 7
-    if gesture is not None or push is not None or ble_disconn is not None:
+    if any(p is not None for p in (gesture, push, ble_disconn, post, msg_hooks, notes, ember, bat, music, activity, vibration, vis_proc)):
         fields, version = fields + (gesture or 0,), 8
-    if push is not None or ble_disconn is not None:
+    if any(p is not None for p in (push, ble_disconn, post, msg_hooks, notes, ember, bat, music, activity, vibration, vis_proc)):
         fields, version = fields + (push or 0,), 9
     if ble_disconn is not None:
         fields, version = fields + (0,) * 8 + tuple(ble_disconn), 15
@@ -107,7 +109,9 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     if activity is not None:
         fields, version = fields + tuple(activity), 25
     if vibration is not None:
-        fields, version = fields + tuple(vibration), 26
+        fields, version = fields + tuple(vibration) + ((0, 0) if vis_proc is not None else ()), 26
+    if vis_proc is not None:
+        fields, version = fields + (vis_proc,), 28
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -331,6 +335,13 @@ class FirmwareTest(unittest.TestCase):
         # neighbouring tables that merely share a bound with the view table (docs/recon.md)
         for lit in (0x101461AC, 0x10055458):
             self.assertEqual(out[lit - 0x10000000:lit - 0x10000000 + 4], STOCK[lit - 0x10000000:lit - 0x10000000 + 4])
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_vis_view_patch(self):
+        out = firmware.patch(STOCK, fake_stub(vis_proc=0x1025A121))
+        end = struct.unpack_from("<I", out, 0x1018BC28 - 0x10000000)[0]
+        entry = out[end - 0x18 - 0x10000000:end - 0x10000000]
+        self.assertEqual(struct.unpack_from("<IIIIHHHH", entry), (0x1025A100, 0x1025A121, 0, 0, 0xF1, 0x102, 0x1D2, 0x1D2))
 
     @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
     def test_applist_patch(self):

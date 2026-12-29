@@ -132,6 +132,9 @@ STUB_HEADER_V25 = struct.Struct(STUB_HEADER_V24.format + "2I")
 # header version 26 adds the hook of MOTOR_CALL and "Custom" in Haptic: its rows (data) and three hooks (vibration.rs),
 # the proc of the charger's box (charge.rs) and the step to another color in the face editor (accent.rs)
 STUB_HEADER_V26 = struct.Struct(STUB_HEADER_V25.format + "7I")
+# header version 28 adds Menu visibility view 0xF1 (fw/wp2-stub/src/vis.rs)
+STUB_HEADER_V28 = struct.Struct(STUB_HEADER_V26.format + "I")
+VIS_VIEW_ID = 0xF1
 MUSIC_VIEW, MUSIC_PRESENTER = 0x90, 0x10073F59
 ACTIVITY_VIEW, ACTIVITY_PRESENTER = 0x79, 0x10081DF5
 MUSIC_WGT, STOCK_MUSIC_WGT = 0x5C, 0x101F0758
@@ -664,7 +667,8 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
               19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21, 22: STUB_HEADER_V22,
-              23: STUB_HEADER_V23, 24: STUB_HEADER_V24, 25: STUB_HEADER_V25, 26: STUB_HEADER_V26, 27: STUB_HEADER_V26}.get(version, STUB_HEADER)
+              23: STUB_HEADER_V23, 24: STUB_HEADER_V24, 25: STUB_HEADER_V25, 26: STUB_HEADER_V26, 27: STUB_HEADER_V26,
+              28: STUB_HEADER_V28}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
@@ -672,7 +676,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
         popup, buzz, shade, font_open, accent, scroll_bar, slot_frame, pop, de, \
         boxes, heap, bas_attrs, bat_report, music, music_widget, activity, ring_widget, motor, \
-        haptic_rows, haptic_get, haptic_preview, haptic_pick, charge, face_color = (*rest[5:], *(0,) * 53)[:53]
+        haptic_rows, haptic_get, haptic_preview, haptic_pick, charge, face_color, vis_proc = (*rest[5:], *(0,) * 54)[:54]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
@@ -680,10 +684,10 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
              slot_frame, pop, de, boxes, heap, bat_report, music, activity, ring_widget, motor,
-             haptic_get, haptic_preview, haptic_pick, charge, face_color)
+             haptic_get, haptic_preview, haptic_pick, charge, face_color, vis_proc)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 28) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 29) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -769,6 +773,8 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
             VIEW_RECORD.pack_into(out, at, rec[0], refuse, 0, 0, *rec[4:])
     for view_id in (VIEW_ID, *PAGE_VIEWS):
         out += VIEW_RECORD.pack(view_name, view_proc, 0, 0, view_id, 0x102, 466, 466)
+    if vis_proc:
+        out += VIEW_RECORD.pack(view_name, vis_proc, 0, 0, VIS_VIEW_ID, 0x102, 466, 466)
     if len(out) - STUB_OFFSET > STUB_MAX:
         raise ValueError(f"stub and view table take {len(out) - STUB_OFFSET:#x} bytes; the limit is {STUB_MAX:#x}")
     for lit in VIEW_START_LITERALS:
