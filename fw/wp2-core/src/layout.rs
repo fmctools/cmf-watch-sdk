@@ -118,7 +118,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 54 = Watch Pro 2: "Custom" in the stock's Haptic (vibration.rs, StubRam.vibration, header version 26). Ember on
 //      it: the charging screen by @krtkygpta (charge.rs). Ember, both watches: a color picked in the face editor puts
 //      the accent back to the face's (accent.rs; header version 0x12 on the Watch 3 Pro)
-pub const STUB_VERSION: u32 = 54;
+// 55 = Cinder, Ember: the slides and zooms run on springs, a slide goes on at the finger's speed (wp2_core::fx); no new
+//      hook
+pub const STUB_VERSION: u32 = 55;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -371,7 +373,7 @@ pub struct StubRam {
     // written by the loader's screen
     pub vibration: crate::vibration::Vibration,
     pub opens: u32,
-    // e2e: the slide's length in ms instead of open.rs SLIDE_MS (0), to catch frames in the middle of it
+    // e2e: how long a slide may take, ms, instead of fx.rs MAX_MS (0), to catch frames in the middle of it
     pub open_ms: u16,
     // 1 while the screen sleeps into the always-on display figOS (its stub's AOD hook) or the face app (stub 27, the
     // face presenter at SUSPEND, view.rs wp2_aod) draws; the late-resume hook wfproc.rs wp2_wake clears it

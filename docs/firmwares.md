@@ -110,9 +110,11 @@ tests/test_nand2_e2e.py.
 
 A screen opened by a tap slides in from the right over the one it leaves, which goes dark; back is the mirror. The
 crown's app list comes out of the dark as the face shrinks into it, and the other way round (header field `de`), and so do
-the stock's boxes over any screen (`boxes`): messages, calls, the charger.
+the stock's boxes over any screen (`boxes`): messages, calls, the charger. All of it moves on springs with Wear OS's
+numbers, as in figOS (stub 55, `wp2_core::fx`): slides stop dead, zooms go a few px past their place and back.
 A right drag that starts at the left edge moves the screen with the finger (`gesture: Some(&swipe::GESTURE)`): let go
-past a third of the width, or flicked, it slides out and gets the stock back key, else it slides back. Every other
+past a third of the width, or flicked, it slides out at the finger's speed and gets the stock back key, else it slides
+back. Every other
 gesture goes to the stock's callbacks. Needs `push`, `pop` (header version 22) and `post` together
 (`fw/wp2-stub/src/fx.rs`). Findings: docs/recon.md "Transitions on the composer"; e2e: tests/test_open_anim_e2e.py,
 tests/test_cinder_swipe_e2e.py.

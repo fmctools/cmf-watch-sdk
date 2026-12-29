@@ -14,7 +14,6 @@
 //! - the button's app list over the face: the same steps, but the old screen shrinks into the dark and the new one comes
 //!   out of it. The display engine scales; the composer cannot ask it to, so `wp2_de` does for the layers that carry a
 //!   scale in their colour.
-//!
 //! - a box of the stock's (its view 62: a message, a call, a question) over any screen: the same zoom. The screen below
 //!   lives on, so only the box is copied, when it goes.
 //!
@@ -27,7 +26,7 @@
 use core::ffi::c_void;
 use core::mem::transmute;
 use core::sync::atomic::{compiler_fence, Ordering};
-use wp2_core::fx::{Api, at, band, black, corner, dark, darken, slide_ms, under_x, zoom, Fx, Phase, Posted, Side, LO, W, ZOOM_MS};
+use wp2_core::fx::{Api, band, black, corner, dark, darken, finger, slide, under_x, zoom, Fx, Phase, Posted, Side, LO, MAX_MS, REST_MS, W, ZOOM_MS};
 use wp2_core::heap::{self, FB, HEAP};
 use wp2_core::layout::{stub_ram, StubRam};
 use wp2_core::load::sync_psram;
@@ -352,8 +351,13 @@ fn step(ram: &mut StubRam, stock: &[Layer], last: bool) {
         match phase(fx) {
             Phase::Wait if fx.wait != LOADER_VIEW || ram.open_ready != 0 || t.wrapping_sub(fx.since) > LOADER_MS => {
                 (fx.at, fx.x) = (0, fx.from);
-                if fx.zoom && fx.a.block == 0 {
-                    round(rd(live(fx.a) + 0xC)); // it shrinks: the panel shows its corners
+                if fx.zoom {
+                    // a shrinks, b comes in a little past its place: the panel shows their corners
+                    for px in [fx.a, fx.b].map(|s| if s.block == 0 { live(s) } else { 0 }) {
+                        if px != 0 {
+                            round(rd(px + 0xC));
+                        }
+                    }
                 }
                 enter(fx, Phase::Slide);
             }
@@ -365,15 +369,18 @@ fn step(ram: &mut StubRam, stock: &[Layer], last: bool) {
         if fx.at == 0 {
             fx.at = t | 1;
         }
-        let ms = if ram.open_ms != 0 { ram.open_ms } else { fx.ms };
-        let gone = t.wrapping_sub(fx.at).min(0x7FFF_FFFF);
-        let gone = if gone > 0x4000_0000 { 0 } else { gone }; // at is t | 1
-        fx.x = if fx.zoom && gone < ms.into() {
-            (gone * 1000 / u32::from(ms)) as i16
+        let gone = t.wrapping_sub(fx.at);
+        let gone = if gone > 0x4000_0000 { 0 } else { gone.min(0xFFFF) }; // at is t | 1
+        let gone = if ram.open_ms != 0 { gone * MAX_MS / u32::from(ram.open_ms) } else { gone };
+        let (x, end) = if fx.zoom && gone < ZOOM_MS {
+            (gone as i32, false)
+        } else if fx.zoom {
+            (fx.to.into(), true)
         } else {
-            at(fx.from.into(), fx.to.into(), gone, ms.into()) as i16
+            slide(fx.from.into(), fx.to.into(), fx.speed.into(), gone)
         };
-        if gone >= ms.into() {
+        fx.x = x as i16;
+        if end {
             // a view that is out stays so until its pop, and until what the pop shows has drawn itself
             fx.since = t;
             enter(fx, if fx.to != 0 && fx.b.block == 0 { Phase::Out } else { Phase::Done });
@@ -654,11 +661,13 @@ fn timer(fx: &mut Fx) {
     }
 }
 
-/// Everything of a transition but `zoom`, which the caller sets before.
+/// Everything of a transition but `zoom` and `speed`, which the caller sets before (`finish` clears them).
 fn begin(ram: &mut StubRam, p: Phase, a: Side, b: Side, from: i32, to: i32) {
     let fx = &mut ram.fx;
     (fx.a, fx.b, fx.x, fx.from, fx.to) = (a, b, from as i16, from as i16, to as i16);
-    (fx.ms, fx.at, fx.since) = (if fx.zoom { ZOOM_MS } else { slide_ms(from, to) } as u16, 0, now());
+    fx.since = now();
+    // what the finger let go of moves already, the rest starts with its first frame
+    fx.at = if p == Phase::Drag || fx.speed != 0 { fx.since | 1 } else { 0 };
     timer(fx);
     enter(fx, p);
     frame(fx);
@@ -706,7 +715,7 @@ fn finish(ram: &mut StubRam) {
     discard(fx, &mut b);
     frame(fx);
     (fx.a, fx.b, fx.wait, fx.painted, fx.keep_as, fx.posts) = (Side::default(), Side::default(), 0, 0, 0, Default::default());
-    fx.zoom = false;
+    (fx.zoom, fx.speed) = (false, 0);
     prune(fx);
 }
 
@@ -822,7 +831,7 @@ pub extern "C" fn wp2_pop(old: *const u32, new: *const u32) -> i32 {
         }
     }
     // the slide goes on by itself, this thread only waits for its end: the view must live until then
-    for _ in 0..(ram.open_ms.max(ram.fx.ms) as u32 + 150) / 8 {
+    for _ in 0..(MAX_MS.max(ram.open_ms.into()) + 150) / 8 {
         if phase(&ram.fx) != Phase::Slide {
             break;
         }
@@ -917,8 +926,14 @@ extern "C" fn drag(view: u32, x: i32) -> bool {
         ram.fx.zoom = false;
         begin(ram, Phase::Drag, a, Side { view, ..Side::default() }, 0, 0);
     }
-    ram.fx.x = (x.clamp(0, W) & !1) as i16;
-    frame(&ram.fx);
+    let fx = &mut ram.fx;
+    let x = (x.clamp(0, W) & !1) as i16;
+    if x != fx.x {
+        let t = now();
+        fx.speed = finger(fx.speed.into(), i32::from(x - fx.x), t.wrapping_sub(fx.at)) as i16;
+        (fx.x, fx.at) = (x, t);
+    }
+    frame(fx);
     true
 }
 
@@ -929,5 +944,8 @@ extern "C" fn release(out: bool) {
     }
     let x = i32::from(ram.fx.x);
     let (a, b) = (ram.fx.a, ram.fx.b);
+    // it goes on as the finger went; out never starts back
+    let rests = phase(&ram.fx) == Phase::Out || now().wrapping_sub(ram.fx.at) > REST_MS;
+    ram.fx.speed = if rests { 0 } else { ram.fx.speed.max(if out { 0 } else { i16::MIN }) };
     begin(ram, Phase::Slide, a, b, x, if out { W } else { 0 });
 }
