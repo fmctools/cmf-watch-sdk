@@ -67,9 +67,10 @@ pub static ICON44: [[u32; 2]; 9] = [
     [0x2c0012e8, 0x2c2c], [0x2c0016b0, 0x2c2c], [0x2c001a78, 0x2c2c],
 ];
 
-pub static ICON36_PX: [u8; 1944] = *include_bytes!("icon36.a4");
-pub static ICON36: [[u32; 2]; 4] = [
-    [0, 0], [0x24000000, 0x2424], [0x24000288, 0x2424], [0x24000510, 0x2424],
+pub static ICON36_PX: [u8; 6480] = *include_bytes!("icon36.a4");
+pub static ICON36: [[u32; 2]; 11] = [
+    [0, 0], [0x24000000, 0x2424], [0x24000288, 0x2424], [0x24000510, 0x2424], [0x24000798, 0x2424], [0x24000a20, 0x2424],
+    [0x24000ca8, 0x2424], [0x24000f30, 0x2424], [0x240011b8, 0x2424], [0x24001440, 0x2424], [0x240016c8, 0x2424],
 ];
 
 pub static ICON64_PX: [u8; 8192] = *include_bytes!("icon64.a4");

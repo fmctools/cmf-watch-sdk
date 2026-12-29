@@ -33,6 +33,14 @@ def shade_clock(emu, get_child: int, text: int) -> str:
     return emu.peek(harness.u32(emu, label + text), 6).split(b"\0")[0].decode()
 
 
+def fake_battery(app: bytes, cell: int) -> bytes:
+    """`app` with ux2sys's battery property (0x0A, handler 0x100E1DE8) read from `cell`: u8 percent, u8 charging."""
+    at = 0x100E1DE8 - 0x10000000
+    # ldr r3, =cell; ldrh r2, [r3]; strh r2, [r0]; movs r3, #0; strb r3, [r0, #2]; movs r0, #0; bx lr; nop
+    code = struct.pack("<8HI", 0x4B03, 0x881A, 0x8002, 0x2300, 0x7083, 0x2000, 0x4770, 0xBF00, cell)
+    return app[:at] + code + app[at + len(code):]
+
+
 @skipUnless(harness.E2E, "set WP2_E2E=1 (needs the emulator and gdb)")
 class EmberTest(unittest.TestCase):
     def test_quick_settings(self):
@@ -108,6 +116,28 @@ class EmberTest(unittest.TestCase):
             uart = emu.uart()
             self.assertNotIn("FATAL", uart.upper())
             self.assertEqual(uart.count("*** Booting Zephyr"), 1, "guest rebooted")
+
+    def test_battery_icon(self):
+        """The quick settings' battery icon: the nearest of seven steps, the bolt, the exclamation up to 10 %."""
+        OUT.mkdir(parents=True, exist_ok=True)
+        cell = harness.STUB_RAM + 0xE80  # past StubRam
+        app = fake_battery((paths.ROOT / "target/ember/app-wp2.bin").read_bytes(), cell)
+        with harness.Emu("ember-battery", nor=firmware.stage_nor(harness.stock_nor(), app)) as emu:
+            emu.wait_uart("launcher enter", 400)
+            emu.keep_awake()
+            # percent, charging -> the glyph past U+E100: 1..6 bars, 7 full, 8 charging, 9 critical
+            for percent, charging, glyph in ((10, 0, 9), (11, 0, 1), (22, 0, 2), (50, 0, 4), (80, 0, 6), (92, 0, 6),
+                                             (93, 0, 7), (100, 0, 7), (5, 2, 8), (100, 3, 8)):
+                emu.poke(cell, bytes([percent, charging]))
+                harness.swipe(emu, 233, 40, 233, 420, steps=4, pause=1.5)
+                self.assertEqual(harness.focused(emu), CTRL_VIEW)
+                pill = emu.call(GET_CHILD, harness.u32(emu, harness.STUB_RAM + 0xD48), 1)
+                icon, text = (emu.peek(harness.u32(emu, emu.call(GET_CHILD, pill, i) + 0x2C), 5).split(b"\0")[0].decode()
+                              for i in (0, 1))
+                save_png(OUT / f"battery-{percent}-{charging}.png", *harness.round_panel(*emu.frame()))
+                self.assertEqual((text, ord(icon) - 0xE100), (f"{percent}%", glyph), (percent, charging))
+                harness.swipe(emu, 233, 430, 233, 40, steps=4, pause=1.5)
+            self.assertNotIn("FATAL", emu.uart().upper())
 
     def test_scroll_bar(self):
         """figOS's scroll bar in a stock list: at 3 o'clock, its thumb from end to end, away a second after."""

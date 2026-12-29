@@ -63,7 +63,7 @@ const fn map(start: u32, count: u16, first: u16) -> Map {
 /// scripts/font-bake CODES: ASCII
 static TEXT_MAPS: [Map; 1] = [map(0x20, 95, 1)];
 static ICON_MAPS: [Map; 1] = [map(0xE000, 8, 1)];
-static SMALL_MAPS: [Map; 1] = [map(0xE100, 3, 1)];
+static SMALL_MAPS: [Map; 1] = [map(0xE100, 10, 1)];
 static BIG_MAPS: [Map; 1] = [map(0xE200, 4, 1)];
 static RING_MAPS: [Map; 1] = [map(0xE300, 4, 1)];
 

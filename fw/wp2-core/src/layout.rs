@@ -112,7 +112,8 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      version 25)
 // 51 = Ember on the Watch Pro 2: the icons of the app list and Settings after figOS's (fw/icons, accent.rs); no new hook
 // 52 = Ember, both watches: the clock of the quick settings follows the watch's 12-hour setting (shade.rs); no new hook
-pub const STUB_VERSION: u32 = 52;
+// 53 = Ember, both watches: the battery icon of the quick settings follows the charge (shade.rs); no new hook
+pub const STUB_VERSION: u32 = 53;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
