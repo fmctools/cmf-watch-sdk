@@ -245,7 +245,7 @@ fn layout(parent: Obj, look: &'static Look, state: *mut State) -> Obj {
     let (note, title, body) = look.empty;
     let circle = boxed(empty, 72, 72, 36, 0);
     align(circle, TOP_MID, 0, note);
-    align(label(circle, &ICONS36, "\u{E102}\0".as_bytes()), CENTER, 0, 0);
+    align(label(circle, &ICONS36, "\u{E100}\0".as_bytes()), CENTER, 0, 0);
     text(empty, &TEXT32, title, look.w - 60, ON_SURFACE);
     if let Some(y) = body {
         text(empty, &TEXT28, y, 340, ON_SURFACE_VARIANT);

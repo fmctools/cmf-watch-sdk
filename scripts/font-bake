@@ -35,29 +35,31 @@ ALL = [*CODES, *range(0xA0, 0x250), *range(0x370, 0x530), *range(0x591, 0x5F5), 
 SANS_WEIGHT, SANS_STRETCH = 550, 1.06  # Google Sans beside Flex at width 110: its strokes, most of its width
 ICONS = ["LIGHT_MODE", "LIGHTBULB", "DO_NOT_DISTURB", "SMARTPHONE", "WATCH", "SETTINGS", "VOLUME_DOWN",
          "VOLUME_UP"]  # U+E000.., 44 px
-SMALL_ICONS = ["BATTERY", "BOLT", "MUSIC_NOTE"]  # U+E100.., 36 px
 BIG_ICONS = ["SKIP_PREVIOUS", "PLAY", "PAUSE", "SKIP_NEXT"]  # U+E200.., 64 px
 RING_ICONS = ["FIRE", "DUMBBELL", "STAND", "STEPS"]  # U+E300.., 28 px
 SUB = 8  # samples a pixel, each way
 
-# The quick settings' battery levels (Material Symbols, filled, Apache-2.0; fig_icons.h has only BATTERY and
-# BOLT): the outline with 0..3 bars or full, the bolt inside for charging, the exclamation at critical. Their
-# paths are in the symbols' 960 box (viewBox 0 -960 960 960); svg_contours flattens them to 1/64 px of 24.
+# The quick settings' battery (Material Symbols, filled, Apache-2.0; not in fig_icons.h): 1..6 bars and full, the bolt
+# for charging, the exclamation at critical. Paths in the symbols' 960 box (viewBox 0 -960 960 960).
 BATTERY_ICONS = {
-    "BATTERY_0_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-80h240v-560H360v560Z",
     "BATTERY_1_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-160h240v-480H360v480Z",
     "BATTERY_2_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-240h240v-400H360v400Z",
     "BATTERY_3_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-320h240v-320H360v320Z",
+    "BATTERY_4_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-400h240v-240H360v240Z",
+    "BATTERY_5_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-480h240v-160H360v160Z",
+    "BATTERY_6_BAR": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Zm40-560h240v-80H360v80Z",
     "BATTERY_FULL": "M320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Z",
     "BATTERY_CHARGING": "M660-80v-120H560l140-200v120h100L660-80Zm-340 0q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v280q-100 1-170 70.5T440-240q0 46 16 87t45 73H320Z",
     "BATTERY_ALERT": "M440-400h80v-240h-80v240Zm40 160q17 0 28.5-11.5T520-280q0-17-11.5-28.5T480-320q-17 0-28.5 11.5T440-280q0 17 11.5 28.5T480-240ZM320-80q-17 0-28.5-11.5T280-120v-640q0-17 11.5-28.5T320-800h80v-80h160v80h80q17 0 28.5 11.5T680-760v640q0 17-11.5 28.5T640-80H320Z",
 }
-SMALL_ICONS += list(BATTERY_ICONS)  # U+E103..U+E109, after MUSIC_NOTE
+SMALL_ICONS = ["MUSIC_NOTE", *BATTERY_ICONS]  # U+E100.., 36 px
 
 
 def svg_contours(d: str, steps: int = 24) -> list[list[tuple[int, int]]]:
     """A Material Symbols path (MmLlHhVvQqTtCcZz, 960 box) to contours in 1/64 px of 24, curves flattened."""
-    toks, i, out, pts, cur, start, prev = re.findall(r"[MmLlHhVvQqTtCcZz]|-?\d*\.?\d+", d), 0, [], None, (0.0, 0.0), None, None
+    toks, i, out, pts, cur, start, prev = re.findall(r"[A-Za-z]|-?\d*\.?\d+", d), 0, [], None, (0.0, 0.0), None, None
+    if bad := {t for t in toks if t.isalpha()} - set("MmLlHhVvQqTtCcZz"):
+        raise ValueError(f"path commands not supported: {bad}")
     cmd = None
 
     def num() -> float:

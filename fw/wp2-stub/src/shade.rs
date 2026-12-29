@@ -238,7 +238,7 @@ fn layout(scr: Obj) -> Obj {
 
     let pill = boxed(root, 140, 48, 24, SURFACE_LOW);
     align(pill, TOP_MID, 0, 62);
-    let icon = label(pill, &ICONS36, "\u{E100}\0".as_bytes());
+    let icon = label(pill, &ICONS36, "\u{E107}\0".as_bytes());
     align(icon, LEFT_MID, 14, 0);
     let percent = label(pill, &TEXT28, b"100%\0");
     align(percent, LEFT_MID, 54, 0);
@@ -320,19 +320,9 @@ fn states(root: Obj) {
     let (percent, charging) = ((battery as u8).min(100), battery >> 8 & 0xFF != 0);
     let pill = child(root, BATTERY);
     set_state(pill, CHECKED, prop(PROP_ECO) != 0);
-    // ICONS36 past MUSIC_NOTE (scripts/font-bake): the battery levels 0..3 bars and full, charging, alert
-    let glyph = if charging {
-        '\u{E108}'
-    } else if percent <= 10 {
-        '\u{E109}'
-    } else {
-        char::from_u32(0xE103 + ((percent - 1) / 20) as u32).unwrap_or('\u{E100}')
-    };
-    let mut icon = [0u8; 4];
-    let icon = glyph.encode_utf8(&mut icon).as_bytes();
-    let mut text_icon = [0u8; 4];
-    text_icon[..icon.len()].copy_from_slice(icon);
-    set_text(child(pill, 0), &text_icon[..=icon.len()]);
+    // U+E100 + n of ICONS36 (scripts/font-bake SMALL_ICONS): 1..=6 bars, 7 full, 8 charging, 9 critical
+    let n = if charging { 8 } else if percent <= 10 { 9 } else { ((percent as u32 * 7 + 50) / 100) as u8 };
+    set_text(child(pill, 0), &[0xEE, 0x84, 0x80 + n, 0]);
     let d = digits(percent);
     let text = [b'1', d[0], d[1], b'%', 0];
     set_text(child(pill, 1), &text[if percent == 100 { 0 } else if percent > 9 { 1 } else { 2 }..]);
