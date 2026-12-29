@@ -35,6 +35,7 @@ static HEADER: StubHeader = StubHeader {
     font_open: Some(font::wp2_font_open),
     // the stock's orange is the user's accent (docs/accent-color.md)
     accent: Some(&accent::HOOKS),
+    face_color: Some(accent::wp2_face_color),
     // figOS's scroll bar in every list
     scroll_bar: Some(&scrollbar::HOOKS),
     // figOS's dashes around a slot in the watch face editor

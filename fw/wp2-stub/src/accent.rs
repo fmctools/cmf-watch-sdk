@@ -41,6 +41,21 @@ pub fn load() {
     ram.activity = ram.activity & !ACTIVITY_SETTINGS | u32::from(activity[0]) & ACTIVITY_SETTINGS;
 }
 
+/// A step to another color in the face editor, by a swipe or the crown (`face_color`, header version 26; 0x12 on the Watch 3
+/// Pro), in place of the `bl` that draws the dots and gives the face the color. The last choice wins: with a color set in
+/// the Accent app the system follows the face from here on. A color of the user's own stays saved.
+pub extern "C" fn wp2_face_color(view: *mut u8, dots: *mut u8, index: u32) {
+    let stock: extern "C" fn(*mut u8, *mut u8, u32) = unsafe { transmute(SHOW_FACE_COLOR) };
+    stock(view, dots, index);
+    let ram = stub_ram();
+    if ram.accent_choice == accent::FOLLOW_FACE {
+        return;
+    }
+    let saved = Saved { choice: accent::FOLLOW_FACE, custom: (ram.accent_custom != 0).then_some(ram.accent_custom) };
+    ram.accent_choice = saved.choice;
+    write_file(accent::SETTING_PATH, &accent::encode_setting(saved));
+}
+
 /// The color of an activity ring, calories, exercise, stand: the Apple Watch's or, by the setting, the stock's in the accent.
 pub fn ring(i: usize) -> u16 {
     match if rings_in_accent() { accent::RINGS_STOCK[i] } else { accent::RINGS[i] } {

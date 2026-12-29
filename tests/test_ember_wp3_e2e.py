@@ -220,6 +220,27 @@ class EmberWp3Test(unittest.TestCase):
         emu.poke(FACES + 6, bytes([att]))
         self.no_faults()
 
+    def test_face_color(self):
+        """A step to another color in the face editor puts the accent back to the face's; opening the editor does not. This emulator has no
+        /NAND: volume, so the setting is checked in RAM only."""
+        emu = self.emu
+        choice = lambda: emu.peek(ACCENT_CHOICE, 1)[0]
+        color = lambda: emu.peek(FACES + 0xC + 16 * emu.peek(FACES + 5, 1)[0] + 7, 1)[0]
+        emu.poke(FACES + 6, bytes([emu.peek(FACES + 6, 1)[0] | 2]))  # a Colour page
+        emu.send("t 1 233 233", pause=1.5)
+        emu.send("t 0 233 233", pause=1.5)
+        self.tap(233, 420, pause=2)
+        self.on(EDITOR_VIEW)
+        self.shot("editor")
+        emu.poke(ACCENT_CHOICE, b"\x03")
+        before = color()
+        self.assertEqual(choice(), 3)
+        harness.swipe(emu, 233, 330, 233, 130, steps=3, pause=1)
+        self.shot("next")
+        self.assertNotEqual(color(), before)
+        self.assertEqual(choice(), 0)
+        self.no_faults()
+
     def test_stock_apps(self):
         """The deleted ones are gone from the List and the Grid (frames), and their views go back at once."""
         emu, (gone, kept) = self.emu, ((0x6A, 0xCD), (0xF6, 0x81, 0x61, 0x1C))
