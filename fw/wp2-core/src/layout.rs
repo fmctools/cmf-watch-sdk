@@ -120,7 +120,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      the accent back to the face's (accent.rs; header version 0x12 on the Watch 3 Pro)
 // 55 = Cinder, Ember: the slides and zooms run on springs, a slide goes on at the finger's speed (wp2_core::fx); no new
 //      hook
-pub const STUB_VERSION: u32 = 55;
+// 56 = Ember, both watches: a color chosen in the Accent app is drawn as it is, only the face's is soft (accent.rs); no
+//      new hook
+pub const STUB_VERSION: u32 = 56;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

@@ -210,7 +210,7 @@ class EmberTest(unittest.TestCase):
             self.assertEqual(uart.count("*** Booting Zephyr"), 1, "guest rebooted")
 
     def test_accent(self):
-        """The Accent app's setting, or the face's color, in figOS's soft tones all over the stock UI."""
+        """The Accent app's setting, or the face's color, in figOS's soft tones, all over the stock UI."""
         OUT.mkdir(parents=True, exist_ok=True)
         nor = firmware.stage_nor(harness.stock_nor(), (paths.ROOT / "target/ember/app-wp2.bin").read_bytes())
         with harness.Emu("ember-accent", nor=nor) as emu:
@@ -223,9 +223,10 @@ class EmberTest(unittest.TestCase):
             mkdir = harness.u32(emu, harness.u32(emu, mount + 0x1C) + 0x3C)
             self.assertEqual(emu.call(mkdir, mount, name, thread=b"ui_s"), 0)
 
-            def choose(choice, reset=False):
+            def choose(choice, reset=False, custom=None):
                 harness.write_file(emu, b"/NAND:/wp2apps/accent.cfg", 0,
-                                   b"WPAC" + bytes([2, choice, 255 - choice, 0]) + struct.pack("<H", 0), create=True)
+                                   b"WPAC" + bytes([2, choice, 255 - choice, custom is not None]) + struct.pack("<H", custom or 0),
+                                   create=True)
                 if reset:
                     emu.gdb("monitor system_reset")
                     harness.wait_boot(emu, 1)
@@ -250,6 +251,9 @@ class EmberTest(unittest.TestCase):
             choose(5)
             for view in (FIND_PHONE_VIEW, START_TIME_VIEW, SOUND_VIEW):
                 check("teal", view, lambda r, g, b: g > r + 25 and b > r + 25)
+            # the user's own color as it is: the soft green has twice this red and blue
+            choose(0x80, custom=0x07E0)
+            check("custom-green", FIND_PHONE_VIEW, lambda r, g, b: g > 60 and g > 2 * r and g > 2 * b)
             choose(3, reset=True)
             for view in (FIND_PHONE_VIEW, START_TIME_VIEW):
                 check("amber", view, lambda r, g, b: r > b + 40 and g > b + 25)
