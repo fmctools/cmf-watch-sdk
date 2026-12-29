@@ -225,7 +225,8 @@ def draft(what, path, model="wp2"):
                "set FMC_NOTES")
     print(f"release notes:\n{notes}", file=sys.stderr)
     rec = call("PATCH" if old else "POST", f"{RECORDS}/{old['id']}" if old else RECORDS, token, {
-        "changelog": json.dumps(changelog(base if kind == "patched" else live, version, stub, notes), ensure_ascii=False),
+        # on top of the live record's, not the old draft's: users never had the drafts in between
+        "changelog": json.dumps(changelog(live, version, stub, notes), ensure_ascii=False),
         "name": f"{live['name']} (draft {sha7})", "summary": live["summary"],
         "description": os.environ.get("FMC_DESCRIPTION") or (first or live)["description"],
         "version": version, "device": live["device"], "author": live["author"], "source": SOURCE[kind],
