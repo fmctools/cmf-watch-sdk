@@ -23,9 +23,9 @@ const OBJ_GET_CHILD_CNT: u32 = 0x1012_C4AD;
 const LV_STYLE_PAD_LEFT: u32 = 0x12;
 const LV_STYLE_BORDER_WIDTH: u32 = 0x32;
 const LV_STYLE_ARC_WIDTH: u32 = 0x50;
-const LV_STYLE_ARC_ROUNDED: u32 = 0x51;
+pub const LV_STYLE_ARC_ROUNDED: u32 = 0x51;
 const LV_STYLE_ARC_OPA: u32 = 0x53;
-const INDICATOR: u32 = 0x2_0000;
+pub const INDICATOR: u32 = 0x2_0000;
 const KNOB: u32 = 0x3_0000;
 const HIDDEN: u32 = 1;
 const CLICKABLE: u32 = 1 << 1;
@@ -73,7 +73,7 @@ fn hide(o: Obj, on: bool) {
     stock!(if on { LV_OBJ_ADD_FLAG } else { LV_OBJ_CLEAR_FLAG }, fn(Obj, u32))(o, HIDDEN);
 }
 
-fn at(o: Obj, x: i32, y: i32) {
+pub fn at(o: Obj, x: i32, y: i32) {
     align(o, CENTER, x - 233, y - 233)
 }
 
@@ -89,7 +89,7 @@ fn end_at(o: Obj, (x, y): (i32, i32), r: i32, degrees: i32) {
 }
 
 /// An arc of `size` that begins at `start` degrees, `len` long.
-fn arc(parent: Obj, size: i32, width: u32, start: u32, len: u32, color: u32) -> Obj {
+pub fn arc(parent: Obj, size: i32, width: u32, start: u32, len: u32, color: u32) -> Obj {
     let o = stock!(LV_ARC_CREATE, fn(Obj) -> Obj)(parent);
     stock!(LV_OBJ_CLEAR_FLAG, fn(Obj, u32))(o, CLICKABLE);
     stock!(LV_OBJ_SET_SIZE, fn(Obj, i32, i32))(o, size, size);
@@ -104,7 +104,7 @@ fn arc(parent: Obj, size: i32, width: u32, start: u32, len: u32, color: u32) -> 
     o
 }
 
-fn text(parent: Obj, font: &'static Font, words: &[u8], (x, y): (i32, i32), color: u32) -> Obj {
+pub fn text(parent: Obj, font: &'static Font, words: &[u8], (x, y): (i32, i32), color: u32) -> Obj {
     let o = label(parent, font, words);
     style(o, LV_STYLE_TEXT_COLOR, color, 0);
     at(o, x, y);

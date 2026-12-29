@@ -93,8 +93,8 @@ from `/NAND:/wp2apps` to `/NAND2:/wp2apps`. From then on installs, data and widg
 goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
 An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
-the stub puts it in place of an installed one with a lower package version, or of none. That version is 8: 2 came with
-the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms, 8 with ongoing activities (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+the stub puts it in place of an installed one with a lower package version, or of none. That version is 10: 2 came with
+the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms, 8 with ongoing activities, 9 with hiding installed apps, 10 with custom vibration (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
 
 Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`
@@ -116,6 +116,14 @@ past a third of the width, or flicked, it slides out and gets the stock back key
 gesture goes to the stock's callbacks. Needs `push`, `pop` (header version 22) and `post` together
 (`fw/wp2-stub/src/fx.rs`). Findings: docs/recon.md "Transitions on the composer"; e2e: tests/test_open_anim_e2e.py,
 tests/test_cinder_swipe_e2e.py.
+
+## Charging screen (Ember, Watch Pro 2)
+
+`charge: Some(charge::wp2_charge)` (header version 26, stub 54) puts the screen by
+[@krtkygpta](https://github.com/krtkygpta) (from [cmf-flint-firmware](https://github.com/krtkygpta/cmf-flint-firmware),
+MIT) in place of the stock's: the time in two rows, the day and the month beside it, the bolt and the percent, and the
+charge as an arc of the accent at the rim. A tap or the crown closes it. Name the author in the release notes. Findings:
+docs/recon.md "Charging screen"; e2e: tests/test_ember_charge_e2e.py.
 
 ## Stock app list
 
@@ -216,7 +224,7 @@ and 25, two of 24:
   (docs/accent-color.md). It lives in the place of a deleted view, `0x8F`, which is why `gone_view` is
   `activity_menu::wp2_gone_view` here. One byte in `/NAND:/wp2apps/rings.cfg`: bit 0 arcs, bit 1 accent.
 
-On the Watch 3 Pro (`wp3-stub`, stub header 0x11) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
+On the Watch 3 Pro (`wp3-stub`, stub header 0x12) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
 scroll bar, the page dots, the slot frame and the text fonts, out of the same sources as on the Watch Pro 2:
 `fw/wp2-stub/src/{shade,music,accent,scrollbar,dots,frame,font}.rs` take everything that differs between the watches from the
 stub's own `stock.rs`. `[wp3]` in `firmware.toml` takes `drop_views`, `keep_widgets`, `res_e` and `fonts` as `[wp2]` does.

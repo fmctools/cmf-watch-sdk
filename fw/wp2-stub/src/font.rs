@@ -63,9 +63,10 @@ const fn map(start: u32, count: u16, first: u16) -> Map {
 /// scripts/font-bake CODES: ASCII
 static TEXT_MAPS: [Map; 1] = [map(0x20, 95, 1)];
 static ICON_MAPS: [Map; 1] = [map(0xE000, 8, 1)];
-static SMALL_MAPS: [Map; 1] = [map(0xE100, 10, 1)];
+static SMALL_MAPS: [Map; 1] = [map(0xE100, 11, 1)];
 static BIG_MAPS: [Map; 1] = [map(0xE200, 4, 1)];
 static RING_MAPS: [Map; 1] = [map(0xE300, 4, 1)];
+static DIGIT_MAPS: [Map; 1] = [map(0x30, 10, 1)];
 
 const fn fmt(pixels: *const u8, glyphs: *const [u32; 2], maps: &'static [Map]) -> Fmt {
     Fmt { pixels, glyphs, maps: maps.as_ptr(), kern: null(), kern_scale: 0, bits: maps.len() as u16 | 4 << 9, cache: null() }
@@ -77,6 +78,7 @@ static I44: Fmt = fmt(ICON44_PX.as_ptr(), ICON44.as_ptr(), &ICON_MAPS);
 static I36: Fmt = fmt(ICON36_PX.as_ptr(), ICON36.as_ptr(), &SMALL_MAPS);
 static I64: Fmt = fmt(ICON64_PX.as_ptr(), ICON64.as_ptr(), &BIG_MAPS);
 static I28: Fmt = fmt(ICON28_PX.as_ptr(), ICON28.as_ptr(), &RING_MAPS);
+static FCLOCK: Fmt = fmt(CLOCK_PX.as_ptr(), CLOCK.as_ptr(), &DIGIT_MAPS);
 
 const fn font(fmt: &'static Fmt, line_height: i32, base_line: i32) -> Font {
     Font { get_dsc: FMT_DSC, get_bitmap: FMT_BITMAP, line_height, base_line, subpx: 0, underline: [0; 2], _pad: 0,
@@ -89,6 +91,8 @@ pub static ICONS44: Font = font(&I44, 44, 0);
 pub static ICONS36: Font = font(&I36, 36, 0);
 pub static ICONS64: Font = font(&I64, 64, 0);
 pub static ICONS28: Font = font(&I28, 28, 0);
+/// digits only (charge.rs)
+pub static DIGITS: Font = font(&FCLOCK, 104, 13);
 
 /// Replaces `bl fs_open` in the stock's text font reader (0x10182E32). The firmware's own copies of the stock text fonts,
 /// with our letters in them (`fonts` in firmware.toml, src/wp2apps/bitfont.py), are in res_e; when that is not written

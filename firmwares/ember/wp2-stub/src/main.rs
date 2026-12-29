@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{accent, activity, activity_menu, applist, card, font, frame, fx, music, music_widget, scrollbar, settings, shade, swipe, StubHeader};
+use wp2_stub::{accent, activity, activity_menu, applist, card, charge, font, frame, fx, music, music_widget, scrollbar, settings, shade, swipe, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 0 Exercise, 1 Exercise Records, 2 Heart Rate, 3 Blood Oxygen, 4 Active Score, 5 Activity, 6 Sleep, 7 Stress,
@@ -46,6 +46,8 @@ static HEADER: StubHeader = StubHeader {
     // the Watch 3 Pro's Activity rings
     activity: Some(activity::wp2_activity),
     ring_widget: Some(activity::wp2_ring_widget),
+    // the charging screen by @krtkygpta
+    charge: Some(charge::wp2_charge),
     ..wp2_stub::HEADER
 };
 

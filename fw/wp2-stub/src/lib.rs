@@ -8,6 +8,7 @@ pub mod applist;
 pub mod bat;
 pub mod ble;
 pub mod card;
+pub mod charge;
 pub mod dots;
 pub mod emoji;
 pub mod font;
