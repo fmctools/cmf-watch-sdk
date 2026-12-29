@@ -26,7 +26,7 @@
 use core::ffi::c_void;
 use core::mem::transmute;
 use core::sync::atomic::{compiler_fence, Ordering};
-use wp2_core::fx::{Api, band, black, corner, dark, darken, finger, slide, under_x, zoom, Fx, Phase, Posted, Side, LO, MAX_MS, REST_MS, W, ZOOM_MS};
+use wp2_core::fx::{Api, band, black, corner, dark, darken, ease, finger, slide, under_x, zoom, Fx, Phase, Side, LO, MAX_MS, REST_MS, W, ZOOM_MS};
 use wp2_core::heap::{self, FB, HEAP};
 use wp2_core::layout::{stub_ram, StubRam};
 use wp2_core::load::sync_psram;
@@ -70,8 +70,6 @@ const WAIT_MS: u32 = 1500;
 /// A copy: a graphic buffer, then its pixels.
 const HEAD: u32 = 0x40;
 const REFS: u32 = 0x1C;
-/// The parts the composer cuts a frame of the round panel into.
-const PARTS: u32 = 7;
 const BYTES: u32 = (W * W * 2) as u32;
 /// What the heap keeps free beside a copy.
 const SPARE: u32 = 0x8_0000;
@@ -85,7 +83,16 @@ const DE_COMPOSE: usize = 0x2FFB_35BD;
 const BLEND: u8 = 2;
 /// The colour of a layer with pixels, which nothing else reads: scale it (4096 = 1)
 const SCALED: u32 = 0x5A5A_0000;
-const SCALED_MASK: u32 = 0xFFFF_0000;
+/// ... it is `b` at this x, cut to its circle
+const CUT: u32 = 0x5A5B_0000;
+/// ... it is a live `a` under b at this x: black right of its circle (a copy is already)
+const LIVE: u32 = 0x5A5C_0000;
+const MARK: u32 = 0xFFFF_0000;
+/// The PSRAM past the CPU's cache, from its cached address; the stock's flush of the write buffer in front of it: one
+/// register, no lock, so an interrupt may.
+const UNCACHED: u32 = 0x0400_0000;
+const CACHE_OP: usize = 0x100F_0085;
+const FLUSH_WRITES: u32 = 3;
 
 macro_rules! stock {
     ($addr:expr, fn($($t:ty),*) -> $r:ty) => {
@@ -196,10 +203,8 @@ pub fn compose(layers: *mut Layer, count: u32, last: bool) -> Option<(*mut Layer
     };
     let still = b == 0;
     if b != 0 && x < W {
-        let copy = fx.a.block;
-        corners(&mut ram.fx, if copy != 0 { copy } else { b }, Posted { a: if a == 0 { 0 } else { rd(a + 0xC) }, b: rd(b + 0xC), x });
         top = unsafe { top.sub(1) };
-        unsafe { layer(top, b, x, 0, stock) };
+        unsafe { layer(top, b, x, if x > 0 { CUT | x as u32 } else { 0 }, stock) };
         n += 1;
     }
     if !still && x > 0 && a != 0 {
@@ -210,7 +215,13 @@ pub fn compose(layers: *mut Layer, count: u32, last: bool) -> Option<(*mut Layer
     if still || x > 0 {
         top = unsafe { top.sub(1) };
         unsafe {
-            if a == 0 { shade(top, 32) } else { layer(top, a, if still { 0 } else { under_x(x) }, 0, stock) }
+            if a == 0 {
+                shade(top, 32)
+            } else if still {
+                layer(top, a, 0, 0, stock)
+            } else {
+                layer(top, a, under_x(x), if ram.fx.a.block == 0 { LIVE | x as u32 } else { 0 }, stock)
+            }
         }
         n += 1;
     }
@@ -238,10 +249,10 @@ pub extern "C" fn wp2_post(layers: *mut Layer, count: u32, flags: u32) -> i32 {
     dots::wp2_post(layers, count, flags)
 }
 
-/// After the post: the next vsync's frame, while the slide goes on by itself.
+/// After the post: the next vsync's frame, while the slide goes on by itself or the finger is ahead.
 pub fn posted() {
     let fx = &stub_ram().fx;
-    if phase(fx) == Phase::Slide {
+    if phase(fx) == Phase::Slide || phase(fx) == Phase::Drag && fx.x != fx.to {
         frame(fx);
     }
 }
@@ -282,6 +293,9 @@ struct Pixels {
 /// Replaces the driver's compose (its API's word 0x101F6DC0), which the composer calls for each of a frame's bands: a
 /// layer of ours that carries a scale gets the pixels that belong into the band. The driver scales what has another
 /// size than its frame, one layer at a time.
+/// The composer gives a band to the driver when the panel has all of the one before (its callback, in the display's
+/// interrupt; only a frame's first one may come with the post). So a cut made here, in this band's rows of a buffer
+/// that is the same in each frame, is never seen by another frame.
 /// (dev, inst, target, layers, count on the stack): on to the driver with nothing of ours left on displayworkq's stack.
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
@@ -290,36 +304,113 @@ pub unsafe extern "C" fn wp2_de(dev: u32, inst: u32, target: u32, layers: *mut O
         "push {{r0-r4, lr}}",
         "mov r0, r3",
         "ldr r1, [sp, #24]",
-        "bl {scale}",
+        "bl {ours}",
         "pop {{r0-r4, lr}}",
         "movw r12, #{lo}",
         "movt r12, #{hi}",
         "bx r12",
-        scale = sym scale_layers,
+        ours = sym ours,
         lo = const DE_COMPOSE & 0xFFFF,
         hi = const DE_COMPOSE >> 16,
     )
 }
 
-extern "C" fn scale_layers(layers: *mut Overlay, count: u32) {
-    for o in unsafe { core::slice::from_raw_parts_mut(layers, count as usize) } {
-        if o.pixels.is_null() || o.color & SCALED_MASK != SCALED {
+extern "C" fn ours(layers: *mut Overlay, count: u32) {
+    for i in 0..count as usize {
+        let o = unsafe { &mut *layers.add(i) };
+        if o.pixels.is_null() {
             continue;
         }
-        let scale = o.color & !SCALED_MASK;
-        let px = unsafe { &mut *o.pixels };
-        match band(scale, o.frame.map(i32::from)) {
-            Some((s, d)) => {
-                // the composer's own start of the band, unscaled
-                let start = i32::from(o.frame[1]) * px.pitch as i32 + i32::from(o.frame[0]) * 2;
-                px.at = px.at.wrapping_add((s[1] * px.pitch as i32 + s[0] * 2 - start) as u32);
-                (px.w, px.h) = (s[2] as u32, s[3] as u16);
-                o.frame = d.map(|v| v as i16);
-                o.color = 0;
-            }
-            None => (o.pixels, o.color) = (core::ptr::null_mut(), BLACK.color),
+        let v = o.color & !MARK;
+        match o.color & MARK {
+            SCALED => scaled(o, v),
+            LIVE => right(o, v as i32),
+            // a is the bottom one, if there is one
+            CUT => left(o, unsafe { &*layers }, v as i32),
+            _ => {}
         }
     }
+}
+
+#[inline(never)]
+fn scaled(o: &mut Overlay, scale: u32) {
+    let px = unsafe { &mut *o.pixels };
+    match band(scale, o.frame.map(i32::from)) {
+        Some((s, d)) => {
+            // the composer's own start of the band, unscaled
+            let start = i32::from(o.frame[1]) * px.pitch as i32 + i32::from(o.frame[0]) * 2;
+            px.at = px.at.wrapping_add((s[1] * px.pitch as i32 + s[0] * 2 - start) as u32);
+            (px.w, px.h) = (s[2] as u32, s[3] as u16);
+            o.frame = d.map(|v| v as i16);
+            o.color = 0;
+        }
+        None => (o.pixels, o.color) = (core::ptr::null_mut(), BLACK.color),
+    }
+}
+
+/// The pixel at the panel's column 0 in the band's row `r`: the GPU draws the live ones too, so past the cache.
+fn row(o: &Overlay, r: i32, past: u32) -> *mut u16 {
+    let px = unsafe { &*o.pixels };
+    (px.at + past + r as u32 * px.pitch).wrapping_sub(o.frame[0] as u32 * 2) as *mut u16
+}
+
+fn written() {
+    unsafe { core::arch::asm!("dsb sy", options(nostack)) };
+    stock!(CACHE_OP, fn(u32, u32, u32) -> ())(FLUSH_WRITES, 0x3C00_0000, 0);
+}
+
+/// Of a live `a` under b at `x` the panel would show what is right of its circle: black.
+#[inline(never)]
+fn right(o: &mut Overlay, x: i32) {
+    o.color = 0;
+    let [fx, y, w, h] = o.frame.map(i32::from);
+    for r in 0..h {
+        let from = (W - LO[(y + r) as usize] as i32 + under_x(x)).max(fx);
+        let to = (fx + w).min(x);
+        if from < to {
+            unsafe { core::ptr::write_bytes(row(o, r, UNCACHED).add(from as usize), 0, (to - from) as usize) };
+        }
+    }
+    written();
+}
+
+/// `o` is b at `x`, cut to its circle: left of it its pixels, which its own round panel never shows, get those of `a`
+/// there, as dark as the display engine makes them.
+#[inline(never)]
+fn left(o: &mut Overlay, a: &Overlay, x: i32) {
+    o.color = 0;
+    let [fx, y, w, h] = o.frame.map(i32::from);
+    let live = stub_ram().fx.a.block == 0;
+    let n = dark(x);
+    for r in 0..h {
+        let (from, to) = corner(y + r, x);
+        let (mut p, to) = ((from + x).max(fx), (to + x).min(fx + w));
+        if p >= to {
+            continue;
+        }
+        let dst = row(o, r, UNCACHED);
+        if !a.pixels.is_null() {
+            let src = row(a, r, if live { UNCACHED } else { 0 });
+            let circle = W - LO[(y + r) as usize] as i32 + under_x(x);
+            let have = to.min(i32::from(a.frame[0] + a.frame[2])).min(circle);
+            while p < have {
+                unsafe {
+                    let (dst, src) = (dst.add(p as usize), src.add(p as usize));
+                    if p % 2 == 0 && p + 2 <= have {
+                        (dst as *mut u32).write(darken((src as *const u32).read(), n));
+                        p += 2;
+                    } else {
+                        dst.write(darken(u32::from(src.read()), n) as u16);
+                        p += 1;
+                    }
+                }
+            }
+        }
+        if p < to {
+            unsafe { core::ptr::write_bytes(dst.add(p as usize), 0, (to - p) as usize) };
+        }
+    }
+    written();
 }
 
 /// `buf` with its left edge at x; the stock's cleanup of that buffer's frame goes with it.
@@ -365,6 +456,9 @@ fn step(ram: &mut StubRam, stock: &[Layer], last: bool) {
             _ => {}
         }
     }
+    if phase(fx) == Phase::Drag {
+        fx.x = ease(fx.x.into(), fx.to.into()) as i16;
+    }
     if phase(fx) == Phase::Slide {
         if fx.at == 0 {
             fx.at = t | 1;
@@ -386,64 +480,6 @@ fn step(ram: &mut StubRam, stock: &[Layer], last: bool) {
             enter(fx, if fx.to != 0 && fx.b.block == 0 { Phase::Out } else { Phase::Done });
         }
     }
-}
-
-/// b's buffer is the same in each frame, and a frame goes on the panel at once or one or two posts after its own. So a
-/// post cuts the oldest one still waiting, whose turn is now, for the one before it is off; its own cut comes later.
-/// The composer holds `PARTS` references to a buffer for each frame that waits. `buf`: one that is in all of them.
-#[inline(never)]
-fn corners(fx: &mut Fx, buf: u32, frame: Posted) {
-    let waiting = rd::<u32>(buf + REFS).saturating_sub(1).div_ceil(PARTS) as usize;
-    let due = if waiting == 0 { frame } else { fx.posts[waiting.min(3) - 1] };
-    if due.b != 0 {
-        cut(due.b, due.a, due.x, fx.a.block == 0);
-    }
-    fx.posts = [frame, fx.posts[0], fx.posts[1]];
-}
-
-/// b at x is cut to its circle: left of it its pixels, which its own round panel never shows, get a's from there.
-/// `black`: a is live, so its own corners on the right go black first (a copy has none).
-/// The cache is synced once for a whole buffer, not by row: a frame that takes 2 ms more misses the next vsync.
-fn cut(b: u32, a: u32, x: i32, black: bool) {
-    let ux = under_x(x);
-    // the GPU drew them too: no stale lines of ours
-    sync_psram(b as *mut u8, BYTES);
-    if a != 0 && black {
-        sync_psram(a as *mut u8, BYTES);
-    }
-    for y in 0..W {
-        let (from, to) = corner(y, x);
-        if from >= to {
-            continue;
-        }
-        let (row, lo) = ((y * W) as usize, LO[y as usize] as usize);
-        unsafe {
-            let dst = (b as *mut u16).add(row);
-            let src = (a as *mut u16).add(row);
-            // a's column of b's column c is c + x - ux
-            let have = if a == 0 { from } else { to.min(W - x + ux).max(from) };
-            if a != 0 && black {
-                core::ptr::write_bytes(src.add(W as usize - lo), 0, lo);
-            }
-            // as dark as the display engine makes a there
-            let (n, src) = (dark(x), src.wrapping_offset((x - ux) as isize));
-            let mut c = from as usize;
-            while c < have as usize {
-                if c % 2 == 0 && c + 2 <= have as usize {
-                    (dst.add(c) as *mut u32).write(darken((src.add(c) as *const u32).read(), n));
-                    c += 2;
-                } else {
-                    dst.add(c).write(darken(u32::from(src.add(c).read()), n) as u16);
-                    c += 1;
-                }
-            }
-            core::ptr::write_bytes(dst.add(have as usize), 0, (to - have) as usize);
-        }
-    }
-    if a != 0 && black {
-        sync_psram(a as *mut u8, BYTES);
-    }
-    sync_psram(b as *mut u8, BYTES);
 }
 
 // ---- the UI thread's side
@@ -714,7 +750,7 @@ fn finish(ram: &mut StubRam) {
     }
     discard(fx, &mut b);
     frame(fx);
-    (fx.a, fx.b, fx.wait, fx.painted, fx.keep_as, fx.posts) = (Side::default(), Side::default(), 0, 0, 0, Default::default());
+    (fx.a, fx.b, fx.wait, fx.painted, fx.keep_as) = (Side::default(), Side::default(), 0, 0, 0);
     (fx.zoom, fx.speed) = (false, 0);
     prune(fx);
 }
@@ -928,10 +964,10 @@ extern "C" fn drag(view: u32, x: i32) -> bool {
     }
     let fx = &mut ram.fx;
     let x = (x.clamp(0, W) & !1) as i16;
-    if x != fx.x {
+    if x != fx.to {
         let t = now();
-        fx.speed = finger(fx.speed.into(), i32::from(x - fx.x), t.wrapping_sub(fx.at)) as i16;
-        (fx.x, fx.at) = (x, t);
+        fx.speed = finger(fx.speed.into(), i32::from(x - fx.to), t.wrapping_sub(fx.at)) as i16;
+        (fx.to, fx.at) = (x, t);
     }
     frame(fx);
     true

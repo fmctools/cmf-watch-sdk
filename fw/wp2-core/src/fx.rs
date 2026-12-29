@@ -55,15 +55,6 @@ pub struct Side {
     pub made: u16,
 }
 
-/// A frame on its way to the panel: the pixels of its sides (b = 0: none) and its x.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Posted {
-    pub a: u32,
-    pub b: u32,
-    pub x: i32,
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Fx {
@@ -72,7 +63,8 @@ pub struct Fx {
     pub timer: u32,
     pub a: Side,
     pub b: Side,
-    /// when the slide's first frame was posted (ms | 1; 0 = not yet), when the phase began. Drag: `at` is the last move
+    /// when the slide's first frame was posted (ms | 1; 0 = not yet), when the phase began. Drag: `at` is the last move,
+    /// `to` where the finger is
     pub at: u32,
     pub since: u32,
     pub x: i16,
@@ -95,8 +87,8 @@ pub struct Fx {
     pub kept: [Side; KEEP],
     /// blocks to free once the composer is done with them
     pub junk: [u32; 3],
-    /// the frames posted last, the newest first
-    pub posts: [Posted; 3],
+    /// free (the frames posted last, up to stub 56); all behind it stays at its place
+    pub _spare: [u32; 9],
     /// the UI thread
     pub ui: u32,
     /// what the heap had free on the face when it was left: about what it leaves when it is back
@@ -156,6 +148,21 @@ pub fn slide(from: i32, to: i32, speed: i32, t: u32) -> (i32, bool) {
     // of a screen going out the round panel shows nothing of the last few
     let near = if to == 0 { 2 } else { 8 };
     if t >= MAX_MS || (x - to).abs() <= near { (to, true) } else { (x & !1, false) }
+}
+
+/// The next frame's x in a drag, for a finger at `to`: two thirds of the way there. Its reports and the panel's frames
+/// both come every 18 ms but not together, so now and then a frame has none and the next one two.
+pub fn ease(x: i32, to: i32) -> i32 {
+    let left = to - x;
+    if left.abs() <= 4 { to } else { (x + left * 2 / 3) & !1 }
+}
+
+/// The stock's sheets and pages once the finger is gone (its animation's path): how far of `span` px one is `t` ms
+/// later, in 1024ths. `speed`: the finger's, px/s along the same axis.
+pub fn path(span: i32, speed: i32, t: u32) -> i32 {
+    let way = span.abs().min(1000);
+    let left = -LET_GO.after(-way, (speed * span.signum()).clamp(0, 9999), t);
+    if t >= MAX_MS || left <= 1 { 1024 } else { (way - left) * 1024 / way }
 }
 
 /// The finger's speed after `dx` px in `dt` ms. A loader's first move comes with its take of the view, in no time.
@@ -286,6 +293,31 @@ mod tests {
                 assert!((got - want).abs() <= x0.abs() / 100.0 + 1.0, "{t} ms: {got} {want}");
             }
         }
+    }
+
+    #[test]
+    fn paths() {
+        let end = |span, v| (0..=MAX_MS).find(|&t| path(span, v, t) == 1024).unwrap();
+        for (span, v) in [(466, 0), (-466, -2000), (300, 9999), (-40, 500), (3, 0)] {
+            assert!((0..MAX_MS).all(|t| path(span, v, t) <= path(span, v, t + 1)), "never back");
+            assert!(end(span, v) < MAX_MS);
+        }
+        // goes on from the finger's speed (some 8 px in 5 ms on top of the spring's own), the other way it starts from rest
+        assert!((7..=10).contains(&((path(400, 2000, 5) - path(400, 0, 5)) * 400 / 1024)));
+        assert_eq!((path(-400, 2000, 10), path(0, 0, 0)), (path(-400, 0, 10), 1024));
+    }
+
+    #[test]
+    fn eases() {
+        // a report that misses its frame: 6 and 28 px in place of 0 and 40
+        let (mut x, mut steps) = (0, vec![]);
+        for to in [20, 40, 60, 80, 80, 120, 140, 160, 160, 160, 160] {
+            let next = ease(x, to);
+            steps.push(next - x);
+            x = next;
+        }
+        assert_eq!(x, 160);
+        assert!(steps[1..7].iter().all(|s| (6..=28).contains(s)), "{steps:?}");
     }
 
     #[test]

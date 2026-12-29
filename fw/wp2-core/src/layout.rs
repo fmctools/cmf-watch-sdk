@@ -122,7 +122,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      hook
 // 56 = Ember, both watches: a color chosen in the Accent app is drawn as it is, only the face's is soft (accent.rs); no
 //      new hook
-pub const STUB_VERSION: u32 = 56;
+// 57 = Cinder, Ember: a screen under the finger is cut to its circle band by band, right before the panel reads it (fx.rs
+//      wp2_de), and follows evenly; the stock's sheets and pages go on from the finger's speed on a spring (swipe.rs, header
+//      version 27)
+pub const STUB_VERSION: u32 = 57;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

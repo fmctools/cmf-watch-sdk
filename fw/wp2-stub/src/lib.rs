@@ -79,7 +79,8 @@ pub struct StubHeader {
     pub cards_read: Option<extern "C" fn(u32, *mut u8, u32) -> i32>,
     /// version 7: the proc `wp2apps firmware` gives the views it drops (view.rs); None = drop none
     pub gone_view: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
-    /// version 8: the gesture callbacks the stock registers instead of its own table 0x101FD85C (swipe.rs); None keeps
+    /// version 8: the gesture callbacks the stock registers instead of its own table 0x101FD85C (swipe.rs), since 27 with
+    /// the path of its animation; None keeps
     /// the stock's
     pub gesture: Option<&'static swipe::Gesture>,
     /// version 9: replaces the view stack push's `bl` of the jump (0x101893EC, fx.rs; it needs `post` too); None keeps
@@ -178,7 +179,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 26,
+    version: 27,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
