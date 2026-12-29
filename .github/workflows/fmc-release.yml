@@ -40,6 +40,11 @@ on:
         description: What's new in FMC Companion, markdown (\n for a line break; empty generates it from the commits since the live release's tag)
         type: string
         required: false
+      tested:
+        description: Where these bytes were tested; hardware = the owner tried them on a watch
+        type: choice
+        options: [emulator, hardware]
+        default: emulator
 
 jobs:
   draft:
@@ -132,6 +137,7 @@ jobs:
           FMC_LIVE_PATCHED_EMBER_WP3: ${{ vars.FMC_LIVE_PATCHED_EMBER_WP3 }}
           FMC_DESCRIPTION: ${{ inputs.description }}
           FMC_NOTES: ${{ inputs.notes }}
+          FMC_TESTED: ${{ inputs.tested }}
           FMC_AUTO: ${{ github.event_name == 'push' && '1' || '' }}  # nothing new to release: skipped, not refused
         run: |
           FMC_DESCRIPTION=$(printf '%b' "$FMC_DESCRIPTION")
