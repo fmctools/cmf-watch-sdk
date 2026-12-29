@@ -89,5 +89,6 @@ tag, so it needs the `notes` input. Both models' builds carry the
 `-fmc` About-page label.
 
 Promotion does not establish hardware validation. New drafts are labelled `emulator`;
-mark a draft `hardware` only after verifying those exact bytes on a physical watch.
+mark a draft `hardware` only after verifying those exact bytes on a physical watch. The run's
+`tested` input does it: the store then drops its emulator label.
 An emulator-only release retains its emulator label when promoted.
