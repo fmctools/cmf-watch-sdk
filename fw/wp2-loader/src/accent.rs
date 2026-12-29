@@ -77,7 +77,7 @@ fn save(s: Saved) -> i32 {
     0
 }
 
-/// Ember draws the accent in soft tones (`accent::soft`): its build points the stock at its own face colors.
+/// Ember draws the face's color in a soft tone (`accent::soft`): its build points the stock at its own face colors.
 fn ember() -> bool {
     const TABLE: (usize, u32) = accent::FACE_TABLE[MODEL as usize];
     (unsafe { (TABLE.0 as *const u32).read_volatile() }) != TABLE.1
@@ -148,7 +148,7 @@ pub fn execute(buf: &mut [u8]) -> i32 {
         }
         // OP_COLOR, index range-checked by `valid`
         _ => {
-            accent::color_response(index, ember(), out);
+            accent::color_response(index, out);
             0
         }
     }

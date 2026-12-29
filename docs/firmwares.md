@@ -93,8 +93,8 @@ from `/NAND:/wp2apps` to `/NAND2:/wp2apps`. From then on installs, data and widg
 goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
 An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
-the stub puts it in place of an installed one with a lower package version, or of none. That version is 10: 2 came with
-the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms, 8 with ongoing activities, 9 with hiding installed apps, 10 with custom vibration (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+the stub puts it in place of an installed one with a lower package version, or of none. That version is 11: 2 came with
+the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms, 8 with ongoing activities, 9 with hiding installed apps, 10 with custom vibration, 11 with a chosen accent drawn as it is (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
 
 Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`
@@ -194,7 +194,7 @@ and 25, two of 24:
   Greek, Hebrew, Thai and what else Flex lacks. The digits of the widgets (`num18M`, `num24M`, `num28M`, `num36L`,
   `num36M`) are ours too, a pixel higher in the line where they need it. Arabic, Devanagari, Chinese, Japanese, Korean
   and the other digits (`num*`, `nm*`: stopwatch, timer) stay the stock's. `scripts/font-bake FIGOS GOOGLESANS` draws `fw/fonts` and the quick settings' own font and icons again.
-- `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, in figOS's soft tones (docs/accent-color.md
+- `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, or the face's color in figOS's soft tones (docs/accent-color.md
   "Ember: the whole system"). The App Loader answers apps in the same tones.
 - The same picture hook puts our icons over the stock's (Watch Pro 2, stub 51): in the app list and the Grid in figOS's
   look, Material Symbols on dark discs; in Settings plain white ones, a little larger than the stock's. Our own rows

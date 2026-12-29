@@ -73,7 +73,7 @@ pub fn system() -> (u16, u16) {
     let ram = stub_ram();
     let face = Face::parse(unsafe { core::slice::from_raw_parts(FACES as *const u8, accent::PARA_SIZE) });
     let saved = Saved { choice: ram.accent_choice, custom: Some(ram.accent_custom) };
-    accent::soft(Effective::new(saved, MODEL, face.as_ref()).rgb)
+    Effective::new(saved, MODEL, face.as_ref()).ember()
 }
 
 fn ours(color: u32) -> u32 {
