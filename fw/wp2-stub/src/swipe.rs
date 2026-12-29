@@ -5,11 +5,14 @@
 //! it slides out and gets the stock back key, else it slides back. Every other gesture goes to the stock callbacks,
 //! which keep the face, cards and control centre as they are.
 //!
+//! What they move (the quick settings, the messages, the face's pages) goes on from the finger's speed on the same
+//! spring as our own back (`path`).
+//!
 //! The stock calls `scroll` at every other touch report only (28 a second), so a timer reads the finger itself.
 
 use core::ffi::c_void;
 use core::mem::transmute;
-use wp2_core::fx::{Phase, W};
+use wp2_core::fx::{self as math, Phase, MAX_MS, REST_MS, W};
 use wp2_core::layout::{stub_ram, StubRam};
 use wp2_core::stock::{LV_TIMER_CREATE, LV_TIMER_DEL, SYS_CLOCK_TICK_GET};
 use wp2_core::swipe::goes_out;
@@ -22,9 +25,11 @@ pub struct Gesture {
     pub begin: extern "C" fn(*mut u8) -> i32,
     pub scroll: extern "C" fn(*mut u8),
     pub end: extern "C" fn(*mut u8),
+    /// header version 27: the path of the animation `end` starts, in place of the stock's sine (the literal 0x10189008)
+    pub path: unsafe extern "C" fn(),
 }
 
-pub static GESTURE: Gesture = Gesture { begin, scroll, end };
+pub static GESTURE: Gesture = Gesture { begin, scroll, end, path };
 
 // the stock gesture.c callbacks (Actions SDK framework/display/ui_service/gesture.c)
 const STOCK_BEGIN: usize = 0x1018_900D;
@@ -49,6 +54,7 @@ const LAST_VIEW: usize = 0x28;
 const VIEW: usize = 0x2A;
 const RELATED_VIEW: usize = 0x2C;
 const ACT_X: usize = 0x30;
+const ACT_Y: usize = 0x32;
 const SCROLL_START_X: usize = 0x3C;
 const LAST_SCROLL_OFF: usize = 0x48;
 const DROP_RIGHT: i8 = 4;
@@ -107,7 +113,38 @@ extern "C" fn begin(dev: *mut u8) -> i32 {
             return 0;
         }
     }
+    if State::from(ram.swipe_state) == State::Idle {
+        (ram.swipe_x, ram.swipe_speed, ram.swipe_at) = (along(dev), 0, now());
+    }
     stock!(STOCK_BEGIN, fn(*mut u8) -> i32)(dev)
+}
+
+/// The finger on the axis of the stock's gesture: 1, 2 = down and up.
+fn along(dev: *mut u8) -> i16 {
+    rd16(dev, if unsafe { *(dev.add(DIR) as *const i8) } <= 2 { ACT_Y } else { ACT_X })
+}
+
+/// The stock's animation of a view that was let go.
+#[repr(C)]
+struct Anim {
+    _0: [u32; 4],
+    elapsed: u16,
+    _12: u16,
+    start: [i16; 2],
+    stop: [i16; 2],
+    duration: u16,
+}
+
+/// The stock asks its path (r0: the time, 0..=1024) at 0x1018EB3A, r4 is the animation there. Any thread that posts.
+#[unsafe(naked)]
+unsafe extern "C" fn path() {
+    core::arch::naked_asm!("mov r0, r4", "b.w {c}", c = sym path_c)
+}
+
+extern "C" fn path_c(anim: &mut Anim) -> i32 {
+    anim.duration = MAX_MS as u16; // the spring says when it is over
+    let [x, y] = [0, 1].map(|i| i32::from(anim.stop[i]) - i32::from(anim.start[i]));
+    math::path(if x.abs() > y.abs() { x } else { y }, stub_ram().swipe_speed.into(), anim.elapsed.into())
 }
 
 fn now() -> u32 {
@@ -136,6 +173,11 @@ fn follow(ram: &mut StubRam, finger: i32) {
 extern "C" fn scroll(dev: *mut u8) {
     if State::from(stub_ram().swipe_state) != State::Drag {
         stock!(STOCK_SCROLL, fn(*mut u8) -> ())(dev);
+        if State::from(stub_ram().swipe_state) == State::Idle {
+            let (ram, at, t) = (stub_ram(), along(dev), now());
+            ram.swipe_speed = math::finger(ram.swipe_speed.into(), i32::from(at - ram.swipe_x), t.wrapping_sub(ram.swipe_at)) as i16;
+            (ram.swipe_x, ram.swipe_at) = (at, t);
+        }
         crate::dots::prepare();
     }
 }
@@ -143,6 +185,9 @@ extern "C" fn scroll(dev: *mut u8) {
 extern "C" fn end(dev: *mut u8) {
     let ram = stub_ram();
     if State::from(ram.swipe_state) != State::Drag {
+        if now().wrapping_sub(ram.swipe_at) > REST_MS {
+            ram.swipe_speed = 0;
+        }
         return stock!(STOCK_END, fn(*mut u8) -> ())(dev);
     }
     let out = goes_out(ram.swipe_x.into(), ram.swipe_speed.into(), W);

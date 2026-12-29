@@ -39,6 +39,9 @@ CARDS_READ_CALL, STOCK_PROP_READ = 0x1009B7F8, 0x100E096C
 # back swipe")
 STUB_HEADER_V8 = struct.Struct("<4sIIIIIII5I5IIIIIII")
 GESTURE_LITERAL, STOCK_GESTURE = 0x10189144, 0x101FD85C
+# header version 27: the table has a fourth word, the path of the animation the stock's scroll_end starts (its literal
+# there, the only reference to the sine)
+GESTURE_PATH = (0x10189008, 0x101D7C89)
 # header version 9 adds the open animation (fw/wp2-stub/src/open.rs): the view stack push's `bl` of the jump
 # (docs/recon.md "Open animation")
 STUB_HEADER_V9 = struct.Struct("<4sIIIIIII5I5IIIIIIII")
@@ -661,7 +664,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               13: STUB_HEADER_V13, 14: STUB_HEADER_V14,
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
               19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21, 22: STUB_HEADER_V22,
-              23: STUB_HEADER_V23, 24: STUB_HEADER_V24, 25: STUB_HEADER_V25, 26: STUB_HEADER_V26}.get(version, STUB_HEADER)
+              23: STUB_HEADER_V23, 24: STUB_HEADER_V24, 25: STUB_HEADER_V25, 26: STUB_HEADER_V26, 27: STUB_HEADER_V26}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
@@ -680,7 +683,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
              haptic_get, haptic_preview, haptic_pick, charge, face_color)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 27) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 28) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -697,10 +700,11 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in scroll_bar):
             raise ValueError("bad stub scroll bar table")
     if gesture:
-        if gesture % 4 or not base <= gesture <= base + len(stub) - 12:
+        words = 4 if version >= 27 else 3
+        if gesture % 4 or not base <= gesture <= base + len(stub) - 4 * words:
             raise ValueError("bad stub gesture table")
-        callbacks = struct.unpack_from("<3I", stub, gesture - base)
-        if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in callbacks):
+        gestures = struct.unpack_from(f"<{words}I", stub, gesture - base)
+        if not all(p & 1 and base <= p & ~1 < base + len(stub) for p in gestures):
             raise ValueError("bad stub gesture table")
     if widget:
         if widget % 4 or not base <= widget <= base + len(stub) - WGT_ENTRY.size:
@@ -812,6 +816,8 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         put(out, WAKE_CALL, thumb_bl(WAKE_CALL, STOCK_RESUME), thumb_bl(WAKE_CALL, wake & ~1))
     if gesture:
         put(out, GESTURE_LITERAL, struct.pack("<I", STOCK_GESTURE), struct.pack("<I", gesture))
+        if version >= 27:
+            put(out, GESTURE_PATH[0], struct.pack("<I", GESTURE_PATH[1]), struct.pack("<I", gestures[3]))
     if push:
         put(out, PUSH_JUMP_CALL, thumb_bl(PUSH_JUMP_CALL, STOCK_JUMP), thumb_bl(PUSH_JUMP_CALL, push & ~1))
     if pop:

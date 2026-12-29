@@ -370,6 +370,22 @@ class FirmwareTest(unittest.TestCase):
             firmware.patch(STOCK, bytes(stub))
 
     @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_gesture_path(self):
+        at, (lit, stock) = 0x1025A200, firmware.GESTURE_PATH
+        # with a widget: its callbacks are read after the table's
+        stub = bytearray(fake_stub(gesture=at, vibration=(0,) * 5, widget=at + 0x40)).ljust(0x300, b"\0")
+        entry = widget_entry()
+        stub[at + 0x40 - 0x1025A080:at + 0x40 - 0x1025A080 + len(entry)] = entry
+        for version, want in ((26, stock), (27, 0x1025A0F1)):
+            struct.pack_into("<I", stub, 4, version)
+            struct.pack_into("<4I", stub, at - 0x1025A080, *(0x1025A0A1,) * 3, 0x1025A0F1)
+            out = firmware.patch(STOCK, bytes(stub))
+            self.assertEqual(struct.unpack_from("<I", out, lit - 0x10000000)[0], want)
+        struct.pack_into("<I", stub, at - 0x1025A080 + 12, 0x10000001)  # outside the stub
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, bytes(stub))
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
     def test_post_hook(self):
         call = firmware.POST_CALL - 0x10000000
         out = firmware.patch(STOCK, fake_stub(post=0x1025A0C1))
