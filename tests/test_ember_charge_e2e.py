@@ -68,6 +68,7 @@ class EmberChargeTest(unittest.TestCase):
             emu.call(MSGBOX_POPUP, BTCALL_MSGBOX, 0)
             opened(BTCALL_MSGBOX)
             self.assertLess(max(shot("call")(459, 233)), 10, "the charging screen covers the call")
+            emu.keep_awake()  # this QEMU cannot enter deep sleep
             emu.call(MSGBOX_CLOSE, BTCALL_MSGBOX, 0)
             emu.sleep(2)
             # the face, or our screen again if the panel went dark in the call and woke
