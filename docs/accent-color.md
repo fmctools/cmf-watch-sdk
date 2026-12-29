@@ -213,6 +213,10 @@ and stays. `fw/wp2-stub/src/accent.rs` swaps the accent where it passes:
 - switches and ticked circles that are on, white in the stock: `ON` in `accent.rs` lists their pictures, and
   `accent::tint` keeps only their shape, and a dark knob as it is (the Watch 3 Pro's switches).
 
+The last choice wins: a color picked in the stock face editor, by a swipe or the crown, puts the setting back to "Follow
+the face" (`wp2_face_color` in `accent.rs`, in place of the `bl` at `0x101B3CB8`; `0x101CF1E0` on the Watch 3 Pro). Only a
+step to another color counts, not opening the editor. A custom color stays saved.
+
 The activity rings do not follow it unless told to: calories, exercise and stand have the Apple Watch's colors, `#FA114F`, `#A6FF00` and
 `#00FFF6`, in the Activity app and on its cards, numbers and icons included (`RINGS` in `src/wp2apps/firmware.py` and
 `accent.rs`). The part of a ring still to do stays the stock's grey. On the Watch Pro 2, Settings > "Activity" > "Colors"

@@ -36,6 +36,15 @@ pub fn read_file(path: &[u8], out: &mut [u8]) -> usize {
     n
 }
 
+/// Creates the file or writes over its start.
+pub fn write_file(path: &[u8], data: &[u8]) {
+    let mut f: port::File = [0; 0x2C];
+    if port::open(&M, &mut f, path, port::WRITE | port::CREATE) >= 0 {
+        port::write(&M, &mut f, data);
+        port::close(&M, &mut f);
+    }
+}
+
 // quick settings
 pub const OPEN_VIEW: u32 = M.view_open;
 pub const VIEW_LAYOUT: u32 = M.view_layout;
@@ -214,6 +223,7 @@ pub const VIEW_FLAGS: u32 = 0x14;
 pub const VIEW_ID: u32 = 0xC;
 
 // the accent
+pub const SHOW_FACE_COLOR: usize = 0x101C_F0ED; // the face editor's (view, dots, index)
 pub const STYLE_SET_PROP: usize = 0x1014_8E05; // lv_style_set_prop_internal(style, prop, value)
 pub const CHART_ADD_SERIES: usize = 0x1014_4749; // lv_chart_add_series(chart, color, axis)
 pub const CACHE_CLEAN: usize = 0x101D_C6DD; // (address, size)

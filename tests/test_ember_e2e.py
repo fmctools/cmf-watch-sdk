@@ -263,12 +263,17 @@ class EmberTest(unittest.TestCase):
                 w, _, px = harness.round_panel(*emu.frame())
                 return w, list(zip(px[::3], px[1::3], px[2::3]))
 
+            choose(3)
+            emu.send("c 1", "c 0", pause=1.5)
             emu.send("t 1 233 233", pause=1.5)
             emu.send("t 0 233 233", pause=1.5)
             emu.send("t 1 233 420", "t 0 233 420", pause=2)
             self.assertEqual(harness.focused(emu), EDIT_VIEW)
+            choice = harness.STUB_RAM + 0xD4D  # StubRam.accent_choice
+            self.assertEqual(emu.peek(choice, 1)[0], 3)  # not by opening the editor
             for _ in range(10):  # to the first dot
                 harness.swipe(emu, 233, 130, 233, 330, steps=3, pause=0.5)
+            self.assertEqual(emu.peek(choice, 1)[0], 0)  # the last choice wins: the face's color
             dots = {}
             for index in range(1, 11):
                 self.assertEqual(emu.peek(FACES + 0xC + 16 * active + 7, 1)[0], index)
@@ -278,6 +283,10 @@ class EmberTest(unittest.TestCase):
             self.assertEqual(len(set(dots.values())), 10, dots)
             for _ in range(2):
                 emu.send("c 1", "c 0", pause=1.5)
+            emu.call(harness.OPEN_VIEW, LOADER_VIEW, 0)  # reads the file again
+            emu.sleep(1.5)
+            self.assertEqual(emu.peek(choice, 1)[0], 0)
+            emu.send("c 1", "c 0", pause=1.5)
             for index, dot in dots.items():
                 emu.poke(FACES + 0xC + 16 * active + 7, bytes([index]))
                 emu.call(harness.OPEN_VIEW, FIND_PHONE_VIEW, 0)

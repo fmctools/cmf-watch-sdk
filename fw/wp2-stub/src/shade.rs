@@ -155,7 +155,7 @@ pub extern "C" fn set_width(o: Obj, v: i32) {
     style(o, LV_STYLE_WIDTH, v as u32, 0)
 }
 
-extern "C" fn set_text_opa(o: Obj, v: i32) {
+pub extern "C" fn set_text_opa(o: Obj, v: i32) {
     style(o, LV_STYLE_TEXT_OPA, v as u32, 0)
 }
 
@@ -189,7 +189,7 @@ pub fn moving(o: Obj) {
     style(o, LV_STYLE_TRANSITION, &PRESS as *const Transition as u32, PRESSED);
 }
 
-fn prop(id: u32) -> u32 {
+pub fn prop(id: u32) -> u32 {
     let mut out = [0u32; 4]; // the ones read here are 4 bytes at most
     stock!(UX2SYS_GET, fn(u32, *mut u32) -> i32)(id, out.as_mut_ptr());
     out[0]
@@ -277,7 +277,7 @@ fn layout(scr: Obj) -> Obj {
     root
 }
 
-fn digits(v: u8) -> [u8; 2] {
+pub fn digits(v: u8) -> [u8; 2] {
     [b'0' + v / 10 % 10, b'0' + v % 10]
 }
 
