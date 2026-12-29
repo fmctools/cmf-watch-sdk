@@ -21,10 +21,12 @@ pub const LAUNCH_SHELL: u8 = 0x3F;
 pub const LAUNCH_PICK: u8 = 0x3E;
 // StubRam.launch: the "Hidden apps" row in the stock Settings (stub 43): the loader lists the hidden apps
 pub const LAUNCH_HIDDEN: u8 = 0x3D;
+// StubRam.launch: "Custom" in the stock's Haptic (stub 54): the loader shows its screen
+pub const LAUNCH_VIBRATION: u8 = 0x3C;
 // StubRam.launch (stub 43): LAUNCH_STOCK + i stands for stock app i (0..24) where an app has its slot + 1; only with
 // LAUNCH_BACK | LAUNCH_SHEET, a long press on its row. Past every slot + 1, before the codes above
 pub const LAUNCH_STOCK: u8 = 0x20;
-const _: () = assert!(LAUNCH_STOCK > SLOTS_MAX && LAUNCH_STOCK + crate::hidden::ROWS <= LAUNCH_HIDDEN);
+const _: () = assert!(LAUNCH_STOCK > SLOTS_MAX && LAUNCH_STOCK + crate::hidden::ROWS <= LAUNCH_VIBRATION);
 pub const LOADER_ABI_MINOR: u16 = 3;
 // the stub's own release, bumped with every stub change that goes out by OTA. A host reads it with INFO for
 // STUB_SLOT (docs/abi-1.4.md, "Stub version"): the watch reports 1.0.0.73 whatever app.bin it runs, so this is the
@@ -113,7 +115,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 51 = Ember on the Watch Pro 2: the icons of the app list and Settings after figOS's (fw/icons, accent.rs); no new hook
 // 52 = Ember, both watches: the clock of the quick settings follows the watch's 12-hour setting (shade.rs); no new hook
 // 53 = Ember, both watches: the battery icon of the quick settings follows the charge (shade.rs); no new hook
-pub const STUB_VERSION: u32 = 53;
+// 54 = Watch Pro 2: "Custom" in the stock's Haptic (vibration.rs, StubRam.vibration, header version 26). Ember on
+//      it: the charging screen by @krtkygpta (charge.rs). Ember, both watches: a color picked in the face editor puts
+//      the accent back to the face's (accent.rs; header version 0x12 on the Watch 3 Pro)
+pub const STUB_VERSION: u32 = 54;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -138,6 +143,8 @@ pub const WASM_SLOT: u8 = 0xFB;
 pub const VOLUME_SLOT: u8 = 0xFA;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
+/// StubRam.magic, "S2PW"
+pub const STUB_MAGIC: u32 = 0x5750_3253;
 /// The Watch Pro 2's last words of it, past StubRam (up to 0xE00) and msg.rs's buffer: the subscription to the battery's
 /// power state, the stack's struct _bt_gatt_ccc (bat.rs; zeroed at boot)
 pub const BAS_CCC_SIZE: u32 = 0x38;
@@ -360,7 +367,9 @@ pub struct StubRam {
     pub open_state: u8,
     pub open_ready: u8,
     pub open_new: u16,
-    pub open_under: crate::underlay::Under,
+    // since stub 54, in open_under's place (stub 19): "Custom" of Haptic, read at boot (fw/wp2-stub/src/vibration.rs),
+    // written by the loader's screen
+    pub vibration: crate::vibration::Vibration,
     pub opens: u32,
     // e2e: the slide's length in ms instead of open.rs SLIDE_MS (0), to catch frames in the middle of it
     pub open_ms: u16,
@@ -506,6 +515,8 @@ mod tests {
         // stub 19, read by tests/test_cinder_open_e2e.py; open_ready is written by the loader
         assert_eq!(offset_of!(StubRam, open_state), 0xC14);
         assert_eq!(offset_of!(StubRam, open_ready), 0xC15);
+        // stub 54, read by tests/test_vibration_e2e.py
+        assert_eq!(offset_of!(StubRam, vibration), 0xC18);
         assert_eq!(offset_of!(StubRam, opens), 0xC20);
         assert_eq!(offset_of!(StubRam, open_ms), 0xC24);
         // stub 28, read by tests/test_alarm_e2e.py

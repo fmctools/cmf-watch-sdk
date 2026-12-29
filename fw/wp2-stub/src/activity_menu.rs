@@ -72,11 +72,7 @@ extern "C" fn tapped(e: *mut u8) {
     let ram = stub_ram();
     ram.activity ^= stock!(LV_EVENT_GET_USER_DATA, fn(*mut u8) -> usize)(e) as u32 & ACTIVITY_SETTINGS;
     fs::mkdir(DIR); // a new watch has none before its first app
-    let mut f: fs::File = [0; 0x2C];
-    if fs::open(&mut f, ACTIVITY_PATH, fs::WRITE | fs::CREATE) >= 0 {
-        fs::write(&mut f, &[(ram.activity & ACTIVITY_SETTINGS) as u8]);
-        fs::close(&mut f);
-    }
+    write_file(ACTIVITY_PATH, &[(ram.activity & ACTIVITY_SETTINGS) as u8]);
     if ram.activity_menu != 0 {
         refresh(ram.activity_menu as Obj);
     }

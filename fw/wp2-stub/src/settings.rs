@@ -20,6 +20,8 @@ const OBJ_ALIGN_TO: usize = 0x1012_A87D;
 const EVENT_GET_USER_DATA: usize = 0x101C_4CA7;
 // (row, icon, title, subtitle, view data): the stock row's icon, title and subtitle labels (0x101B429E)
 const ROW_FILL: usize = 0x101B_429F;
+// (label, text record): those labels are a class of the stock's own, LVGL's setter hangs on them
+const TEXT_SET: usize = 0x1005_B70D;
 const OPEN_VIEW: usize = 0x1018_98BD;
 const LOADER_VIEW: u32 = 0xF0;
 
@@ -31,8 +33,9 @@ const ROWS: usize = 8;
 const COUNT: usize = 13;
 const ROW_BG: usize = 0x12C;
 const ICON: usize = 0x84;
-// stock row 1, "App view", and 8, "Workout detection"
+// stock row 1, "App view", 7, "Haptic", and 8, "Workout detection"
 const APP_VIEW: usize = 1;
+const HAPTIC: usize = 7;
 const WORKOUT: usize = 8;
 const CLICKABLE: u32 = 2;
 const CLICKED: u32 = 7;
@@ -59,6 +62,7 @@ const fn rec(text: &'static [u8]) -> TextRec {
 
 static ACTIVITY_TITLE: TextRec = rec(b"Activity\0");
 static ACTIVITY_SUBTITLE: TextRec = rec(b"View, colors\0");
+static HAPTIC_SUBTITLE: TextRec = rec(b"Custom\0");
 static HIDDEN_TITLE: TextRec = rec(b"Hidden apps\0");
 // by their number
 static COUNT_TEXT: [[u8; 8]; MOST + 1] = {
@@ -107,6 +111,14 @@ fn layout<const EMBER: bool>(view: *mut u8, hidden: bool) -> i32 {
     let data = unsafe { *(view.add(0x14) as *const *mut u8) };
     if rc != 0 || data.is_null() {
         return rc;
+    }
+    if crate::vibration::custom() {
+        // the row's icon, title and subtitle
+        let row = unsafe { *(data.add(ROWS + 4 * HAPTIC) as *const *mut u8) };
+        let subtitle = stock!(OBJ_GET_CHILD, fn(*mut u8, i32) -> *mut u8)(row, 2);
+        if !subtitle.is_null() {
+            stock!(TEXT_SET, fn(*mut u8, *const TextRec) -> ())(subtitle, &HAPTIC_SUBTITLE);
+        }
     }
     read_name();
     let last = unsafe { *(data.add(ROWS + 4 * (COUNT - 1)) as *const *mut u8) };
