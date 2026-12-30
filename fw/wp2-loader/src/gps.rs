@@ -80,6 +80,10 @@ pub fn fix(out: *mut u8) -> i32 {
     0
 }
 
+pub fn held() -> bool {
+    ON.load(Ordering::Acquire)
+}
+
 // app thread (next_event): a GPS event every EMIT_MS while the app holds it, lit or dark
 pub fn due() -> Option<Event> {
     let now = millis();

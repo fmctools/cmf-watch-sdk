@@ -7,6 +7,7 @@ pub mod bundled;
 pub mod cards;
 pub mod chan;
 pub mod dashes;
+pub mod diag;
 pub mod dots;
 pub mod emoji;
 pub mod etc2;
