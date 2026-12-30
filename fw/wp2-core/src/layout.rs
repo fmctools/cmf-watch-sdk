@@ -128,7 +128,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 58 = every firmware brings its App Loader: FMC on both watches and Ember on the Watch 3 Pro have it at the end of
 //      app.bin and put it over an older one at boot (bundled.rs); no new hook. A host reads "the firmware has its own
 //      loader" from this number on
-pub const STUB_VERSION: u32 = 58;
+// 59 = Watch Pro 2: an app, the stock Heart Rate and every sport measure the heart rate in a sport's mode of the stock's
+//      algorithm, not in the one for rest (heart.rs, header version 28)
+pub const STUB_VERSION: u32 = 59;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

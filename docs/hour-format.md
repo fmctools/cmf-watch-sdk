@@ -3,12 +3,25 @@
 Read the preference on the app thread when opening or resuming a screen. Keep the existing display default if the query is unavailable.
 
 ```rust
-use cmf_wp2_app::{Api, HourFormat};
+use cmf_wp2_app::{Api, HourFormat, time_of_day};
 
-fn use_twelve_hours(api: &Api) -> bool {
-    api.hour_format().unwrap_or(HourFormat::TwentyFour) == HourFormat::Twelve
+fn draw(api: &Api) {
+    let format = api.hour_format().unwrap_or(HourFormat::TwentyFour);
+    let start = time_of_day::of_day(format, 13 * 60 + 30); // "13:30" or "1:30 PM"
+    show(start.as_str());
 }
 ```
+
+`cmf_wp2_app::time_of_day` writes the text, without allocation and on any loader (it's plain code in the app):
+
+| Call | 24 hours | 12 hours |
+| --- | --- | --- |
+| `time(format, 9, 5)` | `09:05` | `9:05 AM` |
+| `of_day(format, minutes)`, minutes from midnight of any day | `09:05` | `9:05 AM` |
+| `hour(format, 9)`, for a narrow label | `09:00` | `9 AM` |
+| `twelve(13)`, the parts for a format of your own | | `(1, true)`, true = PM |
+
+The result is at most 8 bytes of ASCII. Don't add an app setting for the format.
 
 The result affects display only. Keep using raw hours (0–23) for calculations and protocol messages.
 The WP2 status bar follows the same preference on its existing half-second refresh. It shows 6:05 or

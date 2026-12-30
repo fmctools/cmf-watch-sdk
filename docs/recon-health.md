@@ -42,6 +42,31 @@ SpO2: the background callback `0x100E70F8` writes only the half-hour cell and th
 `0x3804B310` is not known to be written by a background measurement, so "last heart rate" must come from `+0x183`.
 Medium; figOS reads the records this way in `boards/wp2/board.c`, `board_health`.
 
+## Heart rate
+
+The driver's step `0x101048A0` gives every sample to `0x1019F4A8` and takes the bpm from `0x101A0AC8` once a frame. Both
+work by a **mode**, u8 `0x2FFAB1F3`, read at every frame (`0x101050DC`). Its only writer is `0x10105150`, called at a stock
+sport's start and end (`0x100C9462`) with the mode from a table of 36 sports (`0x102209E5`, {type, mode}). Everything else
+measures in mode 0, rest: an app, the stock Heart Rate, the background checks and the sports missing from the table.
+
+What rest does (code, and `scripts/recon/bpm_check.py`: the step in Unicorn on a synthetic pulse, 25 samples a second):
+
+- A reading of 160 to 169 loses 6 or more; from 170 it becomes `40 + bpm / 2` and a random part: a steady 160 shows 154,
+  170 to 190 show 125 to 139.
+- An arm that swings once a second and leaks into the pulse signal holds it at 86 with a true pulse of 150; mode 8 follows
+  the pulse, on a clean signal's schedule.
+- The first reading of a slow pulse takes over 10 s, in mode 8 from 5 to 10.
+- `0x10104A74` drops a reading that is over 20 bpm off the last one, up to twice in a row, and 5 more follow it unseen.
+
+The fix (stub 59, `heart.rs`: the driver's call at `0x101050E4`; `wp2_core::heart::mode`): while someone holds the
+heart rate (`HR_OWNER` not 0), mode 0 becomes 8, what the stock gives its sport 4; without an owner it goes back. The
+background checks and the sports with a mode of their own stay as they are. Mode 8 had the lowest error of the stock's
+sport modes over 24 synthetic motions; it ends at about 178. Not yet on a watch. e2e: `tests/test_heart_mode_e2e.py`.
+
+Not fixed by any mode: a rise of 60 bpm in 20 s is followed 10 to 20 s late, and an arm at 1.7 Hz (102 a minute) leaking as
+strongly as the pulse itself is taken for the pulse as long as it moves. How strong the leak is on a wrist is not known.
+(Steady 50 and 60 read double in every mode on the synthetic wave with its second hump; a real wave may differ.)
+
 ## Stress
 
 **The score is not a pure heart-rate-variability measure.** It starts at 45 and adds six terms; three to five of them

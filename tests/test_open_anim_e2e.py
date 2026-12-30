@@ -24,6 +24,7 @@ BACKS = R + 0xC00  # StubRam swipe_backs (stub 17)
 LIST, SETTINGS, APP_VIEW, LOADER, CLOCK = harness.APPLIST_VIEW, 0x44, 0xA0, 0xF0, 0x10
 SETTINGS_Y = 338  # the list scrolled to its end: Heart Rate, Music, Find My Phone, Settings
 SLIDE = 2  # wp2_core::fx Phase::Slide
+CHARGE_MSGBOX = 0x106
 
 
 def stretch(emu, ms):
@@ -162,7 +163,8 @@ class OpenAnimationTest(unittest.TestCase):
             harness.wait_popup(emu, False)
             stretch(emu, 0)
 
-            # a push that is no tap stays instant: gdb's open of Settings. The call's box over it zooms in and out
+            # a push that is no tap stays instant: gdb's open of Settings. A call's box over it comes and goes at
+            # once, the charger's zooms in and out
             harness.to_app_list(emu, bottom=False)
             opens, mark = harness.u32(emu, OPENS), len(emu.uart())
             emu.call(harness.OPEN_VIEW, SETTINGS, 0)
@@ -175,14 +177,33 @@ class OpenAnimationTest(unittest.TestCase):
             emu.sleep(1)
             self.assertEqual((state(emu), harness.focused(emu)), (0, 62))
             save_png(OUT / "call-over.png", *emu.frame())
-            stretch(emu, 3000)
+            stretch(emu, 3000)  # a zoom would still run at the checks
             emu.call(MSGBOX_CLOSE, BTCALL_MSGBOX, 0)
             harness.wait_popup(emu, False)
             emu.sleep(0.5)
-            self.assertEqual(state(emu), SLIDE, "the box went at once")
+            self.assertEqual((state(emu), harness.focused(emu)), (0, SETTINGS), "the call's box zoomed out")
+            emu.call(MSGBOX_POPUP, BTCALL_MSGBOX, 0)
+            harness.wait_popup(emu, True)
+            emu.sleep(0.5)
+            self.assertEqual((state(emu), harness.focused(emu)), (0, 62), "the call's box zoomed in")
+            emu.call(MSGBOX_CLOSE, BTCALL_MSGBOX, 0)
+            harness.wait_popup(emu, False)
+            emu.call(MSGBOX_POPUP, CHARGE_MSGBOX, 0)
+            harness.wait_popup(emu, True)
+            emu.sleep(0.5)
+            self.assertEqual(state(emu), SLIDE, "the charger's box came at once")
+            stretch(emu, 0)
+            emu.sleep(1)
+            self.assertEqual((state(emu), harness.focused(emu)), (0, 62))
+            stretch(emu, 3000)
+            emu.call(MSGBOX_CLOSE, CHARGE_MSGBOX, 0)
+            harness.wait_popup(emu, False)
+            emu.sleep(0.5)
+            self.assertEqual(state(emu), SLIDE, "the charger's box went at once")
             stretch(emu, 0)
             emu.sleep(1)
             self.assertEqual((state(emu), harness.focused(emu)), (0, SETTINGS))
+            emu.keep_awake()  # the stock leaves 5 s after the charger's box
             self.assertEqual(harness.u32(emu, OPENS), opens, "a push without a tap slid")
 
             # the stock list -> hello in the loader's view: it slides in with hello's first screen, not a blank

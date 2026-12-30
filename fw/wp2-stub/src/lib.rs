@@ -13,6 +13,7 @@ pub mod dots;
 pub mod emoji;
 pub mod font;
 pub mod frame;
+pub mod heart;
 pub mod key;
 pub mod msg;
 pub mod activity;
@@ -164,6 +165,9 @@ pub struct StubHeader {
     pub charge: Option<extern "C" fn(u32, u32, *mut c_void, *mut u8) -> i32>,
     /// a step to another color in the face editor (0x101B3CB8, accent.rs); None keeps the stock's
     pub face_color: Option<extern "C" fn(*mut u8, *mut u8, u32)>,
+    /// version 28: replaces the `bl` of the heart rate's driver at every frame of its sensor (0x101050E4, heart.rs); None
+    /// keeps the stock's
+    pub heart: Option<extern "C" fn(u32, u32)>,
 }
 
 /// Where link.ld puts `.header`.
@@ -179,7 +183,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 27,
+    version: 28,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -244,6 +248,7 @@ pub const HEADER: StubHeader = StubHeader {
     haptic_pick: Some(vibration::wp2_haptic_pick),
     charge: None,
     face_color: None,
+    heart: Some(heart::wp2_heart),
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.
