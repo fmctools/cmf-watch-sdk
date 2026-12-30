@@ -1,5 +1,6 @@
 //! Notifications (stub 36, header version 18; wp2_core::notes has the files' formats): an app that writes `ncfg` keeps
-//! every message in its `nlog` and gives each kind of app its own vibration. Two `bl` sites of the stock popup
+//! every message in its `nlog` and gives each kind of app its own vibration; a kind without one has the pattern of
+//! "Custom" in Haptic (vibration.rs) while that is on. Two `bl` sites of the stock popup
 //! (docs/recon.md "Message popup"), both on the UI thread: the popup's open 0x100E58D0, after which the messages new in
 //! the stock's list of ten go to the archive, and its buzz. Do-not-disturb never reaches the second one. A message that
 //! brought no popup (eco mode) is archived at the next screen wake (wfproc.rs wp2_wake).
@@ -8,6 +9,7 @@ use core::mem::transmute;
 use wp2_core::fs;
 use wp2_core::layout::{named_path, slot_path, stub_ram, StubRam};
 use wp2_core::notes::{self, Buzz, CFG_MAX, ENTRIES, ENTRY, REC};
+use wp2_core::vibration::ON;
 use wp2_core::stock::{MOTOR_OURS, MOTOR_PATTERNS, MOTOR_STOP, PROP_MOTOR, UX2SYS_SET_LEN};
 
 const POPUP_OPEN: usize = 0x100E_58D1;
@@ -41,6 +43,9 @@ extern "C" fn buzz(prop: u32, value: *const u32, size: u32, mid: u32) -> i32 {
                 Buzz::Pattern(p) => return play(p),
                 Buzz::Stock => {}
             }
+        }
+        if ram.vibration.flags & ON != 0 {
+            return play(ram.vibration.pattern());
         }
     }
     let set: extern "C" fn(u32, *const u32, u32) -> i32 = unsafe { transmute(UX2SYS_SET_LEN as usize) };

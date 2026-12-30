@@ -871,7 +871,7 @@ def motor_runs(log) -> list[tuple[int, int, int, int]]:
 
 @skipUnless(harness.E2E, "set WP2_E2E=1 (needs the emulator, netsimd and gdb)")
 class AcceptanceTest(unittest.TestCase):
-    """Stages 2-4 of the design (docs/specs/2026-11-10-wp2-app-loader-design.md), each on a fresh paired boot."""
+    """Stages 2-4 of the original loader design, each on a fresh paired boot."""
 
     def assert_clean(self, emu, boots=1):
         uart = emu.uart()

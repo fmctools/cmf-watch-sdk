@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import skipUnless
 
-from wp2apps import build, cli, emoji, firmware, paths
+from wp2apps import bitfont, build, cli, emoji, firmware, paths
 
 try:
     STOCK = paths.stock_app()
@@ -37,7 +37,7 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
               entry=None, guard=None, types=None,
               proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None, grid=None, emoji=None,
               cards_read=None, gone=None, gesture=None, push=None, ble_disconn=None, post=None, msg_hooks=None,
-              notes=None, ember=None, bat=None, music=None):
+              notes=None, ember=None, bat=None, music=None, activity=None, vibration=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
     image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
@@ -51,7 +51,13 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     version 20 with the scroll bar table's after them, a version 21 with the slot frame hook after that, or a version
     22 with the pop and the display engine's hooks after that; bat: a header version 23 with the battery service's
     table and the periodic battery report hook; music: a header version 24 with the music view's proc
-    and the music widget's entry."""
+    and the music widget's entry; activity: a header version 25 with the Activity
+    view's proc and the grey activity widgets' create; vibration: a header version 26 with the motor hook and
+    "Custom" in Haptic: its rows and three hooks."""
+    if vibration is not None:
+        activity = activity or (0,) * 2
+    if activity is not None:
+        music = music or (0,) * 2
     if music is not None:
         bat = bat or (0,) * 2
     if bat is not None:
@@ -98,6 +104,10 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
         fields, version = fields + tuple(bat), 23
     if music is not None:
         fields, version = fields + tuple(music), 24
+    if activity is not None:
+        fields, version = fields + tuple(activity), 25
+    if vibration is not None:
+        fields, version = fields + tuple(vibration), 26
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -360,6 +370,22 @@ class FirmwareTest(unittest.TestCase):
             firmware.patch(STOCK, bytes(stub))
 
     @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_gesture_path(self):
+        at, (lit, stock) = 0x1025A200, firmware.GESTURE_PATH
+        # with a widget: its callbacks are read after the table's
+        stub = bytearray(fake_stub(gesture=at, vibration=(0,) * 5, widget=at + 0x40)).ljust(0x300, b"\0")
+        entry = widget_entry()
+        stub[at + 0x40 - 0x1025A080:at + 0x40 - 0x1025A080 + len(entry)] = entry
+        for version, want in ((26, stock), (27, 0x1025A0F1)):
+            struct.pack_into("<I", stub, 4, version)
+            struct.pack_into("<4I", stub, at - 0x1025A080, *(0x1025A0A1,) * 3, 0x1025A0F1)
+            out = firmware.patch(STOCK, bytes(stub))
+            self.assertEqual(struct.unpack_from("<I", out, lit - 0x10000000)[0], want)
+        struct.pack_into("<I", stub, at - 0x1025A080 + 12, 0x10000001)  # outside the stub
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, bytes(stub))
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
     def test_post_hook(self):
         call = firmware.POST_CALL - 0x10000000
         out = firmware.patch(STOCK, fake_stub(post=0x1025A0C1))
@@ -390,8 +416,23 @@ class FirmwareTest(unittest.TestCase):
         for at, stock, jump in sites:
             i = at - 0x10000000
             self.assertEqual((base[i:i + 4], out[i:i + 4]), (jump(at, stock), jump(at, hook & ~1)), hex(at))
+        at, narrow, wide = firmware.GPS_LABEL_WIDTH  # "GPS" on the exercise screen stays on one line in our letters
+        i = at - 0x10000000
+        self.assertEqual((base[i:i + 2], out[i:i + 2]), (narrow, wide))
+        letters = bitfont.parse((paths.ROOT / "fw/fonts/font32.font").read_bytes()).glyphs
+        self.assertLessEqual(sum(letters[ord(c)].adv for c in "GPS"), wide[0])
         i = firmware.ACCENT_FACES[0] - 0x10000000
         self.assertEqual((base[i:i + 4], out[i:i + 4]), tuple(struct.pack("<I", p) for p in (firmware.ACCENT_FACES[1], table)))
+        # the activity rings: the core's colors, for the icons, are the patched ones
+        rings = re.search(r"RINGS: \[u16; 3\] = \[([^]]*)", (paths.ROOT / "fw/wp2-core/src/accent.rs").read_text())[1]
+        rings = [int(c, 16) for c in rings.split(",")]
+        for sites, (at, stock), rgb, ring in zip(firmware.RING_WORDS, firmware.RING_MOVW, firmware.RINGS, rings):
+            for word, _ in sites:
+                self.assertEqual(struct.unpack_from("<I", out, word - 0x10000000)[0], rgb)
+            for app, color in ((base, stock), (out, ring)):
+                a, b = struct.unpack_from("<HH", app, at - 0x10000000)  # movw r1, #color
+                self.assertEqual((a & 0xFBF0, b & 0x8F00), (0xF240, 0x100))
+                self.assertEqual((a & 15) << 12 | (a >> 10 & 1) << 11 | (b >> 12 & 7) << 8 | b & 255, color)
         # the colors the core has for the stock's table are the stock's
         colors = re.search(r"FACE_WP2: \[u16; 10\] = \[([^]]*)", (paths.ROOT / "fw/wp2-core/src/accent.rs").read_text())[1]
         self.assertEqual(struct.unpack_from("<10H", STOCK, firmware.ACCENT_FACES[1] - 0x10000000),
@@ -466,6 +507,23 @@ class FirmwareTest(unittest.TestCase):
         stub[at] = 0x40
         with self.assertRaisesRegex(ValueError, "music widget"):
             firmware.patch(STOCK, bytes(stub))  # another widget's entry
+
+    def test_v25_activity(self):
+        hook = 0x1025A0C1
+        for p, want in ((0, (0, firmware.ACTIVITY_PRESENTER)), (hook, (hook, 0))):
+            out = firmware.patch(STOCK, fake_stub(activity=(p, p)))
+            table, end = (struct.unpack_from("<I", out, lit - 0x10000000)[0] - 0x10000000
+                          for lit in (firmware.VIEW_START_LITERALS[0], firmware.VIEW_END_LITERALS[0]))
+            views = {r[4]: r[1:3] for r in firmware.VIEW_RECORD.iter_unpack(out[table:end])}
+            self.assertEqual((views[0x79], views[0x78]), (want, (0, 0x10081DD9)))
+            for wid in (7, 8, 13, 14, 19, 20, 11):
+                entry, = struct.unpack_from("<I", out, firmware.WGT_REG + 4 * wid - 0x10000000)
+                fields = firmware.WGT_ENTRY.unpack_from(out, entry - 0x10000000)
+                self.assertEqual(fields[0], wid)
+                self.assertEqual(fields[6] == hook, p == hook and wid != 11, wid)
+        for bad in ((0x10000001, 0), (0, 0x10000001)):  # a hook outside the stub
+            with self.assertRaises(ValueError):
+                firmware.patch(STOCK, fake_stub(activity=bad))
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]
@@ -715,6 +773,41 @@ class FirmwareTest(unittest.TestCase):
         self.assertGreaterEqual(struct.unpack_from("<I", plain, 0x18)[0] + 0x200, 0x259EFD)
         with self.assertRaises(ValueError):
             firmware.patch(STOCK, weak=1000, reserve=False)
+
+    @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
+    def test_custom_vibration_patch(self):
+        motor, rows, get, preview, pick = hooks = 0x1025A0A1, 0x1025A0B0, 0x1025A0C1, 0x1025A0D1, 0x1025A0E1
+        stub = fake_stub(vibration=hooks)
+        word = lambda out, at: bytes(out[at - 0x10000000:at - 0x10000000 + 4])
+        bl, b_w = firmware.thumb_bl, firmware.thumb_b_w
+        out = firmware.patch(STOCK, stub, weak=350)
+        self.assertEqual(word(out, firmware.MOTOR_CALL), bl(firmware.MOTOR_CALL, motor & ~1))
+        for lit in firmware.ROLLER_FORMAT_LITERALS:
+            self.assertEqual(word(out, lit), struct.pack("<I", rows))
+        self.assertEqual(word(out, firmware.CROWN_MAX)[:2], b"\x03\x29")
+        self.assertEqual(word(out, 0x100BB8AE), b_w(0x100BB8AE, preview & ~1))
+        self.assertEqual(word(out, 0x100BB938), bl(0x100BB938, preview & ~1))
+        for at in firmware.GET_LEVEL_CALLS:
+            self.assertEqual(word(out, at), bl(at, get & ~1))
+        self.assertEqual(word(out, 0x100BBC00), firmware.NOP_W)
+        self.assertEqual(word(out, 0x100BBC08), b_w(0x100BBC08, pick & ~1))
+        # without "Weak" Haptic stays the stock's; the motor hook does not need it
+        plain = firmware.patch(STOCK, stub)
+        self.assertEqual(plain[0xBB6B0:0xBBC20], STOCK[0xBB6B0:0xBBC20])
+        # with `motor=` its scaling hook goes on to ours
+        scaled = firmware.patch(STOCK, stub, motor=350)
+        self.assertEqual(word(scaled, firmware.MOTOR_CALL), bl(firmware.MOTOR_CALL, firmware.MOTOR_HOOK))
+        self.assertEqual(word(scaled, 0x10259F0A), b_w(0x10259F0A, motor & ~1))
+        # a step in the face editor's colors
+        self.assertEqual(word(out, 0x101B3CB8), bl(0x101B3CB8, 0x101B3BC4))
+        step = firmware.patch(STOCK, fake_stub(vibration=(*hooks, 0, 0x1025A0F1)))
+        self.assertEqual(word(step, 0x101B3CB8), bl(0x101B3CB8, 0x1025A0F0))
+        with self.assertRaisesRegex(ValueError, "stub"):
+            firmware.patch(STOCK, fake_stub(vibration=(motor, rows, get, preview & ~1, pick)))
+        # the charger's box: the stock's proc without `charge`
+        entry = lambda out: struct.unpack_from("<4I", out, 0x1458)
+        self.assertEqual(entry(out), (0x106, 0x130, 0, 0x10068CA5))
+        self.assertEqual(entry(firmware.patch(STOCK, fake_stub(vibration=(*hooks, 0x1025A0F1)))), (0x106, 0x130, 0, 0x1025A0F1))
 
     @skipUnless(HAVE_STOCK, "needs JX402_V1.0.0.73.bin")
     def test_applist_needs_thumb(self):
@@ -1010,7 +1103,9 @@ class FirmwareTest(unittest.TestCase):
         # in the stock's own code and data nothing else than on the plain stub
         sites = {at for at, _ in (firmware.WP3_GESTURE_SCROLL, *firmware.WP3_SCROLL_BAR, firmware.WP3_ACCENT_FACES,
                                   *firmware.WP3_ACCENT_OBJ, *firmware.WP3_ACCENT_STYLE, *firmware.WP3_ACCENT_SERIES,
-                                  *firmware.WP3_ACCENT_PICTURE, *calls)} | set(firmware.WP3_POST_CALLS)
+                                  *firmware.WP3_ACCENT_PICTURE, *calls, *sum(firmware.WP3_RING_WORDS, ()))} | set(firmware.WP3_POST_CALLS)
+        for words, color in zip(firmware.WP3_RING_WORDS, firmware.RINGS):
+            self.assertEqual({word(at) for at, _ in words}, {color})
         end = len(STOCK_WP3)
         for a, b in firmware.changed_ranges(plain[0x200:end], out[0x200:end], gap=1):  # past the ACTH header
             self.assertTrue(any(s <= 0x10000200 + a < s + 4 for s in sites), hex(a + 0x200))
@@ -1021,6 +1116,14 @@ class FirmwareTest(unittest.TestCase):
         player = views(firmware.patch_wp3(STOCK_WP3, bytes(v11)))
         self.assertEqual({k: v for k, v in player.items() if v != views(out)[k]}, {0x90: (hook(0), 0), 0x10A: (hook(0), 0)})
         self.assertEqual({k: views(out)[k][1] for k in (0x90, 0x10A)}, firmware.WP3_MUSIC_PRESENTERS)
+        # version 0x12: a step in the face editor's colors
+        v12 = bytearray(v11)
+        struct.pack_into("<I", v12, 4, 0x12)
+        v12[0x100:0x120], name = v12[0x60:0x80], struct.unpack_from("<I", v12, 8 + 4 * 8)[0]  # the word is where v4 has its name
+        struct.pack_into("<I", v12, 8 + 4 * 8, name + 0xA0)
+        struct.pack_into("<I", v12, 8 + 4 * 22, hook(0))
+        at, _ = firmware.WP3_FACE_COLOR
+        self.assertEqual(firmware.patch_wp3(STOCK_WP3, bytes(v12))[at - 0x10000000:][:4], firmware.thumb_bl(at, hook(0) & ~1))
         # the deleted stock apps: their views get the gone proc, their widgets leave the registry's copy
         less = firmware.patch_wp3(STOCK_WP3, bytes(stub), drop_views=("calc_view",), keep_widgets=(1, 20), res_e_version=77)
         self.assertEqual({k: v for k, v in views(less).items() if v != views(out)[k]}, {0xCD: (hook(4), 0)})

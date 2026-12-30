@@ -20,6 +20,7 @@
 
 Env: FMC_PUBLISHER_EMAIL, FMC_PUBLISHER_PASSWORD (a `publishers` account), FMC_URL (default prod),
 FMC_DESCRIPTION (markdown; empty keeps the live record's), FMC_NOTES (markdown; empty: generated), GITHUB_SHA,
+FMC_TESTED (emulator, the default, or hardware once the owner tried the build on a watch),
 FMC_AUTO (a push to main: nothing new to release, no STUB_VERSION above the live one, the live loader or no commits
 since the live tag, prints nothing and exits 0 instead of refusing; so does a draft with a newer stub, a branch's).
 Watch 3 Pro: FMC_LIVE_PATCHED_WP3, FMC_LIVE_LOADER_WP3, the ids of its two live records (created once in the FMC
@@ -225,11 +226,13 @@ def draft(what, path, model="wp2"):
                "set FMC_NOTES")
     print(f"release notes:\n{notes}", file=sys.stderr)
     rec = call("PATCH" if old else "POST", f"{RECORDS}/{old['id']}" if old else RECORDS, token, {
-        "changelog": json.dumps(changelog(base if kind == "patched" else live, version, stub, notes), ensure_ascii=False),
+        # on top of the live record's, not the old draft's: users never had the drafts in between
+        "changelog": json.dumps(changelog(live, version, stub, notes), ensure_ascii=False),
         "name": f"{live['name']} (draft {sha7})", "summary": live["summary"],
         "description": os.environ.get("FMC_DESCRIPTION") or (first or live)["description"],
         "version": version, "device": live["device"], "author": live["author"], "source": SOURCE[kind],
-        "kind": live["kind"], "base": live["base"], "stub": stub, "published": "false", "tested": "emulator",
+        "kind": live["kind"], "base": live["base"], "stub": stub, "published": "false",
+        "tested": os.environ.get("FMC_TESTED") or "emulator",
     }, (Path(path).name, data))
     print(f"{'replaced draft' if old else 'draft'} {rec['id']}: {kind} {version}, "
           f"sha256 {hashlib.sha256(data).hexdigest()}", file=sys.stderr)

@@ -93,8 +93,8 @@ from `/NAND:/wp2apps` to `/NAND2:/wp2apps`. From then on installs, data and widg
 goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
 An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
-the stub puts it in place of an installed one with a lower package version, or of none. That version is 8: 2 came with
-the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms, 8 with ongoing activities (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
+the stub puts it in place of an installed one with a lower package version, or of none. That version is 11: 2 came with
+the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms, 8 with ongoing activities, 9 with hiding installed apps, 10 with custom vibration, 11 with a chosen accent drawn as it is (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
 
 Stub 37 was Ember's alone and 38 every other firmware's, without the volume: a loader asks `layout::has_volume(version)`
@@ -110,12 +110,23 @@ tests/test_nand2_e2e.py.
 
 A screen opened by a tap slides in from the right over the one it leaves, which goes dark; back is the mirror. The
 crown's app list comes out of the dark as the face shrinks into it, and the other way round (header field `de`), and so do
-the stock's boxes over any screen (`boxes`): messages, calls, the charger.
+the stock's boxes over any screen (`boxes`): messages, calls, the charger. All of it moves on springs with Wear OS's
+numbers, as in figOS (stub 55, `wp2_core::fx`): slides stop dead, zooms go a few px past their place and back.
 A right drag that starts at the left edge moves the screen with the finger (`gesture: Some(&swipe::GESTURE)`): let go
-past a third of the width, or flicked, it slides out and gets the stock back key, else it slides back. Every other
-gesture goes to the stock's callbacks. Needs `push`, `pop` (header version 22) and `post` together
+past a third of the width, or flicked, it slides out at the finger's speed and gets the stock back key, else it slides
+back. Every other gesture goes to the stock's callbacks; what those move (quick settings, messages, the face's pages)
+goes on from the finger's speed on the same spring once let go (stub 57). Needs `push`, `pop`, `de` (header version 22)
+and `post` together
 (`fw/wp2-stub/src/fx.rs`). Findings: docs/recon.md "Transitions on the composer"; e2e: tests/test_open_anim_e2e.py,
 tests/test_cinder_swipe_e2e.py.
+
+## Charging screen (Ember, Watch Pro 2)
+
+`charge: Some(charge::wp2_charge)` (header version 26, stub 54) puts the screen by
+[@krtkygpta](https://github.com/krtkygpta) (from [cmf-flint-firmware](https://github.com/krtkygpta/cmf-flint-firmware),
+MIT) in place of the stock's: the time in two rows, the day and the month beside it, the bolt and the percent, and the
+charge as an arc of the accent at the rim. A tap or the crown closes it. Name the author in the release notes. Findings:
+docs/recon.md "Charging screen"; e2e: tests/test_ember_charge_e2e.py.
 
 ## Stock app list
 
@@ -169,7 +180,7 @@ A copy of Cinder (the same deleted stock apps except Phone Call (both watches) a
 without figOS's own renderer. Exercise returns without its 19 `.ajs` animation videos (59 MB): `res_e` still carries
 only the fonts and the App Loader, `sport_prepartion_view` finds no `/NAND:E/<n>.ajs` and carries on, and `/NAND2:`
 keeps its space. Three hooks of header version 19, one each of 20, 21
-and 24:
+and 25, two of 24:
 
 - `shade: Some(shade::wp2_shade)`: our quick settings are view 1 in place of the stock control centre. The stock still
   pulls the view down and puts it away. Tiles: brightness (five levels, then automatic), flashlight, do not disturb,
@@ -181,10 +192,15 @@ and 24:
   The build takes the stock's files out of the stock image, puts our letters into them (`src/wp2apps/bitfont.py`) and
   ships them as res_e, where Cinder has nothing and the stock its Exercise videos; the hook opens a font there first and
   the stock's file when there is none. Google Sans Flex has the Latin letters, Google Sans (both SIL OFL 1.1) Cyrillic,
-  Greek, Hebrew, Thai and what else Flex lacks. Arabic, Devanagari, Chinese, Japanese, Korean and the big digits
-  (`num*`) stay the stock's. `scripts/font-bake FIGOS GOOGLESANS` draws `fw/fonts` and the quick settings' own font and icons again.
-- `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, in figOS's soft tones (docs/accent-color.md
+  Greek, Hebrew, Thai and what else Flex lacks. The digits of the widgets (`num18M`, `num24M`, `num28M`, `num36L`,
+  `num36M`) are ours too, a pixel higher in the line where they need it. Arabic, Devanagari, Chinese, Japanese, Korean
+  and the other digits (`num*`, `nm*`: stopwatch, timer) stay the stock's. `scripts/font-bake FIGOS GOOGLESANS` draws `fw/fonts` and the quick settings' own font and icons again.
+- `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, or the face's color in figOS's soft tones (docs/accent-color.md
   "Ember: the whole system"). The App Loader answers apps in the same tones.
+- The same picture hook puts our icons over the stock's (Watch Pro 2, stub 51): in the app list and the Grid in figOS's
+  look, Material Symbols on dark discs; in Settings plain white ones, a little larger than the stock's. Our own rows
+  there have theirs too (`settings.rs` `own_icon`). Sources and rules: `fw/icons/README.md`; `scripts/icon-bake` packs them (18 KB). e2e:
+  tests/test_ember_icons_e2e.py.
 - `scroll_bar: Some(&scrollbar::HOOKS)`: figOS's scroll bar at 3 o'clock (`fw/wp2-core/src/scrollbar.rs`) in place of
   the look of the stock's `jx_scroll_bar`, so every list has it: the stock's, the App Loader's and the apps'. It fades in
   and out, and the thumb gets shorter when a list is pulled past its end. The widget itself stays the stock's
@@ -199,8 +215,19 @@ and 24:
 - `music_widget: Some(&music_widget::WIDGET)`: the same in the music widget on the cards (`0x5C`, 344 x 166): title,
   artist, previous, play or pause, next; a tap past the buttons opens the player. The Watch 3 Pro has no music widget:
   its music card is a view of its own (`0x10A`), which gets the player.
+- `activity: Some(activity::wp2_activity)` (Watch Pro 2, header version 25): the first screen of Activity (`0x79`)
+  after the Watch 3 Pro's: three rings, calories, exercise and stand, and today's steps; or three arcs, calories,
+  exercise and steps, and stand in a segment for each hour of its goal, with their numbers (on the Watch 3 Pro's card
+  the segments are the steps). The pages next to it (steps, calories, exercise, stand) stay the stock's. e2e:
+  tests/test_activity_e2e.py.
+- `ring_widget: Some(activity::wp2_ring_widget)` (header version 25 too): the grey calories, exercise and stand widgets on
+  the cards have their icons in the rings' colors. The ones filled with the accent stay as they are.
+- "Activity" in the stock Settings (`settings::wp2_settings_layout_activity`) opens our screen with the settings of the
+  two above (`activity_menu.rs`): "View", rings or arcs, and "Colors", the Apple Watch's or the accent
+  (docs/accent-color.md). It lives in the place of a deleted view, `0x8F`, which is why `gone_view` is
+  `activity_menu::wp2_gone_view` here. One byte in `/NAND:/wp2apps/rings.cfg`: bit 0 arcs, bit 1 accent.
 
-On the Watch 3 Pro (`wp3-stub`, stub header 0x11) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
+On the Watch 3 Pro (`wp3-stub`, stub header 0x12) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
 scroll bar, the page dots, the slot frame and the text fonts, out of the same sources as on the Watch Pro 2:
 `fw/wp2-stub/src/{shade,music,accent,scrollbar,dots,frame,font}.rs` take everything that differs between the watches from the
 stub's own `stock.rs`. `[wp3]` in `firmware.toml` takes `drop_views`, `keep_widgets`, `res_e` and `fonts` as `[wp2]` does.

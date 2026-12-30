@@ -247,14 +247,20 @@ impl Effective {
         Effective { choice, source, rgb, face_color, face_rgb: known.unwrap_or(0), model, custom }
     }
 
-    /// Ops 1, 2 and 4: magic u32, choice, source, rgb u16, count, model, face rgb u16, face color, 1 when a custom
-    /// color is saved, custom rgb u16, then zeros.
-    /// As Ember draws it: the accent and the face's color [`soft`]; the user's own color stays what they picked.
-    pub fn softened(self) -> Effective {
-        let face_rgb = if self.face_rgb == 0 { 0 } else { soft(self.face_rgb).0 };
-        Effective { rgb: soft(self.rgb).0, face_rgb, ..self }
+    /// The accent as Ember draws it, and what goes on a fill of it: a color the user chose is drawn as it is, the
+    /// face's (or the stock's) [`soft`].
+    pub fn ember(&self) -> (u16, u16) {
+        if self.source == SOURCE_USER { (self.rgb, ink(self.rgb)) } else { soft(self.rgb) }
     }
 
+    /// The answer to apps on Ember: the accent as [`Effective::ember`] has it, the face's color [`soft`].
+    pub fn softened(self) -> Effective {
+        let face_rgb = if self.face_rgb == 0 { 0 } else { soft(self.face_rgb).0 };
+        Effective { rgb: self.ember().0, face_rgb, ..self }
+    }
+
+    /// Ops 1, 2 and 4: magic u32, choice, source, rgb u16, count, model, face rgb u16, face color, 1 when a custom
+    /// color is saved, custom rgb u16, then zeros.
     pub fn response(&self, out: &mut [u8]) {
         out.fill(0);
         out[..4].copy_from_slice(&MAGIC.to_le_bytes());
@@ -269,9 +275,8 @@ impl Effective {
 }
 
 /// Op 3: magic u32, rgb u16, name length, 0, name (ASCII), then zeros. `false` for an index outside 1..=COUNT.
-pub fn color_response(index: u16, ember: bool, out: &mut [u8]) -> bool {
+pub fn color_response(index: u16, out: &mut [u8]) -> bool {
     let Some(&(name, rgb)) = usize::from(index).checked_sub(1).and_then(|i| COLORS.get(i)) else { return false };
-    let rgb = if ember { soft(rgb).0 } else { rgb };
     out.fill(0);
     out[..4].copy_from_slice(&MAGIC.to_le_bytes());
     out[4..6].copy_from_slice(&rgb.to_le_bytes());
@@ -331,7 +336,14 @@ pub const FACE_SOFT: [u16; 10] = [0xFDB0, 0xB63F, 0xB577, 0xE6FD, 0xFD54, 0xF6B1
 /// [`FACE_WP3`] the same way.
 pub const FACE_SOFT_WP3: [u16; 7] = [0xFDB0, 0xB577, 0xFD54, 0xF6B1, 0xB778, 0xFE90, 0xE6FD];
 
-/// The accent as the system draws it, and what goes on a fill of it: as in figOS the user's color gives the hue only,
+/// What goes on a fill of a color the user chose: a dark shade of it, on a dark one white.
+fn ink(rgb: u16) -> u16 {
+    let [r, g, b] = rgb888(rgb);
+    // the luminance (gamma 2) at which white and black contrast the same, 0.18
+    if 2126 * r * r + 7152 * g * g + 722 * b * b < 1800 * 255 * 255 { 0xFFFF } else { rgb565([r / 4, g / 4, b / 4]) }
+}
+
+/// A face's color as the system draws it, and what goes on a fill of it: as in figOS the color gives the hue only,
 /// and the scheme nearest to it the light, soft color and its dark ink.
 pub fn soft(rgb: u16) -> (u16, u16) {
     let [r, g, b] = rgb888(rgb);
@@ -394,6 +406,47 @@ pub fn tint(px: &mut [u8], to: u16) {
     }
 }
 
+/// The activity rings' icons, calories, exercise and stand: the colors of RINGS in src/wp2apps/firmware.py, which
+/// sets the rings.
+pub const RINGS: [u16; 3] = [0xF889, 0xA7E0, 0x07FE];
+/// The stock's own, for the rings in the accent: that, white and grey.
+pub const RINGS_STOCK: [u16; 3] = [STOCK, 0xE71C, 0xAD55];
+
+/// A decoded one-color icon (RGB565, with alpha if `bpp` is 3) in `to`: its brightest pixel is `to`, black stays.
+pub fn recolor(px: &mut [u8], bpp: usize, to: u16) {
+    if !(2..=3).contains(&bpp) {
+        return;
+    }
+    let light = |p: &[u8]| rgb888(u16::from_le_bytes([p[0], p[1]])).into_iter().max().unwrap_or(0);
+    let top = px.chunks_exact(bpp).map(light).max().unwrap_or(0).max(1);
+    let to = rgb888(to);
+    for p in px.chunks_exact_mut(bpp) {
+        let l = light(p);
+        p[..2].copy_from_slice(&rgb565(to.map(|c| c * l / top)).to_le_bytes());
+    }
+}
+
+/// The values of an icon of scripts/icon-bake, 0..15, a pixel each.
+fn runs(icon: &[u8]) -> impl Iterator<Item = u8> + '_ {
+    icon.iter().flat_map(|run| core::iter::repeat_n(run >> 4, usize::from(run & 15) + 1))
+}
+
+/// An app's icon in place of the colors of a decoded picture (RGB565 and alpha); its alpha, the disc, stays.
+pub fn paint(px: &mut [u8], icon: &[u8]) {
+    let Some((colors, icon)) = icon.split_at_checked(32) else { return };
+    for (p, c) in px.chunks_exact_mut(3).zip(runs(icon)) {
+        p[..2].copy_from_slice(&colors[usize::from(c) * 2..][..2]);
+    }
+}
+
+/// A one-color icon in `color` in place of a decoded picture (RGB565 and alpha).
+pub fn stencil(px: &mut [u8], color: u16, icon: &[u8]) {
+    for (p, a) in px.chunks_exact_mut(3).zip(runs(icon)) {
+        p[..2].copy_from_slice(&color.to_le_bytes());
+        p[2] = a * 17;
+    }
+}
+
 /// `from` to `to` after `gone` of `time` ms, on a cubic that starts fast and lands softly.
 pub fn ease_out(from: i32, to: i32, gone: i32, time: i32) -> i32 {
     let left = 256 - gone.clamp(0, time) * 256 / time.max(1);
@@ -413,18 +466,13 @@ mod tests {
     }
 
     #[test]
-    fn the_system_accent_is_soft() {
+    fn a_face_color_is_soft() {
         for c in (0..=0xFFFF).step_by(7) {
             let (color, ink) = soft(c);
             assert!(contrast_on_black(color) >= 9.0 && contrast_on_black(ink) <= 3.0, "{c:#x}");
         }
-        // the palette's eight stay eight, and what has no hue is neutral
-        let mut colors: Vec<_> = COLORS.iter().map(|c| soft(c.1).0).collect();
-        colors.sort();
-        colors.dedup();
-        assert_eq!(colors.len(), COLORS.len());
         assert_eq!(soft(STOCK).0, rgb565([0xFF, 0xB7, 0x87]));
-        // so do the ten of the face editor, and none is the stock accent, which the setters' hook looks for
+        // the ten of the face editor stay ten, and none is the stock accent, which the setters' hook looks for
         assert_eq!(FACE_SOFT.map(|c| format!("{c:#06X}")), FACE_WP2.map(|c| format!("{:#06X}", soft(c).0)));
         let mut faces = FACE_SOFT.to_vec();
         faces.sort();
@@ -438,10 +486,55 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_color_is_drawn_as_it_is() {
+        let face = Face { color: 2, ..Face::default() };
+        let ember = |choice, custom| Effective::new(Saved { choice, custom }, 0, Some(&face)).ember();
+        for (i, (name, rgb)) in COLORS.iter().enumerate() {
+            assert_eq!(ember(i as u8 + 1, None).0, *rgb, "{name}");
+        }
+        for c in 0..=0xFFFF {
+            let (color, ink) = ember(CUSTOM, Some(c));
+            assert_eq!(color, c);
+            let (a, b) = (contrast_on_black(color), contrast_on_black(ink));
+            assert!(a.max(b) / a.min(b) >= 3.0, "{c:#x} {ink:#x}");
+        }
+        assert_eq!(ember(FOLLOW_FACE, Some(0x07E0)), soft(FACE_WP2[1]));
+        assert_eq!(Effective::new(Saved::default(), 0, None).ember(), soft(STOCK));
+    }
+
+    #[test]
     fn tint_keeps_the_knob() {
         let mut px = [0xFF, 0xFF, 9, 0x9E, 0xF7, 255, 0, 0, 255, 0xA6, 0x31, 8];
         tint(&mut px, 0x267C);
         assert_eq!(px, [0x7C, 0x26, 9, 0x7C, 0x26, 255, 0, 0, 255, 0xA6, 0x31, 8]);
+    }
+
+    #[test]
+    fn recolor_keeps_the_shape() {
+        let mut px = [0x55, 0xAD, 0, 0, 0xA6, 0x52]; // grey, black, half grey
+        recolor(&mut px, 2, RINGS[0]);
+        assert_eq!(px[..4], [0x89, 0xF8, 0, 0]);
+        let [r, g, b] = rgb888(u16::from_le_bytes([px[4], px[5]]));
+        assert!((115..135).contains(&r) && g < 20 && (30..50).contains(&b), "{r} {g} {b}");
+        let mut px = [0x23, 0xFA, 7, 0, 0, 9];
+        recolor(&mut px, 3, RINGS[2]);
+        assert_eq!(px, [0xFE, 0x07, 7, 0, 0, 9]);
+    }
+
+    #[test]
+    fn icons_unpack() {
+        let mut icon = [0u8; 34];
+        icon[..4].copy_from_slice(&[1, 2, 3, 4]);
+        icon[30..32].copy_from_slice(&[5, 6]);
+        icon[32..].copy_from_slice(&[0x11, 0xF0]); // two of value 1, one of 15
+        let mut px = [9u8; 12];
+        paint(&mut px, &icon);
+        assert_eq!(px, [3, 4, 9, 3, 4, 9, 5, 6, 9, 9, 9, 9]);
+        stencil(&mut px, 0x0807, &icon[32..]);
+        assert_eq!(px, [7, 8, 17, 7, 8, 17, 7, 8, 255, 9, 9, 9]);
+        paint(&mut px[..3], &icon); // a longer icon ends with the picture
+        paint(&mut px, &[]);
+        assert_eq!(px[..6], [3, 4, 17, 7, 8, 17]);
     }
 
     #[test]
@@ -653,17 +746,15 @@ mod tests {
         assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()), MAGIC);
         assert_eq!((out[4], out[5], u16::from_le_bytes([out[6], out[7]]), out[8], out[9]), (6, SOURCE_USER, 0x6D1F, COUNT, 1));
         assert!(out[10..].iter().all(|&b| b == 0));
-        assert!(color_response(2, false, &mut out));
+        assert!(color_response(2, &mut out));
         assert_eq!((u16::from_le_bytes([out[4], out[5]]), out[6]), (0xFA6D, 3));
         assert_eq!(&out[8..11], b"Red");
         assert!(out[11..].iter().all(|&b| b == 0));
-        assert!(!color_response(0, false, &mut out) && !color_response(u16::from(COUNT) + 1, false, &mut out));
-        // Ember: the palette, the face and the accent in the tones the system draws
-        assert!(color_response(2, true, &mut out));
-        assert_eq!(out[4..6], soft(0xFA6D).0.to_le_bytes());
+        assert!(!color_response(0, &mut out) && !color_response(u16::from(COUNT) + 1, &mut out));
+        // Ember: the face's color in its soft tone, the user's as it is
         let face = Face { color: 2, ..Face::default() };
         let e = Effective::new(Saved { choice: CUSTOM, custom: Some(0x07E0) }, 0, Some(&face)).softened();
-        assert_eq!((e.rgb, e.face_rgb, e.custom), (soft(0x07E0).0, FACE_SOFT[1], Some(0x07E0)));
+        assert_eq!((e.rgb, e.face_rgb, e.custom), (0x07E0, FACE_SOFT[1], Some(0x07E0)));
         assert_eq!(Effective::new(Saved::default(), 0, None).softened().face_rgb, 0);
     }
 

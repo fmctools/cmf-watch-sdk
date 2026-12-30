@@ -49,13 +49,15 @@ struct Ember {
     accent: &'static accent::Hooks,
     /// the proc of views 0x90 and 0x10A (the music card) in place of the stock music screen's presenter (header version 0x11)
     music: extern "C" fn(u32, u32, *mut c_void) -> i32,
+    /// a step to another color in the face editor (header version 0x12)
+    face_color: extern "C" fn(*mut u8, *mut u8, u32),
 }
 unsafe impl Sync for Ember {}
 
 #[used]
 #[unsafe(link_section = ".header")]
 static HEADER: Ember = Ember {
-    header: Header { version: 0x11, applist_list: list, applist_grid: grid, view_proc: loader_view, ..fmc_wp3_stub::HEADER },
+    header: Header { version: 0x12, applist_list: list, applist_grid: grid, view_proc: loader_view, ..fmc_wp3_stub::HEADER },
     shade: view_1,
     post: dots::wp2_post,
     scroll,
@@ -66,6 +68,7 @@ static HEADER: Ember = Ember {
     scroll_bar: &scrollbar::HOOKS,
     accent: &accent::HOOKS,
     music: music::wp2_music,
+    face_color: accent::wp2_face_color,
 };
 
 extern "C" fn list(view: *mut u8) {

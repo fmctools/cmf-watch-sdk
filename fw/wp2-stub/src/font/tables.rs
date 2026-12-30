@@ -61,18 +61,30 @@ pub static G32: [[u32; 2]; 96] = [
     [0x14204484, 0xf8001913], [0x12704572, 0x11110], [0xec045fa, 0xfb011f0c], [0xa7046b4, 0xf8032204], [0xec046f8, 0xfb011f0c], [0x14e047b2, 0x7010712],
 ];
 
+pub static CLOCK_PX: [u8; 25007] = *include_bytes!("clock.a4");
+pub static CLOCK: [[u32; 2]; 11] = [
+    [0, 0], [0x4f300000, 0xfe045147], [0x4f300b3c, 0xff0d4f2b], [0x4f3011df, 0x84f3e], [0x4f301b70, 0xfe07513e], [0x4f30253f, 0xff055046],
+    [0x4f30302f, 0xfe085040], [0x4f303a2f, 0xfe085140], [0x4f30444f, 0xff094f3e], [0x4f304de0, 0xfe09513e], [0x4f3057af, 0xff075040],
+];
+
 pub static ICON44_PX: [u8; 7744] = *include_bytes!("icon44.a4");
 pub static ICON44: [[u32; 2]; 9] = [
     [0, 0], [0x2c000000, 0x2c2c], [0x2c0003c8, 0x2c2c], [0x2c000790, 0x2c2c], [0x2c000b58, 0x2c2c], [0x2c000f20, 0x2c2c],
     [0x2c0012e8, 0x2c2c], [0x2c0016b0, 0x2c2c], [0x2c001a78, 0x2c2c],
 ];
 
-pub static ICON36_PX: [u8; 1944] = *include_bytes!("icon36.a4");
-pub static ICON36: [[u32; 2]; 4] = [
-    [0, 0], [0x24000000, 0x2424], [0x24000288, 0x2424], [0x24000510, 0x2424],
+pub static ICON36_PX: [u8; 7128] = *include_bytes!("icon36.a4");
+pub static ICON36: [[u32; 2]; 12] = [
+    [0, 0], [0x24000000, 0x2424], [0x24000288, 0x2424], [0x24000510, 0x2424], [0x24000798, 0x2424], [0x24000a20, 0x2424],
+    [0x24000ca8, 0x2424], [0x24000f30, 0x2424], [0x240011b8, 0x2424], [0x24001440, 0x2424], [0x240016c8, 0x2424], [0x24001950, 0x2424],
 ];
 
 pub static ICON64_PX: [u8; 8192] = *include_bytes!("icon64.a4");
 pub static ICON64: [[u32; 2]; 5] = [
     [0, 0], [0x40000000, 0x4040], [0x40000800, 0x4040], [0x40001000, 0x4040], [0x40001800, 0x4040],
+];
+
+pub static ICON28_PX: [u8; 1568] = *include_bytes!("icon28.a4");
+pub static ICON28: [[u32; 2]; 5] = [
+    [0, 0], [0x1c000000, 0x1c1c], [0x1c000188, 0x1c1c], [0x1c000310, 0x1c1c], [0x1c000498, 0x1c1c],
 ];

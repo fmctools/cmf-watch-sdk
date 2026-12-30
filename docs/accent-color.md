@@ -195,12 +195,14 @@ nothing else changes there.
 ## Ember: the whole system
 
 In Ember (docs/firmwares.md) the stock UI follows the same setting: the accent of the Accent app, or the face's color.
-As in figOS, only its hue is used: `wp2_core::accent::soft` picks the nearest of figOS's soft schemes (a light color and
+A color chosen in the app, of the palette or Custom, is drawn as it is (stub 56, loader 11), with a dark shade of it on a
+fill, or white on a dark one (`Effective::ember`). Of the face's color, as in figOS, only the hue is used:
+`wp2_core::accent::soft` picks the nearest of figOS's soft schemes (a light color and
 a dark ink on it; a white accent gives the neutral lavender, a grey or black one a grey). Orange and red are a little
 stronger than in figOS and indigo is added, so the ten face colors stay apart.
 
 The faces follow: the stock keeps the ten colors a face can have in one table, which the editor's dots and the faces'
-rings and lines read, and Ember puts the soft tones there (`FACE_SOFT`). So a dot, the face and the system are one color.
+rings and lines read, and Ember puts the soft tones there (`FACE_SOFT`). So a dot, the face and, following it, the system are one color.
 What a face has as a picture keeps its own.
 
 The stock has one accent, the literal `0xFA23`; its danger red `0xD0C4` (delete, power off, hang up) is another color
@@ -213,14 +215,24 @@ and stays. `fw/wp2-stub/src/accent.rs` swaps the accent where it passes:
 - switches and ticked circles that are on, white in the stock: `ON` in `accent.rs` lists their pictures, and
   `accent::tint` keeps only their shape, and a dark knob as it is (the Watch 3 Pro's switches).
 
+The last choice wins: a color picked in the stock face editor, by a swipe or the crown, puts the setting back to "Follow
+the face" (`wp2_face_color` in `accent.rs`, in place of the `bl` at `0x101B3CB8`; `0x101CF1E0` on the Watch 3 Pro). Only a
+step to another color counts, not opening the editor. A custom color stays saved.
+
+The activity rings do not follow it unless told to: calories, exercise and stand have the Apple Watch's colors, `#FA114F`, `#A6FF00` and
+`#00FFF6`, in the Activity app and on its cards, numbers and icons included (`RINGS` in `src/wp2apps/firmware.py` and
+`accent.rs`). The part of a ring still to do stays the stock's grey. On the Watch Pro 2, Settings > "Activity" > "Colors"
+brings the stock's scheme back, the accent, near white and grey (`ring` in `fw/wp2-stub/src/accent.rs`): the setters above
+swap the colors as they pass, so the app is not patched twice. The Watch 3 Pro's Ember has no such setting.
+
 The Watch 3 Pro's Ember does the same with that watch's addresses, pictures (`ON` in its `stock.rs`) and seven face colors
 (`FACE_SOFT_WP3`). A few orange uses there do not pass the setters and stay orange (docs/recon.md "Watch 3 Pro: Ember").
 
 The setting is read from NAND at boot and at any message to the loader's view, so a color set in the Accent app shows on
 the next stock screen. It is read on `ui_service` only: the picture hook runs on the thread that loads pictures, and a file
 read there left 292 of its 1256 bytes of stack (Cinder: 548). Apps and the loader call `lv_obj_set_local_style_prop`
-itself: their colors are not changed. The ACCENT service answers in the soft tones on Ember (the accent, the face's
-color, the palette; a custom color is given back as it was picked), so an app that asks draws the system's color. An
+itself: their colors are not changed. The ACCENT service answers on Ember with the accent as the system draws it and
+the face's color in its soft tone, so an app that asks draws the system's color. An
 app with the stock orange (`stock::ACCENT`) written into it gets the system's color too, in texts, arcs, borders and the
 filled part of a slider (`app_color` in the loader's accent.rs); an object filled with it stays orange, as the white text on it would
 be lost. Colors in an app's own pictures and canvases are its own.

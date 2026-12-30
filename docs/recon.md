@@ -29,6 +29,7 @@ code only; **low** = inferred.
 | Why "minimum is too strong" | the weaker stock level is 98 % duty; the levels differ mainly by duration | high | follows from the table |
 | Vibration settings screen | `setvib_view` (id `0x56`, scene `0xEA8D7813`) is one LVGL roller. Its options are `snprintf("%s\n%s\n%s")` of the scene's texts Strong / Standard / Off (format literal at `0x100BBADC`, again at `0x100BBBD0` for a language refresh); the roller index is the level (property `0x24`, no range check in the setter `0x100E1739`). The crown handler `0x100BB858` steps up while the index is `<= 1` (`cmp r1, #1` at `0x100BB892`). Readers of the level that bound it: `0x100E17CC` (preview, property `0x25`) and `0x100E17F4` (play by level), both `cmp r3, #2`. `wp2apps firmware --weak 350` points both table literals at a 4-entry copy `[255, 250, 0, 89]` at `0x10259E80`, the format at `"%s\n%s\nWeak\n%s"` at `0x10259E90`, and raises the three bounds by one. Weak is roller index 2 but level 3 (Off stays level 2): hooks at `0x10259EA0` swap 2 and 3 on the five calls that cross between index and level: preview `0x100BB730` from `0x100BB8AE` and `0x100BB938`, set level `0x100BB6F4` from `0x100BBC00`, get level `0x100BB6B8` from `0x100BB966` and `0x100BBA3E`. The event `0x71` path (`0x100BBB18`, `0x100BBB40`) reads and writes the level itself and is left alone. The Settings list (`setlist_view` `0x44`, row 7 at `0x100B548C`) shows the level's name as the Haptic subtitle from `view + 0x1AC + level * 8` (the three scene texts `{char *, u32}`); level 3 read past them and showed nothing, so `0x100B54B2` calls a hook that returns a static `{"Weak", 0}` for level 3 (`0x10259EE0`, text at `0x10259EF0`) and `0x100B54B8` becomes `nop.w`. The selected row uses `font48m.font` (LVGL binfont in `res`), whose Cyrillic is only `БИРСавгдзийклнрстуъыь`: "Слабый" rendered as "Сла ый", so the label is Latin. Row texts are scene text nodes holding an index into `bt_watch.<lang>` (24 string tables in `res`); fonts are subset to the glyphs their strings use | high (emulator) |
 | Motor switch-on | `FUN_100fb4b4` is called from three places: `0x100FB168` and `0x100FB2A8` pass pulse 0 (off), `0x100FB398` (pattern player) passes the strength. `wp2apps firmware --motor 350` redirects that one `bl` to a 14-byte hook at `0x10259F00` (the zero gap before the ksdfs tail; stock reads only 32 bytes at `0x10259E3B`) that scales the pulse by 350/1000: emulator `motor.log` shows boot `349 30`, level 1 preview and charge popup `341 30` | high (emulator) |
+| "Custom" in Haptic (stub 54, header 26) | `firmware.haptic_custom`, `fw/wp2-stub/src/vibration.rs`: the roller's rows come from the stub (`%s\n%s\nWeak\nCustom\n%s`), the crown's bound is 3, and the stub's functions take the calls that cross between row and level: get `0x100BB966`, `0x100BBA3E`; preview `0x100BB8AE`, `0x100BB938`; the check button's `bl` at `0x100BBC00` is a `nop.w` and the jump that pops the view, `0x100BBC08`, goes to the stub with the row still in r0. "Custom" keeps the level (Strong when it was Off) and opens the loader's screen (`LAUNCH_VIBRATION`); any other row turns it off. The settings are in `/NAND:/wp2apps/vib.cfg`. `wp2_motor` replaces the `bl` at `0x100FB398`: strength and frequency of every stock vibration, the pattern and pulse only of a message. A preview tells itself apart by a strength no stock level has (253 = ours, a level's minus one = the stock's). Each step of the crown also plays the stock's own tick, 980 ‰ for 6 ms. The Watch 3 Pro has another haptic chip and none of this | high (emulator) |
 | Motor driver API | Zephyr device API at `0x101F5E7C`: `+0x0C` vibrate(dev, strength, pattern) = `FUN_100fb330`, `+0x10` set pattern table = `FUN_100fb0ec`, `+0x14` init = `FUN_100fb1fc`; driver handle at `*0x3801B164`; manager init `FUN_100e0cd8` | high | decompile |
 | Pattern table | `0x101F4A0C`, 10 entries × 12 B: `u16 on_ms, u16 off_ms, u32 repeat, u32 total_ms`; count `u16` at `+0x78` (10). Entries: 300; 500; 700; 300/1700 for 60 s (×2, calls); 1000; 60; 150/850 for 2 s; 20; empty | high | dump |
 | Properties | `ux2sys` table `0x101F4274`, 12 B each `{set, get, u16 size}`: `0x24` stored level (`+0x2C` of `0x380077F8`), `0x25` level preview → vibrate, `0x2A` (`SETMOTOR`) → vibrate 255 with pattern 5 (1000 ms); set `FUN_100e08b8`/`FUN_100e07b8`, get `FUN_100e082c` | high | decompile |
@@ -636,6 +637,7 @@ Ghidra (`scripts/recon/decomp`) and capstone on the functions below, the ux2sys 
 table; emulator probe `scripts/recon/hr_probe.py` (frames in `runs/hr/`, not tracked). The emulator has no PPG
 model, so every reading here is a synthetic value written with gdb. API built on this: `docs/abi-1.4.md`, "Heart
 rate". Heart-rate values are personal data: never log, commit or report a real one.
+Background periods, day records, stress, SpO2, sleep and activity: `docs/recon-health.md`.
 
 | Item | Value | Confidence |
 |---|---|---|
@@ -1485,12 +1487,12 @@ and older stubs.
 |---|---|---|
 | Why the old way lagged | the moved views were placed by the UI thread, which makes the new view meanwhile (100 to 250 ms). Traced: a back drag Settings → list had no frame for 209 ms and then jumped to x 204, a step every 36 ms after that; list → Settings showed its first frame at x 352, a quarter of the way in; the crown's list and face did not move at all | high (emulator) |
 | Now | `fw/wp2-stub/src/fx.rs`: no view moves. The post hook (`wp2_post`, `0x1018D0BE`, on lvglworkq and displayworkq) hands the composer its own two layers at the x of that moment and asks for the next vsync's frame, so the UI thread cannot hold a slide up | high (emulator) |
-| Copies | a push copies the focused view's picture (434 KB, ResFbHeap) before the jump. It holds the panel until the new view has drawn itself (a layer with a cleanup carries a drawn frame; view 240 also waits for `open_ready`, 700 ms at most), then the new view slides in over it, 300 ms, ease-out. Up to 3 copies are kept for the way back while more than 3 MB stay free; one of the face counts for 60 s, its time would be wrong. A back drag shows the copy at once; without one the view below is made live (`wp2_core::underlay`) | high (emulator) |
+| Copies | a push copies the focused view's picture (434 KB, ResFbHeap) before the jump. It holds the panel until the new view has drawn itself (a layer with a cleanup carries a drawn frame; view 240 also waits for `open_ready`, 700 ms at most), then the new view slides in over it (300 ms, ease-out; a spring since stub 55, below). Up to 3 copies are kept for the way back while more than 3 MB stay free; one of the face counts for 60 s, its time would be wrong. A back drag shows the copy at once; without one the view below is made live (`wp2_core::underlay`) | high (emulator) |
 | Pop | hooks at the jump's `bl`s in the pop (`0x1018981E`) and the reset (`0x101895DC`). With a copy of the screen below: the top view slides out, the UI thread sleeps meanwhile (the view must live), then the stock jumps, and the copy stays until the view below has drawn itself. Without: the top view is copied, the stock jumps, the copy slides out | high (emulator) |
 | Which | a push slides when LVGL processes an input device (`0x3802AED4`) or it goes to the app list (0x12, the crown) or view 0xF0; not 100..105, 0x3E, ≥ 0xF8, the clock as a target. A view over the slide that is none of its two (a call, a message) ends it in that frame | high (emulator: call, tap, button) |
 | The finger | `lv_indev_get_point` stands still while the stock's gesture runs and `scroll` comes at every other report (36 ms); `ACT_X` of the gesture's `input_dev_t` moves with each, so a 10 ms timer reads that. Out: a third of the width, or a flick | high (emulator) |
-| Post deadline | a post later than about 1 ms after the vsync callback is shown one vsync later: every frame at 36 ms in place of 18. The round cut took 2 ms because it synced the PSRAM cache by row; a range op over the whole buffer (as the stock's GPU path does) takes none of the CPU's time | high (emulator), watch unmeasured |
-| When a frame is out | at once, or one or two posts after its own, by how many the composer's queue holds. The cut is made in b's buffer, the same in each frame, so it is made for the oldest frame that waits: the composer holds 7 references (graphic buffer `+0x1C`) per waiting frame, 1 is ours. Cut for the frame being posted, text along the edge was doubled | high (emulator) |
+| Post deadline | a post later than about 1 ms after the vsync callback is shown one vsync later: every frame at 36 ms in place of 18. Up to stub 56 the round cut was in the post and synced the PSRAM cache over whole buffers (434 KB, two to four times a frame); the emulator has no cache, so what that cost on the watch was never seen. Now the post cuts nothing, and the cut goes past the cache (`+0x04000000`: `0x3C000000` is the same PSRAM uncached) with one flush of the write buffer (`0x100F0085(3, ..)`, a single register, no lock, so an interrupt may) | high (emulator), watch unmeasured |
+| When a band is out | the composer keeps a frame's bands in a queue. The first goes to the display engine's driver at the vsync callback (or with the post, when nothing is on its way), each other one from the callback that says the panel has all of the one before (`0x101011B5` → `0x10100F4D` → the driver's compose), in the display's interrupt. b's buffer is the same in each frame, so since stub 57 its circle is cut in `wp2_de`, in that band's rows only, right before they are read. Up to stub 56 the post cut the whole buffer for the oldest frame that waits; on the owner's watch the picture broke up at the cut | high (emulator: 138 bands of a drag, all in exceptions 53 and 59, none on a thread) |
 | Frame gap (emulator) | 18 ms in every slide and drag (55 Hz); drag Settings → list: first moved frame 39 ms after the first point | high (emulator) |
 | Stacks, heap | never used after slides and zooms: displayworkq 192, lvglworkq 364; the deepest is the stock's own, the composer sending the next queued frame (`0x10101AB7` → driver → LCD), none of our frames are on it (the stock's incoming-call box alone takes displayworkq down to 80, on the build before this too); heap in an app 4.71 MB (5.10 before), biggest block 3.53 MB | high (emulator) |
 | List after a pop | `applist::chain` ran the fisheye before the last row was laid out, so a list scrolled to its end came back with that row off the curve; `lv_obj_update_layout` first | high (emulator) |
@@ -1498,6 +1500,9 @@ and older stubs.
 | The stock Watch 3 Pro (1.0.1.77) | measured in the emulator, frame by frame. App open: 11 frames, about 200 ms, the new screen from the right, the old one stands still and goes dark to 100/255. Crown, face to list: 9 frames, about 165 ms, the old one 1.0 to 0.5 and out, the new one 1.5 to 1.0 and in; the reverse on the way back. Dialogs: the same with 0.6 and 1.4 | high (emulator) |
 | Darkening | a black colour layer with alpha (blending 2) between the two screens, up to 19/32 where the old one is covered; the corners cut from the old screen are darkened by the same amount | high (emulator) |
 | Zoom | face to list and back: 240 ms, the old screen shrinks by a quarter into the dark, the new one comes out of it; the display engine scales one layer, so the two are never up together. Nothing is copied or redrawn for it | high (emulator) |
+| Springs (stub 55) | `wp2_core::fx`, Wear OS's MotionScheme numbers (stiffness, damping ratio), as figOS: slides 500, 1.0 (a push is within 2 px after 343 ms, a button's back within 8 px of the edge after 273), what the finger lets go of 1500, 1.0 from the finger's speed, zooms 800, 0.7 after the old screen's 96 ms. The zoom goes 1.2 % past its place (about 3 px a side). The x is a function of the time since the start, worked out in 1 ms integer steps in each post: no floats and no state on displayworkq's small stack. A slide must not overshoot, there is nothing beside the screen | high (host tests) |
+| Even steps (stub 57) | the finger's reports and the panel's frames both come every 18 ms, but not together: a frame without a report, then one with two. In a drag the post goes two thirds of the way to the finger (`wp2_core::fx::ease`) and asks for frames until it is there | high (host test) |
+| The stock's sheets and pages (stub 57) | quick settings, messages, the face's pages: `scroll_end` starts an animation `{start x, y, stop x, y, u16 ms (0.5 a px), path, stop callback}` (copied to `+0x14` of the view manager's; state `+0`, start time `+0xC`, elapsed `+0x10`). Its step `0x1018EA90` asks the path (0..=1024 of the time, `0x1018EB3A`, r4 = the animation) for 0..=1024 of the way. The stock's path is a sine, `0x101D7C89`, whose only reference is the literal `0x10189008`; it starts at about 3 px/ms whatever the finger did. Ours (the gesture table's fourth word, header 27) is the spring 1500, 1.0 from the finger's speed, over the elapsed ms; it sets the duration to 400 and ends the animation by returning 1024. Messages let go at 1600 px/s with 316 px left: 1024ths 0, 213, 486, 683, 819, 904, 952, 985, 1001, 1011, 1017, 1024 every 18 ms. While the finger holds one, the stock moves it once per read of the finger, one post each | high (emulator) |
 | Scaling hook | the composer sets a layer's pixels and frame to the same size, so it cannot scale. The driver's API word `0x101F6DC0` (compose, `0x2FFB35BD`: dev, inst, target, layers, count) goes to `wp2_de` (header 22, field `de`), which gives our layer the pixels that belong into the band; the driver scales when the two sizes differ. Layer there `{pixels *, colour, i16 x, y, w, h, u8 blending}` (stride `0x18`), pixels `{size, format, pitch, w, u16 h, _, _, address +0x18}` | high (static, emulator) |
 | The stock's boxes | messages, calls, the charger, questions: all are drawn into view 62 (record `0x100013D0`, presenter `0x100D8A61`), made for the first box and deleted with the last; its LAYOUT (3) and DELETE (4) come on the UI thread, the ids are at `0x3800FAF6` by then. `wp2_box` (header 22, field `boxes`) starts the zoom there. The screen below stays alive, paused, with its picture, so only a box that goes is copied. Not the AOD's (`0x113`, `0x136`) and the OTA's (`0x114`, `0x115`) | high (emulator) |
 | Colour layers | the driver sets the fill bit 28 of the layer's control word and writes the colour with its alpha, plane alpha 255. The emulator's model stopped at that bit (`unimplemented write at 0x4006c020`): these transitions need a QEMU with the fill in `emulator/hw/wp2_de.h` (cmf-watch-utils, branch `emu-de-fill`) | high (static); that the panel blends it: watch unmeasured |
@@ -1526,7 +1531,7 @@ Ghidra on the view manager's post `0x1018CDF4`, the composer `0x1010184C`/`0x101
 | Cost | the same swipes in the emulator: 14.9 posts/s on average without the hook, 13.7 with it | medium (one run) |
 | Not checked | a real watch: the third layer and the copy's cost at the panel's frame rate, and stale CPU cache lines over what the GPU drew | — |
 
-## figOS firmware, stage 1 (docs/specs/2026-12-19-figos-firmware-design.md)
+## figOS firmware, stage 1
 
 Emulator probes 2026-12-19 on the FMC `app-wp2.bin` (stub 15) with the view table copy edited by hand: the clock's
 record (view `0x10`) replaced by the stub's own (`wp2_view_proc`), so the loader stands where the face was. Tools:
@@ -1622,7 +1627,7 @@ emulator's full OTA.
 ## figOS firmware, phone link and messages
 
 figOS shows the phone's Bluetooth link in its quick settings and Settings (Wi-Fi is gone from its UI) and the phone's
-notifications as its own. The shell reads both straight from the stock's RAM (`firmwares/figos/shell/src/main.rs`
+notifications as its own. The shell reads both straight from the stock's RAM (the fmctools/figOS fork, `boards/wp2/`:
 `wp2_phone_link`, `wp2_note`, `wp2_message`). Addresses for JX402 `1.0.0.73`.
 
 | What | Finding | Confidence |
@@ -1647,6 +1652,7 @@ Stub 25 (fw/wp2-stub/src/settings.rs, key.rs). Emulator, JX402 1.0.0.73.
 | Order | 0 Watch face settings, 1 App view, 2 Display & Brightness, 3 Sounds, 4 Return to watch, 5 Do Not Disturb, 6 Quick Gestures, 7 Haptic, 8 Workout detection, 9 Language, 10 System Menu, 11 User Guide, 12 About | high (emulator) |
 | Our row | 14th, below About, with row 0's watch icon. Its subtitle is `StubRam.pick_name`, read from `dbl.cfg` at layout. The loader's pop back lays Settings out again, so the subtitle is fresh | high (emulator) |
 | "Hidden apps" | 15th row, Cinder and Ember from stub 43, with row 1's icon (App view): docs/firmwares.md "Hidden apps" | high (emulator) |
+| "Activity" | between them in Ember from stub 50, with row 8's icon (Workout detection). It opens our screen in the place of the deleted view `0x8F` (`breath_result_view`); a right swipe leads back, the crown to the face, as from the stock pages | high (emulator) |
 | Double press | the launcher key callback (literal `0x1005E170` → `0x1005DB09`) gets `0x04000001` only when no view took it. A second press within 400 ms → `launch = slot + 1`, `OPEN_VIEW(0xF0)`. The first press stays the stock's (face → app list, else the clock) | high (emulator) |
 
 From stub 36 the byte may be an action (`layout::DOUBLE_ACTIONS`): ux2sys `0x4E` 1 / 2 (play / pause, by `0x4D`), the
@@ -1704,9 +1710,53 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 | Face slots | The editor's "Function" page (view `0xDB`, faces with bit 2 in the entry's `+4`). A slot's frame is an item of type 8 in the face's file, a picture (`TRUE_COLOR_ALPHA`): `0x111` a red rectangle 450 × 228, `0x118` a red ring 134 × 134. `0x100DD5AC` makes it a clickable `simple_img`: `bl 0x1005A02C` at `0x100DD9DC` gives it the picture, the literal `0x100DDA68` is its SHORT_CLICKED callback (`0x100DDEC1`), which opens the list. The page draws the face at 0.68 of its size | high (emulator) |
 | Picture thread | `res_…`, 1256 B of stack: 548 never used on Cinder after a walk through settings, 292 with a file read in the picture hook | high (emulator) |
 | On and off pictures | by place in `bt_watch.res` from 1 (word 1 of the list's record): switch on 610, 1564, off 611, 1565; ticked circle 336, 593, 612, empty 594, 613. The on ones are one white with alpha, 3 bytes a pixel | high (emulator) |
+| App and Settings icons | by the same place: app list and Grid 544 to 568, 96 x 96 (the list's order, but 565 Cycles, 566 Reminder, 567 World clock, 568 Active Score); Settings 577 to 588 and 590 (Workout detection), 40 x 40; all RGB565 with alpha. The Watch 3 Pro's list has 851 to 880, one byte a pixel, most of them | high (emulator) |
 | Transitions | style property `0x67` = `{u16 *props (0 ends it), user_data, path_cb, time, delay}` works on states; `lv_obj_get_style_prop(obj, part, prop) 0x101C6E07`; clip corner is `0x17` and cuts children | high (emulator) |
 | Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
 | Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |
+
+## Activity rings (Ember, stub 49)
+
+JX402 1.0.0.73 (Ghidra) and jx402_08 1.0.1.77 (disassembly), then the emulator with made-up totals (2026-12-28). A ring's color is an
+sRGB word turned into RGB565 where it is used; `RING_WORDS`, `RING_MOVW` and `WP3_RING_WORDS` in `src/wp2apps/firmware.py` have every
+place.
+
+| Item | Watch Pro 2 | Watch 3 Pro | Confidence |
+|---|---|---|---|
+| Rings | views `0x78`, `0x79`, layout `0x10081C95`, one ring `0x10081BE4(parent, sRGB, size)`: calories `0xFB471F`, exercise `0xE3E1E6`, stand `0xABABAF`; the rest of the ring `0x2966` | the same views, layout `0x10076819`, refresh `0x10076371`, three words at `0x1021A1F8` (stand `0x777777`); the rest `0x18C3` | high (emulator) |
+| Cards | widget `0x5D`: rings `0x1009BD54`, the same three words again, the rest `0x5AEC`; its numbers `movw r1` | card `0x112`: words at `0x1021A420`, numbers `0x100799A4`, `AC`, `B0`; card `0x108`: numbers `0x1021A4DC`, arcs `0x1021A4BC`, in the order calories, stand, exercise | high (emulator) |
+| When a card shows | | card list values (table `0x102352D6`): `0x21` is card `0x112`, in the stock list; `0x18` is card `0x108`, not in it, so only a list from the phone brings it up | high (table), phone app not checked |
+| Icons | `bt_watch.res` 537, 538, 539, RGB565 without alpha on black | 818, 819, 820 (in a circle), on card `0x112` 836, 837, 838 and the dots 839, 840, 841; 821 to 823, black, go on a filled ring | high (emulator) |
+| Totals | `0x3800ACDC` (ux2sys `0x15`): `+0x198` exercise minutes, `+0x1A4` kcal, `+0x1B0` u8 stand | `0x3800E1AC`, the same offsets; goals `0x3800A548` (ux2sys `0x36`) | high |
+| Not checked | a real watch | | — |
+
+## Activity screen (Ember, stub 50, header 25)
+
+JX402 1.0.0.73, disassembly, then the emulator with made-up totals (2026-12-28; tests/test_activity_e2e.py). Our proc:
+`fw/wp2-stub/src/activity.rs`, its geometry `fw/wp2-core/src/rings.rs`.
+
+| Item | Value | Confidence |
+|---|---|---|
+| View | `0x79` (record `0x10000938`), presenter `0x10081DF5`; `0x78`, presenter `0x10081DD9`, is the same screen with something more, left to the stock | high |
+| Opened | from the app lists by `0x10081319` = `0x101D7EF8(vlist, 0x79)`: a view cache of `0x79` on, a swipe up goes to `0x7A` steps, `0x7B` calories, `0x7C` exercise. `OPEN_VIEW(0x79)` opens it alone | high (emulator) |
+| Refresh | `0x10081AA4`: totals `0x15` as above; goals `0x33`: `+0` steps, `+8` kcal, `+0xC` exercise, `+0x18` u8 stand. Without a timer: ours fills in at FOCUS and PAINT | high |
+| Looks | from jx402_08: view `0x79`, stadiums 460, 380 and 300 wide, 36 thick; card `0x108`, three arcs of 135 degrees, 230 across, 50 thick, and the steps: ten segments of 16 degrees, 18 apart, 42 thick, from 316 degrees, one lit for each full tenth of the goal, with a 13 px bright rim | high (emulator) |
+| Round ends | `arc_rounded` rounds the end's middle towards the arc's, so it stands up to 2 px too far in; ours are circles of their own (`turn` in rings.rs) | high (emulator) |
+| Style ids | `border_width` `0x32`, `arc_width` `0x50`, `arc_rounded` `0x51`, `arc_opa` `0x53`, `pad_left` `0x12`, `img_opa` `0x46`, `img_recolor` `0x47`, `img_recolor_opa` `0x48` | high (emulator) |
+| Widgets with an icon | grey, wide: 7 calories, 13 stand, 19 exercise; grey, round: 8, 14, 20; round, filled with the accent: 11, 17, 23. All share the 40 x 40 pictures `bt_watch.res` 8, 9, 327, 328, so ours recolors the object: child 0 of child 0 of the widget's container (`ctx + 0x10`), child 1 for 13, whose chart comes first. What the creates return is no sign of success. `RING_WGTS` in `src/wp2apps/firmware.py` | high (emulator) |
+| Not checked | a real watch | — |
+
+## Charging screen (Ember, stub 54, header 26)
+
+`fw/wp2-stub/src/charge.rs`, after @krtkygpta's (cmf-flint-firmware). JX402 `1.0.0.73`.
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Table of the boxes | from `0x100013E8`, 16 bytes a box: `{u16 id, u32 bytes of its memory, 0, proc}`; the charger's (`0x106`) is at `0x10001458`, 0x130 bytes, proc `0x10068CA5`. `firmware.CHARGE_PROC` (`0x10001464`) replaces the proc | high (emulator) |
+| Proc | `(id, event, arg, box)`: `0x19` create (0 = done), `0x1A`/`0x1B` gone, `0x1C` refresh, `0x1D` key (`arg` = `{key, u8 taken}`). `box` is an `lv_obj` of 466 px, its user_data (`+0x10`) the box's memory, zeroed | high (emulator) |
+| The box stays | after `0x1A` the caller deletes the box's children and hides it, and the next box gets the same object: no styles, flags or callbacks on it | high (emulator) |
+| When | the box comes with the charger and at every wake on it; a call takes its place. Closed, the screen sleeps after 5 s, by a tap as by the crown | high (emulator) |
+| Arc | without a value `lv_arc`'s indicator has the constructor's angles, 135 to 270 | high (emulator) |
 
 ## Music screen (Ember, stub header 24)
 

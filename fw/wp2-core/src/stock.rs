@@ -104,6 +104,8 @@ pub const LV_STYLE_BORDER_COLOR: u32 = 0x30;
 pub const LV_STYLE_OUTLINE_COLOR: u32 = 0x36;
 pub const LV_STYLE_ARC_COLOR: u32 = 0x52;
 pub const LV_STYLE_TEXT_COLOR: u32 = 0x55;
+pub const LV_STYLE_IMG_RECOLOR: u32 = 0x47;
+pub const LV_STYLE_IMG_RECOLOR_OPA: u32 = 0x48;
 pub const LV_STYLE_TEXT_OPA: u32 = 0x56;
 pub const LV_STYLE_TEXT_FONT: u32 = 0x57;
 pub const LV_STYLE_TEXT_ALIGN: u32 = 0x5B;
@@ -204,6 +206,8 @@ pub const POWER_DC5V: u32 = 0x101CE70F;
 pub const MOTOR_PATTERNS: u32 = 0x3802_35B0;
 pub const MOTOR_OURS: u32 = 9;
 pub const PROP_MOTOR: u32 = 0x26;
+// (_, strength 0..255, pattern index): the player itself, past the user's level; pattern 0xFFF stops
+pub const MOTOR_PLAY: u32 = 0x100F_B331;
 pub const MOTOR_STOP: u32 = 0xFFF;
 // per-id screen wake lock (stock views lock their own view id). The last unlock restarts the auto-sleep timeout
 // (sys_wake_unlock stores the time); AT SETWAKELOCK 0 also calls 0x100C1739, which blanks at once if it ran out.

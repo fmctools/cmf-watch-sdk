@@ -21,10 +21,12 @@ pub const LAUNCH_SHELL: u8 = 0x3F;
 pub const LAUNCH_PICK: u8 = 0x3E;
 // StubRam.launch: the "Hidden apps" row in the stock Settings (stub 43): the loader lists the hidden apps
 pub const LAUNCH_HIDDEN: u8 = 0x3D;
+// StubRam.launch: "Custom" in the stock's Haptic (stub 54): the loader shows its screen
+pub const LAUNCH_VIBRATION: u8 = 0x3C;
 // StubRam.launch (stub 43): LAUNCH_STOCK + i stands for stock app i (0..24) where an app has its slot + 1; only with
 // LAUNCH_BACK | LAUNCH_SHEET, a long press on its row. Past every slot + 1, before the codes above
 pub const LAUNCH_STOCK: u8 = 0x20;
-const _: () = assert!(LAUNCH_STOCK > SLOTS_MAX && LAUNCH_STOCK + crate::hidden::ROWS <= LAUNCH_HIDDEN);
+const _: () = assert!(LAUNCH_STOCK > SLOTS_MAX && LAUNCH_STOCK + crate::hidden::ROWS <= LAUNCH_VIBRATION);
 pub const LOADER_ABI_MINOR: u16 = 3;
 // the stub's own release, bumped with every stub change that goes out by OTA. A host reads it with INFO for
 // STUB_SLOT (docs/abi-1.4.md, "Stub version"): the watch reports 1.0.0.73 whatever app.bin it runs, so this is the
@@ -107,7 +109,23 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 47 = Ember: our player in place of the stock music screen (music.rs, header version 24; 0x11 on the Watch 3 Pro)
 // 48 = Cinder and Ember: installed apps hide from the app list as the stock ones do (hidden.rs); the loader offers it
 //      from STUB_HIDE_APPS on. Ember: the stock Phone Call is back, on the Watch Pro 2 Exercise and its records too
-pub const STUB_VERSION: u32 = 48;
+// 49 = Ember: the activity rings in the Apple Watch's colors (accent.rs, RINGS in src/wp2apps/firmware.py); no new hook
+// 50 = Ember on the Watch Pro 2: the Watch 3 Pro's Activity rings in place of the stock screen (activity.rs, header
+//      version 25)
+// 51 = Ember on the Watch Pro 2: the icons of the app list and Settings after figOS's (fw/icons, accent.rs); no new hook
+// 52 = Ember, both watches: the clock of the quick settings follows the watch's 12-hour setting (shade.rs); no new hook
+// 53 = Ember, both watches: the battery icon of the quick settings follows the charge (shade.rs); no new hook
+// 54 = Watch Pro 2: "Custom" in the stock's Haptic (vibration.rs, StubRam.vibration, header version 26). Ember on
+//      it: the charging screen by @krtkygpta (charge.rs). Ember, both watches: a color picked in the face editor puts
+//      the accent back to the face's (accent.rs; header version 0x12 on the Watch 3 Pro)
+// 55 = Cinder, Ember: the slides and zooms run on springs, a slide goes on at the finger's speed (wp2_core::fx); no new
+//      hook
+// 56 = Ember, both watches: a color chosen in the Accent app is drawn as it is, only the face's is soft (accent.rs); no
+//      new hook
+// 57 = Cinder, Ember: a screen under the finger is cut to its circle band by band, right before the panel reads it (fx.rs
+//      wp2_de), and follows evenly; the stock's sheets and pages go on from the finger's speed on a spring (swipe.rs, header
+//      version 27)
+pub const STUB_VERSION: u32 = 57;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -132,6 +150,8 @@ pub const WASM_SLOT: u8 = 0xFB;
 pub const VOLUME_SLOT: u8 = 0xFA;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
+/// StubRam.magic, "S2PW"
+pub const STUB_MAGIC: u32 = 0x5750_3253;
 /// The Watch Pro 2's last words of it, past StubRam (up to 0xE00) and msg.rs's buffer: the subscription to the battery's
 /// power state, the stack's struct _bt_gatt_ccc (bat.rs; zeroed at boot)
 pub const BAS_CCC_SIZE: u32 = 0x38;
@@ -206,6 +226,13 @@ pub const DOUBLE_PATH: &[u8] = b"/NAND:/wp2apps/dbl.cfg\0";
 // stub 36: DOUBLE_ACTION + i in place of the slot: what the double press does itself (key.rs), by its shown name
 pub const DOUBLE_ACTION: u8 = 0x80;
 pub const DOUBLE_ACTIONS: [&[u8]; 4] = [b"Flashlight", b"Play / Pause", b"Do not disturb", b"Find my phone"];
+
+// stub 50: the settings of Ember's Activity, one byte of the bits below, no file = 0: the rings in the Apple Watch's
+// colors. Written by their screen (fw/wp2-stub/src/activity_menu.rs), read with the accent (accent.rs `load`)
+pub const ACTIVITY_ARCS: u32 = 1;
+pub const ACTIVITY_ACCENT: u32 = 2;
+pub const ACTIVITY_SETTINGS: u32 = ACTIVITY_ARCS | ACTIVITY_ACCENT;
+pub const ACTIVITY_PATH: &[u8] = b"/NAND:/wp2apps/rings.cfg\0";
 
 // The one character that names a slot's files: 0..9, A..F for 0..15 (as before stub 26), G..K, N..P for 16..23 (L is
 // the loader, M the old emoji pack); `_` for anything else, which no stub installs (`proto::parse`).
@@ -340,14 +367,18 @@ pub struct StubRam {
     // stub 19: Cinder's open animation (fw/wp2-stub/src/open.rs): its lv_timer, when the phase started (ms), the
     // phase, `ready` = the loader's app drew its first frame (the loader sets it), the new view, the old one under it
     // (`under.view`) and the opens it finished (e2e)
-    pub open_timer: u32,
-    pub open_at: u32,
+    // since stub 50, in the unused lv_timer's place: Ember's Activity (fw/wp2-stub/src/activity.rs), its LVGL root while
+    // view 0x79 is laid out, and in its low bits the settings (ACTIVITY_*); then the root of their screen (activity_menu.rs)
+    pub activity: u32,
+    pub activity_menu: u32,
     pub open_state: u8,
     pub open_ready: u8,
     pub open_new: u16,
-    pub open_under: crate::underlay::Under,
+    // since stub 54, in open_under's place (stub 19): "Custom" of Haptic, read at boot (fw/wp2-stub/src/vibration.rs),
+    // written by the loader's screen
+    pub vibration: crate::vibration::Vibration,
     pub opens: u32,
-    // e2e: the slide's length in ms instead of open.rs SLIDE_MS (0), to catch frames in the middle of it
+    // e2e: how long a slide may take, ms, instead of fx.rs MAX_MS (0), to catch frames in the middle of it
     pub open_ms: u16,
     // 1 while the screen sleeps into the always-on display figOS (its stub's AOD hook) or the face app (stub 27, the
     // face presenter at SUSPEND, view.rs wp2_aod) draws; the late-resume hook wfproc.rs wp2_wake clears it
@@ -491,6 +522,8 @@ mod tests {
         // stub 19, read by tests/test_cinder_open_e2e.py; open_ready is written by the loader
         assert_eq!(offset_of!(StubRam, open_state), 0xC14);
         assert_eq!(offset_of!(StubRam, open_ready), 0xC15);
+        // stub 54, read by tests/test_vibration_e2e.py
+        assert_eq!(offset_of!(StubRam, vibration), 0xC18);
         assert_eq!(offset_of!(StubRam, opens), 0xC20);
         assert_eq!(offset_of!(StubRam, open_ms), 0xC24);
         // stub 28, read by tests/test_alarm_e2e.py

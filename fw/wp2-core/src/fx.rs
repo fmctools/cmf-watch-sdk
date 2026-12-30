@@ -4,16 +4,15 @@
 //!
 //! Two sides: `a` lies underneath, moves a quarter of the width and is darker the more `b` covers it; `b` is on top at
 //! `x`, cut to its circle. A side is a live view or a copy of the panel. The button's way between the face and the app
-//! list has no sides: the old screen shrinks into the dark and the new one comes out of it (`zoom`). Both as on the
-//! stock Watch 3 Pro.
+//! list has no sides: the old screen shrinks into the dark and the new one comes out of it (`zoom`). Both look as on the
+//! stock Watch 3 Pro; they move on springs with the numbers of Wear OS (its MotionScheme), as figOS does.
 
 pub const W: i32 = 466;
-/// The slide of a whole width, ms.
-pub const SLIDE_MS: u32 = 300;
-/// ... and at least this for what is left of one.
-pub const SLIDE_MIN_MS: u32 = 120;
-/// The face to the app list by the button, and back, ms.
-pub const ZOOM_MS: u32 = 240;
+/// Every slide and zoom is over by then, ms.
+pub const MAX_MS: u32 = 400;
+/// The face to the app list by the button, and back, ms; the old screen's part of it.
+pub const ZOOM_MS: u32 = 340;
+const TURN_MS: i32 = 96;
 /// Copies kept for the way back: the screens under the top one.
 pub const KEEP: usize = 3;
 
@@ -56,15 +55,6 @@ pub struct Side {
     pub made: u16,
 }
 
-/// A frame on its way to the panel: the pixels of its sides (b = 0: none) and its x.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Posted {
-    pub a: u32,
-    pub b: u32,
-    pub x: i32,
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Fx {
@@ -73,13 +63,15 @@ pub struct Fx {
     pub timer: u32,
     pub a: Side,
     pub b: Side,
-    /// when the slide's first frame was posted (ms | 1; 0 = not yet), when the phase began
+    /// when the slide's first frame was posted (ms | 1; 0 = not yet), when the phase began. Drag: `at` is the last move,
+    /// `to` where the finger is
     pub at: u32,
     pub since: u32,
     pub x: i16,
     pub from: i16,
     pub to: i16,
-    pub ms: u16,
+    /// px/s: the finger's in Drag, the one the slide starts with
+    pub speed: i16,
     /// Wait, Out: the view whose first picture ends it
     pub wait: u16,
     pub phase: u8,
@@ -87,7 +79,7 @@ pub struct Fx {
     pub painted: u8,
     /// a's copy goes to `kept` when the open ends: the view it shows
     pub keep_as: u16,
-    /// this one is a zoom: in Slide `x` is how far it is, 0..=1000
+    /// this one is a zoom: in Slide `x` is how long it runs, ms
     pub zoom: bool,
     /// the stock's box over the screen came in by a zoom, so it goes by one
     pub boxed: bool,
@@ -95,8 +87,8 @@ pub struct Fx {
     pub kept: [Side; KEEP],
     /// blocks to free once the composer is done with them
     pub junk: [u32; 3],
-    /// the frames posted last, the newest first
-    pub posts: [Posted; 3],
+    /// free (the frames posted last, up to stub 56); all behind it stays at its place
+    pub _spare: [u32; 9],
     /// the UI thread
     pub ui: u32,
     /// what the heap had free on the face when it was left: about what it leaves when it is back
@@ -122,21 +114,64 @@ pub fn api() -> Option<&'static Api> {
     (ram.version() >= 44 && ram.fx.api != 0).then(|| unsafe { &*(ram.fx.api as *const Api) })
 }
 
-/// Ease-out: fast off the mark, long to settle. `t` 0..=1000 -> 0..=1000.
-pub fn ease(t: u32) -> i32 {
-    let r = 1000 - i64::from(t.min(1000));
-    (1000 - r * r * r / 1_000_000) as i32
+/// A unit mass on a spring: stiffness (1/s²) and 2 · damping ratio · √stiffness (1/s).
+struct Spring {
+    k: i32,
+    c: i32,
 }
 
-/// Where the top side is `t` ms into a slide. The display engine takes even places only.
-pub fn at(from: i32, to: i32, t: u32, ms: u32) -> i32 {
-    (from + (to - from) * ease(t * 1000 / ms.max(1)) / 1000) & !1
+/// Wear's standard default spatial spring (500, 1.0): no overshoot, which would open a gap beside the screen.
+const SLIDE: Spring = Spring { k: 500, c: 45 };
+/// figOS's back (1500, 1.0): the way that is left once the finger is gone.
+const LET_GO: Spring = Spring { k: 1500, c: 77 };
+/// Wear's expressive fast spatial one (800, 0.7): a little past its place and back.
+const ZOOM: Spring = Spring { k: 800, c: 40 };
+
+impl Spring {
+    /// How far it still is from its place `t` ms after it was `x` away (up to 1000) at `v` a second (up to 10000).
+    /// Steps of 1 ms in 1/256: no floats and next to no stack, for displayworkq. At most MAX_MS turns of a few cycles.
+    fn after(&self, x: i32, v: i32, t: u32) -> i32 {
+        let (mut x, mut v) = (x * 256, v * 256);
+        for _ in 0..t.min(MAX_MS) {
+            v -= (self.k * x + self.c * v) / 1000;
+            x += v / 1000;
+        }
+        (x + 128) >> 8
+    }
 }
 
-/// The time a slide from `from` to `to` takes: less for less way.
-pub fn slide_ms(from: i32, to: i32) -> u32 {
-    (SLIDE_MS * (to - from).unsigned_abs() / W as u32).max(SLIDE_MIN_MS)
+/// Where the top side is `t` ms into a slide that starts at `speed` px/s, and that this is its end. The display engine
+/// takes even places only.
+pub fn slide(from: i32, to: i32, speed: i32, t: u32) -> (i32, bool) {
+    let spring = if from == 0 || from == W { SLIDE } else { LET_GO };
+    let x = (to + spring.after(from - to, speed, t)).clamp(0, W);
+    // of a screen going out the round panel shows nothing of the last few
+    let near = if to == 0 { 2 } else { 8 };
+    if t >= MAX_MS || (x - to).abs() <= near { (to, true) } else { (x & !1, false) }
 }
+
+/// The next frame's x in a drag, for a finger at `to`: two thirds of the way there. Its reports and the panel's frames
+/// both come every 18 ms but not together, so now and then a frame has none and the next one two.
+pub fn ease(x: i32, to: i32) -> i32 {
+    let left = to - x;
+    if left.abs() <= 4 { to } else { (x + left * 2 / 3) & !1 }
+}
+
+/// The stock's sheets and pages once the finger is gone (its animation's path): how far of `span` px one is `t` ms
+/// later, in 1024ths. `speed`: the finger's, px/s along the same axis.
+pub fn path(span: i32, speed: i32, t: u32) -> i32 {
+    let way = span.abs().min(1000);
+    let left = -LET_GO.after(-way, (speed * span.signum()).clamp(0, 9999), t);
+    if t >= MAX_MS || left <= 1 { 1024 } else { (way - left) * 1024 / way }
+}
+
+/// The finger's speed after `dx` px in `dt` ms. A loader's first move comes with its take of the view, in no time.
+pub fn finger(was: i32, dx: i32, dt: u32) -> i32 {
+    if dt < 5 { was } else { crate::view_swipe::speed(was, dx, dt) }
+}
+
+/// A finger that has not moved for this long rests, ms.
+pub const REST_MS: u32 = 60;
 
 /// x of the side underneath: from -W/4 to 0, even.
 pub fn under_x(x: i32) -> i32 {
@@ -161,15 +196,15 @@ pub fn darken(px: u32, n: u32) -> u32 {
         | (((px >> 5) & 0x07C0_F83F) * k + half(11, 22)) & 0xF81F_07E0
 }
 
-/// A zoom's frame at `t` (0..=1000): the new screen's turn, its scale (4096 = 1) and the 32nds of black over it. `back`:
+/// A zoom's frame at `t` ms: the new screen's turn, its scale (4096 = 1) and the 32nds of black over it. `back`:
 /// to the face, all the other way round.
 pub fn zoom(t: i32, back: bool) -> (bool, u32, u32) {
-    const TURN: i32 = 400;
-    let new = t >= TURN;
-    // how far from its place a screen is, 0..=1000
-    let off = if new { 1000 - ease(((t - TURN) * 1000 / (1000 - TURN)) as u32) } else { t * 1000 / TURN };
+    let new = t >= TURN_MS;
+    // how far from its place a screen is, 0..=1000; the new one comes at the speed the old one went, past its place
+    // (below 0) and back
+    let off = if new { ZOOM.after(1000, -1_000_000 / TURN_MS, (t - TURN_MS) as u32) } else { t * 1000 / TURN_MS };
     let by = if new != back { off } else { -off };
-    (new, (4096 + by * 1024 / 1000) as u32, (off * 32 / 1000) as u32)
+    (new, (4096 + by * 1024 / 1000) as u32, (off.max(0) * 32 / 1000) as u32)
 }
 
 /// A scaled layer's part in the frame's rectangle `[x, y, w, h]`: the pixels it shows and where, None = nothing there.
@@ -222,17 +257,73 @@ mod tests {
 
     #[test]
     fn slides() {
-        assert_eq!((at(W, 0, 0, 300), at(W, 0, 300, 300), at(W, 0, 9000, 300)), (W, 0, 0));
-        assert_eq!((at(0, W, 0, 300), at(0, W, 300, 300)), (0, W));
+        let end = |from, to, v| (0..=MAX_MS).find(|&t| slide(from, to, v, t).1).unwrap();
+        assert_eq!((slide(W, 0, 0, 0), slide(0, W, 0, 0)), ((W, false), (0, false)));
+        assert_eq!((slide(W, 0, 0, 9000), slide(0, W, 0, u32::MAX)), ((0, true), (W, true)));
         // even places, always on
         let mut last = W;
-        for t in 0..=300 {
-            let x = at(W, 0, t, 300);
+        for t in 0..=MAX_MS {
+            let (x, _) = slide(W, 0, 0, t);
             assert!(x % 2 == 0 && x <= last);
             last = x;
         }
-        assert_eq!((slide_ms(0, W), slide_ms(W, 0), slide_ms(440, W)), (300, 300, SLIDE_MIN_MS));
-        assert_eq!(at(0, W, 5, 0), W);
+        // about what the fixed curve took (300), less with the finger's speed
+        assert!((300..360).contains(&end(W, 0, 0)) && (240..300).contains(&end(0, W, 0)));
+        assert!(end(200, W, 0) < 170 && end(200, W, 3000) < 140 && end(100, 0, 0) < 170);
+        // goes on as the finger went, and never off the panel's left
+        assert!((210..=214).contains(&slide(200, W, 2000, 5).0));
+        assert!(slide(100, 0, 800, 10).0 > slide(100, 0, 0, 10).0 && end(100, 0, 800) < MAX_MS);
+        assert!((0..=MAX_MS).all(|t| (0..=W).contains(&slide(150, 0, -9999, t).0)));
+    }
+
+    /// The steps against the spring itself, as figOS solves it.
+    #[test]
+    fn springs_match_the_closed_form() {
+        for (s, x0, v0) in [(SLIDE, 466.0, 0.0), (LET_GO, -266.0, 3000.0), (ZOOM, 1000.0, 0.0), (ZOOM, 1000.0, -10416.0)] {
+            let (w, r) = (f64::from(s.k).sqrt(), f64::from(s.c) / 2.0);
+            for t in 0..=MAX_MS {
+                let at = f64::from(t) / 1000.0;
+                let want = if w - r < 1.0 {
+                    (x0 + (v0 + w * x0) * at) * (-w * at).exp()
+                } else {
+                    let wd = (w * w - r * r).sqrt();
+                    (-r * at).exp() * (x0 * (wd * at).cos() + (v0 + r * x0) / wd * (wd * at).sin())
+                };
+                let got = f64::from(s.after(x0 as i32, v0 as i32, t));
+                assert!((got - want).abs() <= x0.abs() / 100.0 + 1.0, "{t} ms: {got} {want}");
+            }
+        }
+    }
+
+    #[test]
+    fn paths() {
+        let end = |span, v| (0..=MAX_MS).find(|&t| path(span, v, t) == 1024).unwrap();
+        for (span, v) in [(466, 0), (-466, -2000), (300, 9999), (-40, 500), (3, 0)] {
+            assert!((0..MAX_MS).all(|t| path(span, v, t) <= path(span, v, t + 1)), "never back");
+            assert!(end(span, v) < MAX_MS);
+        }
+        // goes on from the finger's speed (some 8 px in 5 ms on top of the spring's own), the other way it starts from rest
+        assert!((7..=10).contains(&((path(400, 2000, 5) - path(400, 0, 5)) * 400 / 1024)));
+        assert_eq!((path(-400, 2000, 10), path(0, 0, 0)), (path(-400, 0, 10), 1024));
+    }
+
+    #[test]
+    fn eases() {
+        // a report that misses its frame: 6 and 28 px in place of 0 and 40
+        let (mut x, mut steps) = (0, vec![]);
+        for to in [20, 40, 60, 80, 80, 120, 140, 160, 160, 160, 160] {
+            let next = ease(x, to);
+            steps.push(next - x);
+            x = next;
+        }
+        assert_eq!(x, 160);
+        assert!(steps[1..7].iter().all(|s| (6..=28).contains(s)), "{steps:?}");
+    }
+
+    #[test]
+    fn follows_the_finger() {
+        assert_eq!(finger(700, 16, 0), 700, "the take is no move");
+        assert!((0..8).fold(0, |v, _| finger(v, 36, 18)) > 1900);
     }
 
     #[test]
@@ -261,12 +352,18 @@ mod tests {
     #[test]
     fn zooms() {
         for back in [false, true] {
-            assert_eq!((zoom(0, back), zoom(1000, back)), ((false, 4096, 0), (true, 4096, 0)));
+            assert_eq!(zoom(0, back), (false, 4096, 0));
+            let (new, scale, dark) = zoom(ZOOM_MS as i32, back);
+            assert!(new && dark == 0 && scale.abs_diff(4096) <= 9, "at rest within 1 px: {scale}");
             // black at the turn, so the change is not seen
-            assert!(zoom(399, back).2 >= 31 && zoom(400, back).2 == 32);
+            assert!(zoom(TURN_MS - 1, back).2 >= 31 && zoom(TURN_MS, back).2 == 32);
         }
-        assert!(zoom(390, false).1 < 3200 && zoom(410, false).1 > 5000);
-        assert!(zoom(390, true).1 > 5000 && zoom(410, true).1 < 3200);
+        assert!(zoom(TURN_MS - 2, false).1 < 3200 && zoom(TURN_MS, false).1 > 5000);
+        assert!(zoom(TURN_MS - 2, true).1 > 5000 && zoom(TURN_MS, true).1 < 3200);
+        // past its place by a few px, then back
+        let low = (TURN_MS..ZOOM_MS as i32).map(|t| zoom(t, false).1).min().unwrap();
+        let high = (TURN_MS..ZOOM_MS as i32).map(|t| zoom(t, true).1).max().unwrap();
+        assert!((3996..4060).contains(&low) && (4132..4196).contains(&high), "{low} {high}");
     }
 
     #[test]

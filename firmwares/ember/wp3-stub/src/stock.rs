@@ -36,6 +36,15 @@ pub fn read_file(path: &[u8], out: &mut [u8]) -> usize {
     n
 }
 
+/// Creates the file or writes over its start.
+pub fn write_file(path: &[u8], data: &[u8]) {
+    let mut f: port::File = [0; 0x2C];
+    if port::open(&M, &mut f, path, port::WRITE | port::CREATE) >= 0 {
+        port::write(&M, &mut f, data);
+        port::close(&M, &mut f);
+    }
+}
+
 // quick settings
 pub const OPEN_VIEW: u32 = M.view_open;
 pub const VIEW_LAYOUT: u32 = M.view_layout;
@@ -44,6 +53,7 @@ pub const UX2SYS_SET_LEN: u32 = M.ux2sys_set_len;
 pub const ASK_ECO: u32 = 10; // 0x101CFFB0
 pub const LOCAL_TIME: u32 = 0x100B_3DE1; // seconds, minutes, hours: u8 each
 pub const PROP_CONNECTED: u32 = M.prop_phone_link;
+pub const PROP_12H: u32 = 0x82; // 1 = a 12-hour clock (docs/hour-format.md)
 pub const PROP_DND: u32 = 0x09;
 pub const PROP_ECO: u32 = 0x68;
 pub const PROP_AOD: u32 = 0x74; // 0 off, 1 its hours, 2 while worn
@@ -213,6 +223,7 @@ pub const VIEW_FLAGS: u32 = 0x14;
 pub const VIEW_ID: u32 = 0xC;
 
 // the accent
+pub const SHOW_FACE_COLOR: usize = 0x101C_F0ED; // the face editor's (view, dots, index)
 pub const STYLE_SET_PROP: usize = 0x1014_8E05; // lv_style_set_prop_internal(style, prop, value)
 pub const CHART_ADD_SERIES: usize = 0x1014_4749; // lv_chart_add_series(chart, color, axis)
 pub const CACHE_CLEAN: usize = 0x101D_C6DD; // (address, size)
@@ -224,5 +235,11 @@ pub const PICTURES: usize = 0x3805_CC94;
 /// the switch that is on (two copies), by its place in bt_watch.res from 1: white, its knob black. The ticked circle
 /// (933) has the stock accent.
 pub const ON: [u32; 2] = [626, 995];
+/// the icons of the activity rings (views 0x78, 0x79; card 0x112: icons, dots), the same way: calories, exercise, stand
+pub const RING_ICONS: [u32; 9] = [818, 819, 820, 836, 837, 838, 839, 840, 841];
+/// the icons of the app list and Settings stay the stock's here (one byte a pixel, and 160 px ones in the Grid)
+pub const APPS: usize = 0;
+pub const GLYPH: u16 = 0xF79E;
+pub const ICONS: [u32; 0] = [];
 pub const FACE_COLORS: usize = 7;
 pub const SOFT_FACES: [u16; FACE_COLORS] = accent::FACE_SOFT_WP3;

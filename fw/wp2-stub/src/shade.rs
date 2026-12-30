@@ -36,7 +36,7 @@ pub const PRESSED: u32 = 0x20;
 const CLICKED: u32 = 7;
 const CLICKABLE: u32 = 1 << 1;
 const SCROLLABLE: u32 = 1 << 4;
-const TOP_LEFT: u32 = 1;
+pub const TOP_LEFT: u32 = 1;
 pub const TOP_MID: u32 = 2;
 pub const CENTER: u32 = 9;
 pub const LEFT_MID: u32 = 7;
@@ -155,7 +155,7 @@ pub extern "C" fn set_width(o: Obj, v: i32) {
     style(o, LV_STYLE_WIDTH, v as u32, 0)
 }
 
-extern "C" fn set_text_opa(o: Obj, v: i32) {
+pub extern "C" fn set_text_opa(o: Obj, v: i32) {
     style(o, LV_STYLE_TEXT_OPA, v as u32, 0)
 }
 
@@ -189,7 +189,7 @@ pub fn moving(o: Obj) {
     style(o, LV_STYLE_TRANSITION, &PRESS as *const Transition as u32, PRESSED);
 }
 
-fn prop(id: u32) -> u32 {
+pub fn prop(id: u32) -> u32 {
     let mut out = [0u32; 4]; // the ones read here are 4 bytes at most
     stock!(UX2SYS_GET, fn(u32, *mut u32) -> i32)(id, out.as_mut_ptr());
     out[0]
@@ -238,7 +238,7 @@ fn layout(scr: Obj) -> Obj {
 
     let pill = boxed(root, 140, 48, 24, SURFACE_LOW);
     align(pill, TOP_MID, 0, 62);
-    let icon = label(pill, &ICONS36, "\u{E100}\0".as_bytes());
+    let icon = label(pill, &ICONS36, "\u{E107}\0".as_bytes());
     align(icon, LEFT_MID, 14, 0);
     let percent = label(pill, &TEXT28, b"100%\0");
     align(percent, LEFT_MID, 54, 0);
@@ -277,7 +277,7 @@ fn layout(scr: Obj) -> Obj {
     root
 }
 
-fn digits(v: u8) -> [u8; 2] {
+pub fn digits(v: u8) -> [u8; 2] {
     [b'0' + v / 10 % 10, b'0' + v % 10]
 }
 
@@ -286,8 +286,11 @@ fn refresh(root: Obj) {
     states(root);
     let mut t = [0u8; 16];
     stock!(LOCAL_TIME, fn(*mut u8))(t.as_mut_ptr());
-    let (h, m) = (digits(t[2]), digits(t[1]));
-    set_text(child(root, TIME), &[h[0], h[1], b':', m[0], m[1], 0]);
+    // the watch's 12-hour setting: 6:05, as the loader's status bar
+    let twelve = prop(PROP_12H) == 1;
+    let hour = if twelve { (t[2] + 11) % 12 + 1 } else { t[2] };
+    let (h, m) = (digits(hour), digits(t[1]));
+    set_text(child(root, TIME), &[h[0], h[1], b':', m[0], m[1], 0][(twelve && hour < 10) as usize..]);
     set_text(child(root, LINE), if prop(PROP_CONNECTED) & 0xFF != 0 { b"Phone connected\0" } else { b"Phone not connected\0" });
 }
 
@@ -317,7 +320,9 @@ fn states(root: Obj) {
     let (percent, charging) = ((battery as u8).min(100), battery >> 8 & 0xFF != 0);
     let pill = child(root, BATTERY);
     set_state(pill, CHECKED, prop(PROP_ECO) != 0);
-    set_text(child(pill, 0), if charging { "\u{E101}\0" } else { "\u{E100}\0" }.as_bytes());
+    // U+E100 + n of ICONS36 (scripts/font-bake SMALL_ICONS): 1..=6 bars, 7 full, 8 charging, 9 critical
+    let n = if charging { 8 } else if percent <= 10 { 9 } else { ((percent as u32 * 7 + 50) / 100) as u8 };
+    set_text(child(pill, 0), &[0xEE, 0x84, 0x80 + n, 0]);
     let d = digits(percent);
     let text = [b'1', d[0], d[1], b'%', 0];
     set_text(child(pill, 1), &text[if percent == 100 { 0 } else if percent > 9 { 1 } else { 2 }..]);

@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{accent, applist, card, font, frame, fx, music, music_widget, scrollbar, settings, shade, swipe, view, StubHeader};
+use wp2_stub::{accent, activity, activity_menu, applist, card, charge, font, frame, fx, music, music_widget, scrollbar, settings, shade, swipe, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 0 Exercise, 1 Exercise Records, 2 Heart Rate, 3 Blood Oxygen, 4 Active Score, 5 Activity, 6 Sleep, 7 Stress,
@@ -14,10 +14,11 @@ static HEADER: StubHeader = StubHeader {
     applist_layout: layout,
     applist_grid_layout: grid,
     // "Hidden apps" in the stock Settings: the apps a long press in the list hid (wp2_core::hidden)
-    settings_layout: Some(settings::wp2_settings_layout_hidden),
+    // and "Activity", how our Activity looks
+    settings_layout: Some(settings::wp2_settings_layout_activity),
     // the cards drop the widgets and views of the deleted stock apps (firmware.toml drop_views, keep_widgets)
     cards_read: Some(card::wp2_cards_read),
-    gone_view: Some(view::wp2_gone_view),
+    gone_view: Some(activity_menu::wp2_gone_view),
     // a right drag from the left edge moves the stock view with the finger (docs/recon.md "Cinder: interactive back
     // swipe")
     gesture: Some(&swipe::GESTURE),
@@ -34,6 +35,7 @@ static HEADER: StubHeader = StubHeader {
     font_open: Some(font::wp2_font_open),
     // the stock's orange is the user's accent (docs/accent-color.md)
     accent: Some(&accent::HOOKS),
+    face_color: Some(accent::wp2_face_color),
     // figOS's scroll bar in every list
     scroll_bar: Some(&scrollbar::HOOKS),
     // figOS's dashes around a slot in the watch face editor
@@ -41,6 +43,11 @@ static HEADER: StubHeader = StubHeader {
     // and its player in place of the stock music screen and widget
     music: Some(music::wp2_music),
     music_widget: Some(&music_widget::WIDGET),
+    // the Watch 3 Pro's Activity rings
+    activity: Some(activity::wp2_activity),
+    ring_widget: Some(activity::wp2_ring_widget),
+    // the charging screen by @krtkygpta
+    charge: Some(charge::wp2_charge),
     ..wp2_stub::HEADER
 };
 

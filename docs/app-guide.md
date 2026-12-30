@@ -1,7 +1,7 @@
 # Writing apps for the watch
 
-How to build an app for the cmf-watch-sdk loader (ABI 1 / 1.1 / 1.2) on the CMF Watch Pro 2, JX402 `1.0.0.73`. Read this
-before anything else. You should not need `docs/recon*.md`, the plans or agent reports to write an app; file paths
+How to build an app for the cmf-watch-sdk loader (ABI 1 / 1.1 / 1.2 / 1.3, host channel 1.4) on the CMF Watch Pro 2, JX402 `1.0.0.73`. Read this
+before anything else. You should not need `docs/recon*.md` or agent reports to write an app; file paths
 below point at the code that backs each fact.
 
 An app is a `no_std` Rust binary linked at address 0, packed into a `.wp2app` and installed over BLE into one of 8
@@ -696,7 +696,7 @@ uv run --locked wp2apps listen --count 5 --address <UUID>   # first line: runnin
 
 ### A complete pair: app and daemon
 
-`line` shows a line of text that the Mac sends once a second. App (`sdk/examples/line/src/main.rs`, `test = false`,
+`line` shows a line of text that the Mac sends once a second. App (create it as `sdk/examples/line/src/main.rs`, it is not in the repository; `test = false`,
 no icon), built and run in the emulator with the daemon below:
 
 ```rust

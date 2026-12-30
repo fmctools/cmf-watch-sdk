@@ -182,6 +182,10 @@ class LoaderDraft(unittest.TestCase):
         self.assertEqual(sent[0][0], "POST")
         self.assertEqual(sent[0][2]["kind"], "loader")
 
+    def test_tested_is_emulator_unless_the_run_says_hardware(self):
+        self.assertEqual(self.draft(env={"FMC_TESTED": ""})[0][0][2]["tested"], "emulator")
+        self.assertEqual(self.draft(env={"FMC_TESTED": "hardware"})[0][0][2]["tested"], "hardware")
+
     def test_the_draft_of_the_same_record_is_replaced(self):
         other = {"id": "other", "name": "Someone's App Loader (draft 1111111)"}
         mine = {"id": "mine", "name": "App Loader (draft 0000000)"}
@@ -202,7 +206,8 @@ class LoaderDraft(unittest.TestCase):
 class CustomFirmwareDraft(unittest.TestCase):
     def test_version_counts_on_from_the_draft(self):
         live = {"id": "live", "image": "", "name": "figOS", "summary": "", "description": "d", "device": "watch_pro_2",
-                "author": "a", "kind": "custom", "base": "", "stub": 0, "version": "1.0.0.73-figos.0", "changelog": []}
+                "author": "a", "kind": "custom", "base": "", "stub": 0, "version": "1.0.0.73-figos.0",
+                "changelog": [{"version": "1.0.0.73-figos.0", "notes": "live", "stub": 0}]}
         old = {"id": "mine", "kind": "custom", "name": "figOS (draft 0000000)", "version": "1.0.0.73-figos.1", "description": "d",
                "changelog": [{"version": "1.0.0.73-figos.1", "notes": "first", "stub": 19}]}
         sent = []
@@ -223,7 +228,7 @@ class CustomFirmwareDraft(unittest.TestCase):
             fmc.draft("firmware", str(path), "figos")
         self.assertEqual(sent[0]["version"], "1.0.0.73-figos.2")
         self.assertEqual([e["version"] for e in json.loads(sent[0]["changelog"])],
-                         ["1.0.0.73-figos.2", "1.0.0.73-figos.1"])
+                         ["1.0.0.73-figos.2", "1.0.0.73-figos.0"], "the replaced draft was never released")
 
     def ember_draft(self, draft_stub):
         live = {"id": "live", "image": "", "name": "Ember", "summary": "", "description": "old text", "device": "watch_3_pro",

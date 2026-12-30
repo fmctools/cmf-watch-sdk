@@ -3,8 +3,11 @@
 ## Mission
 
 Make the CMF Watch Pro 2 run separately installable apps: a minimal stub in the stock
-`app.bin`, a loader on NAND, a Rust SDK and apps installed over BLE. The first app is a
-vibration lab. See `docs/specs/` for the design and `docs/plans/` for the current plan.
+`app.bin`, a loader on NAND, a Rust SDK and apps installed over BLE. Firmwares here: FMC and Ember
+(Watch Pro 2 and Watch 3 Pro) and Cinder (Watch Pro 2); see `firmwares/` and `docs/firmwares.md`.
+
+figOS is a firmware of its own, built and released by the fmctools/figOS fork (`boards/wp2/`), not here. This repo
+holds its stub side (the `figos` feature), `wp2apps` and figOS app packaging (`docs/figos-apps.md`).
 
 Building an app → read `docs/app-guide.md` first; images → `docs/bitmap-assets.md` (baked `bitmaps/*.png`,
 `Api::pixels`, LVGL `IMAGE_SRC`, phone streaming, limits) and `docs/emulator-windows.md` for the Windows
@@ -22,7 +25,7 @@ unless the owner asks.
 
 1. No writes to a physical watch without explicit approval from the owner. Read-only BLE
    (`scan`, `info`, known read-only AT queries) is fine. Everything is proven in the emulator first.
-2. No firmware binaries, vendor resources, built apps or personal data in commits. Personal data:
+2. No firmware binaries, built apps or personal data in commits. Personal data:
    MAC address, serial number, pairing secret, authkey, session key, GPS tracks, notification
    contents. Placeholder MAC: `AA:BB:CC:DD:EE:FF`.
 3. The stock OTA sequence is preserved (INIT2 to the OTA characteristic, mandatory end ack).
@@ -33,10 +36,12 @@ unless the owner asks.
 ## Layout
 
 ```text
-docs/specs/   design documents
-docs/plans/   implementation plans
-docs/recon.md stock app.bin findings for the loader (from plan 1, task 1)
-docs/firmwares.md how firmwares are laid out, built and added
+docs/app-guide.md writing apps (start here); docs/abi-1.1..1.4.md the Api/host-channel contracts
+docs/specs/   design documents (LVGL apps, widget templates, Cinder)
+docs/recon*.md stock app.bin findings (addresses, LVGL, Cinder stage 3)
+docs/firmwares.md how firmwares are laid out, built and added; docs/ota.md the OTA image
+docs/figos-apps.md figOS (WASM) apps in a WP2A package
+docs/app-order.md, docs/app-icons.md, docs/widget-push.md phone-facing contracts: menu order, icons, widget PUSH
 docs/stub-hooks.md recipe for a new stub hook (patch site, header field, patcher, test)
 docs/storage-inspection.md read-only storage/app-catalog service (Storage::open probes for it)
 docs/ui-style.md how every screen looks and is built: native components, the Storage look

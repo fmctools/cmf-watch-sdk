@@ -8,12 +8,15 @@ pub mod applist;
 pub mod bat;
 pub mod ble;
 pub mod card;
+pub mod charge;
 pub mod dots;
 pub mod emoji;
 pub mod font;
 pub mod frame;
 pub mod key;
 pub mod msg;
+pub mod activity;
+pub mod activity_menu;
 pub mod music;
 pub mod music_widget;
 pub mod notes;
@@ -26,6 +29,7 @@ pub mod shade;
 pub mod stock;
 pub mod swipe;
 pub mod update;
+pub mod vibration;
 pub mod view;
 pub mod wfguard;
 pub mod wfimg;
@@ -75,7 +79,8 @@ pub struct StubHeader {
     pub cards_read: Option<extern "C" fn(u32, *mut u8, u32) -> i32>,
     /// version 7: the proc `wp2apps firmware` gives the views it drops (view.rs); None = drop none
     pub gone_view: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
-    /// version 8: the gesture callbacks the stock registers instead of its own table 0x101FD85C (swipe.rs); None keeps
+    /// version 8: the gesture callbacks the stock registers instead of its own table 0x101FD85C (swipe.rs), since 27 with
+    /// the path of its animation; None keeps
     /// the stock's
     pub gesture: Option<&'static swipe::Gesture>,
     /// version 9: replaces the view stack push's `bl` of the jump (0x101893EC, fx.rs; it needs `post` too); None keeps
@@ -143,6 +148,22 @@ pub struct StubHeader {
     pub music: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
     /// and the wgt_reg entry in place of the stock music widget's (music_widget.rs)
     pub music_widget: Option<&'static music_widget::Widget>,
+    /// version 25: the proc of the Activity view (0x79), our rings (activity.rs); None keeps the stock's
+    pub activity: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
+    /// and the create of the grey activity widgets, whose icons take the rings' colors (activity.rs)
+    pub ring_widget: Option<extern "C" fn(*mut card::Ctx) -> i32>,
+    /// version 26: replaces the `bl` that switches the motor on (0x100FB398, vibration.rs); None keeps the stock's
+    pub motor: Option<extern "C" fn(u32, u32, u32, u32, u32) -> i32>,
+    /// ... and "Custom" in the stock's Haptic, where the firmware has "Weak": the roller's rows, its row at the start, a
+    /// turn, the check button
+    pub haptic_rows: Option<&'static [u8; 21]>,
+    pub haptic_get: Option<extern "C" fn() -> u32>,
+    pub haptic_preview: Option<extern "C" fn(u32)>,
+    pub haptic_pick: Option<extern "C" fn(u32)>,
+    /// the proc of the charger's box (0x106) in the stock's table of them (charge.rs); None keeps the stock's screen
+    pub charge: Option<extern "C" fn(u32, u32, *mut c_void, *mut u8) -> i32>,
+    /// a step to another color in the face editor (0x101B3CB8, accent.rs); None keeps the stock's
+    pub face_color: Option<extern "C" fn(*mut u8, *mut u8, u32)>,
 }
 
 /// Where link.ld puts `.header`.
@@ -158,7 +179,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 24,
+    version: 27,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -214,6 +235,15 @@ pub const HEADER: StubHeader = StubHeader {
     bat_report: Some(bat::wp2_bat_report),
     music: None,
     music_widget: None,
+    activity: None,
+    ring_widget: None,
+    motor: Some(vibration::wp2_motor),
+    haptic_rows: Some(&vibration::FORMAT),
+    haptic_get: Some(vibration::wp2_haptic_get),
+    haptic_preview: Some(vibration::wp2_haptic_preview),
+    haptic_pick: Some(vibration::wp2_haptic_pick),
+    charge: None,
+    face_color: None,
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.
@@ -233,7 +263,7 @@ extern "C" fn wp2_boot_c() {
     let ram = stub_ram();
     unsafe { core::ptr::write_bytes(ram as *mut StubRam, 0, 1) };
     unsafe { core::ptr::write_bytes(wp2_core::layout::BAS_CCC as *mut u8, 0, wp2_core::layout::BAS_CCC_SIZE as usize) };
-    ram.magic = 0x5750_3253;
+    ram.magic = wp2_core::layout::STUB_MAGIC;
     ram.running_slot = 0xFF;
     ram.face_app = wp2_core::layout::NO_FACE;
     ram.api = 1;

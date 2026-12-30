@@ -49,6 +49,8 @@ mod svc;
 mod swipe;
 #[cfg(target_os = "none")]
 mod ui;
+#[cfg(all(target_os = "none", not(feature = "wp3")))]
+mod vibration;
 #[cfg(target_os = "none")]
 mod status;
 
@@ -106,6 +108,9 @@ mod view {
         // opened from the "Hidden apps" row of the stock Settings (LAUNCH_HIDDEN, stub 43): the rows are the hidden
         // apps, a tap shows one again, a long press opens its sheet
         hidden: bool,
+        // opened from "Custom" in the stock's Haptic (LAUNCH_VIBRATION, stub 54): vibration.rs is the
+        // screen, there is no list
+        vibration: bool,
         // the face app is in its always-on display (AOD sent with delta 1)
         ambient: bool,
     }
@@ -138,6 +143,7 @@ mod view {
         ready_told: false,
         pick: false,
         hidden: false,
+        vibration: false,
         ambient: false,
     };
 
@@ -172,8 +178,14 @@ mod view {
                 let launch = crate::plat::stub_ram().launch;
                 m.pick = launch == wp2_core::layout::LAUNCH_PICK;
                 m.hidden = !cfg!(feature = "wp3") && launch == wp2_core::layout::LAUNCH_HIDDEN;
-                m.entries = entries(launch);
-                menu::lv::build(scr, &m.entries, row_cb, long_cb, m.pick.then(double_slot), m.hidden);
+                m.vibration = !cfg!(feature = "wp3") && launch == wp2_core::layout::LAUNCH_VIBRATION;
+                if m.vibration {
+                    #[cfg(not(feature = "wp3"))]
+                    crate::vibration::build(scr);
+                } else {
+                    m.entries = entries(launch);
+                    menu::lv::build(scr, &m.entries, row_cb, long_cb, m.pick.then(double_slot), m.hidden);
+                }
                 m.page = crate::plat::view::page_slot(view_id);
                 app::ON_PAGE.store(m.page.is_some(), Ordering::Release);
                 match m.page {
@@ -238,6 +250,8 @@ mod view {
                 crate::display::set_ambient(false);
                 hold_face(false);
                 menu::lv::delete();
+                #[cfg(not(feature = "wp3"))]
+                crate::vibration::delete();
                 ui::delete();
                 0
             }
@@ -298,6 +312,12 @@ mod view {
             return;
         }
         let m = st();
+        // back from a value's roller to the rows; from the rows the key pops the view, as the stock does
+        #[cfg(not(feature = "wp3"))]
+        if m.vibration && code & 0xFFFF == KEY_BACK && crate::vibration::back() {
+            unsafe { *(data as *mut u8).add(4) = 1 };
+            return;
+        }
         // on a page the keys stay with the stock, as on any card: the app has no "back"
         if !app::running() || m.page.is_some() {
             return;
@@ -340,6 +360,10 @@ mod view {
         // figOS has its own swipe right (back, notifications): ours took the finger and sent it the back key, home
         if m.page.is_some() || m.asleep || ui::shell() {
             return none;
+        }
+        #[cfg(not(feature = "wp3"))]
+        if m.vibration {
+            return crate::vibration::frame();
         }
         if !app::running() {
             return if menu::lv::confirm_open() { none } else { menu::lv::container() };
