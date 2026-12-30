@@ -87,3 +87,5 @@ drop_views = [
 keep_widgets = [0, 1, 2, 3, 4, 11, 12, 13, 16, 17, 20]
 # res_e: the same fonts, in place of 19 stretching videos (47 MB, read only by the deleted Exercise and AI Coach)
 fonts = "fw/fonts"
+# the App Loader in app.bin, as FMC's: the stub installs it at boot
+loader = "target/loader-wp3.wp2app"

@@ -125,7 +125,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 57 = Cinder, Ember: a screen under the finger is cut to its circle band by band, right before the panel reads it (fx.rs
 //      wp2_de), and follows evenly; the stock's sheets and pages go on from the finger's speed on a spring (swipe.rs, header
 //      version 27)
-pub const STUB_VERSION: u32 = 57;
+// 58 = every firmware brings its App Loader: FMC on both watches and Ember on the Watch 3 Pro have it at the end of
+//      app.bin and put it over an older one at boot (bundled.rs); no new hook. A host reads "the firmware has its own
+//      loader" from this number on
+pub const STUB_VERSION: u32 = 58;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

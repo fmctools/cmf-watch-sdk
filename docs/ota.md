@@ -27,8 +27,8 @@ out), so custom firmware is easy to identify on the watch itself. Every machine-
 
 ## Watch 3 Pro (1.0.1.77)
 
-`make fw-ota-wp3` builds `target/fw-wp3.bin`: the stock `1.0.1.77` image with only the watch face guard
-(`firmwares/fmc/wp3-stub`, docs/recon.md "Watch face boot guard"). No loader, no apps. It needs
+`make fw-ota-wp3` builds `target/fw-wp3.bin`: the stock `1.0.1.77` image with FMC's Watch 3 Pro stub
+(`firmwares/fmc/wp3-stub`) and the App Loader (docs/firmwares.md "The App Loader comes with the firmware"). It needs
 `dumps/binaries/firmware/JX402_w3pro_V1.0.1.77.bin` in cmf-watch-utils; the commit the release workflow pins has
 none, so `scripts/build-fw` leaves the model out there and FMC gets no 3 Pro firmware. Never installed on a watch,
 and the emulator cannot install it either: flash only with the owner's approval.

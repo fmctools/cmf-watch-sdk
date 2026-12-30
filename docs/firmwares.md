@@ -36,9 +36,11 @@ blob_at = 0x10270000
 nand2 = true             # optional: the rest of res_e is /NAND2:, a FAT volume the stub mounts (below)
 res_e = { "L.pkg" = "target/loader.wp2app" }  # optional: files packed as SDFS into res_e, read via /NAND:E/<name> (figOS: S.pkg)
 emoji = "fw/emoji/twemoji.png"  # optional: built-in emoji (docs/emoji.md)
+loader = "target/loader.wp2app"  # optional: the App Loader at the end of app.bin (below)
 
 [wp3]                    # Watch 3 Pro, stock 1.0.1.77
 stub = "fmc-wp3-stub"    # with the stub of Ember also drop_views, keep_widgets, res_e and fonts
+loader = "target/loader-wp3.wp2app"
 ```
 
 Unknown keys are refused. A model whose stock image is missing from cmf-watch-utils is skipped with a note.
@@ -53,6 +55,23 @@ uv run --locked wp2apps build firmwares/<name> [--ota]   # the firmware alone (i
 
 Cargo runs from `fw/` (`fw/.cargo/config.toml`: target, link script, `fw/target`); the workspace root is the
 repository's `Cargo.toml`, so `firmwares/*/wp2-stub` and `firmwares/*/wp3-stub` are members without listing them.
+
+## The App Loader comes with the firmware
+
+One install is enough: every firmware has the App Loader in it, and the stub puts it in the loader's slot at the face's
+first load when that is empty or holds a lower package version. One with the same or a higher version, from the store,
+stays; so does everything else on the watch. The phone's app order is in the loader package
+([app-order.md](app-order.md)), so FMC Companion sends it again after the firmware put its own copy in.
+
+- FMC on both watches and Ember on the Watch 3 Pro (stub 58): `loader` in `firmware.toml`, about 100 KB at the very end of
+  app.bin with a trailer `"WP2L"`, u32 size (`firmware.add_loader`, `fw/wp2-core/src/bundled.rs`). It goes out in
+  `TEMP.bin`, so the stock's resources are not sent again. e2e: tests/test_bundled_loader_e2e.py.
+- Cinder and Ember on the Watch Pro 2 (stub 37): `L.pkg` in res_e, which they replace anyway ("Deleted stock apps" below).
+  Ember's app.bin has no room for it: with its font, the emoji and a loader it would be 25 KB over the 0x34B000 partition.
+
+The version is `loader_version` in `scripts/build-fw`. **Raise it with every change of the loader that is to reach the
+watches**: a watch keeps a loader of the same version. A host takes "the firmware has its own loader" from stub 58 on
+(or, before that, from `wp2apps volume` = `mounted`) and offers the store's only when its version is higher.
 
 ## A new firmware
 
@@ -169,7 +188,7 @@ right swipe). The rows follow installs, removes and order changes at the next op
 single "Apps" icon (`docs/recon.md`, "Watch 3 Pro (1.0.1.77): a row per app").
 
 Release: FMC and Cinder go through `.github/workflows/fmc-release.yml` and `scripts/publish-fmc`. Cinder is the model
-`cinder` there, firmware only (it takes the Watch Pro 2 App Loader): one FMC record of kind `custom` (FMC Companion
+`cinder` there, firmware only (it carries the Watch Pro 2 App Loader): one FMC record of kind `custom` (FMC Companion
 offers only the newest `patched` record, so FMC users are never offered Cinder), its id in the repository variable
 `FMC_LIVE_PATCHED_CINDER`, tags `cinder-stub-vN`, a concurrency group of its own.
 
@@ -240,7 +259,7 @@ What is different there:
   `app_grid` in FMC's).
 - Messages are in `sans36` at 2 bits a pixel, made of `font36`'s letters.
 - No `/NAND2:`: this watch has 31 MB for apps already, and its stock has a `/NAND2:` of its own, the Recorder's. No
-  loader in res_e: the App Loader comes over BLE.
+  loader in res_e: it is at the end of app.bin.
 - Opening and going back are the stock's own animations.
 
 Findings: docs/recon.md "Watch 3 Pro: Ember"; e2e: tests/test_ember_wp3_e2e.py.
