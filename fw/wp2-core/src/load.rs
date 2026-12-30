@@ -7,7 +7,12 @@ use crate::stock::PSRAM_CACHE_FLUSH_INVALIDATE;
 // Reads the package of `slot` into a fresh RES heap block and relocates it there.
 pub fn load(slot: u8, file: &mut File, scratch: &mut [u8]) -> Result<(*mut u8, Header), i32> {
     let path = slot_path(slot, false);
-    if fs::open(file, &path, fs::READ) < 0 {
+    load_path(&path, slot, file, scratch)
+}
+
+// Reads the package at `path` into a fresh RES heap block, checking it against `slot`, and relocates it there.
+pub fn load_path(path: &[u8], slot: u8, file: &mut File, scratch: &mut [u8]) -> Result<(*mut u8, Header), i32> {
+    if fs::open(file, path, fs::READ) < 0 {
         return Err(E_IO);
     }
     let result = load_open(slot, file, scratch);

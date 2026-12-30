@@ -125,7 +125,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 57 = Cinder, Ember: a screen under the finger is cut to its circle band by band, right before the panel reads it (fx.rs
 //      wp2_de), and follows evenly; the stock's sheets and pages go on from the finger's speed on a spring (swipe.rs, header
 //      version 27)
-pub const STUB_VERSION: u32 = 57;
+// 58 = Menu visibility UI (VIS_SLOT 0xF9 -> /NAND:/wp2vis/V.pkg, view 0xF1, /NAND:/wp2vis/.stock-hidden filtering
+//      in list & grid styles); stub header version 28
+pub const STUB_VERSION: u32 = 58;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -148,10 +150,18 @@ pub const SHELL_SIZE: u32 = 0x40_0000;
 pub const WASM_SLOT: u8 = 0xFB;
 // /NAND2:, a FAT volume in res_e (stub nand2.rs): INFO of this slot answers its state (StubRam::volume)
 pub const VOLUME_SLOT: u8 = 0xFA;
+// Menu Visibility UI package (/NAND:/wp2vis/V.pkg) and view 0xF1
+pub const VIS_SLOT: u8 = 0xF9;
+pub const VIS_VIEW_ID: u16 = 0xF1;
+pub const VIS_DIR: &[u8] = b"/NAND:/wp2vis\0";
+pub const VIS_UI_PATH: &[u8] = b"/NAND:/wp2vis/V.pkg\0";
+pub const VIS_HIDDEN_PATH: &[u8] = b"/NAND:/wp2vis/.stock-hidden\0";
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
 /// StubRam.magic, "S2PW"
 pub const STUB_MAGIC: u32 = 0x5750_3253;
+/// Menu Visibility state in the 16-byte gap between ANCS_REASM (0xE00..0xFB8) and BAS_CCC (0xFC8..0x1000).
+pub const VIS_RAM: u32 = STUB_RAM + 0xFB8;
 /// The Watch Pro 2's last words of it, past StubRam (up to 0xE00) and msg.rs's buffer: the subscription to the battery's
 /// power state, the stack's struct _bt_gatt_ccc (bat.rs; zeroed at boot)
 pub const BAS_CCC_SIZE: u32 = 0x38;
@@ -193,6 +203,20 @@ pub fn dir_for(slot: u8, nand2: bool) -> &'static [u8] {
 
 pub fn slot_path(slot: u8, tmp: bool) -> [u8; 24] {
     file_path(slot, if tmp { b"tmp" } else { b"pkg" })
+}
+
+pub fn slot_path_or_vis(slot: u8, tmp: bool) -> [u8; 24] {
+    if slot != VIS_SLOT {
+        return slot_path(slot, tmp);
+    }
+    let mut path = [0u8; 24];
+    path[..VIS_UI_PATH.len()].copy_from_slice(VIS_UI_PATH);
+    if tmp {
+        path[16] = b't';
+        path[17] = b'm';
+        path[18] = b'p';
+    }
+    path
 }
 
 // which app the slot's named files (FILE: N_<name>) belong to: its package name (the loader's owner.rs)
@@ -454,6 +478,26 @@ pub struct StubRam {
     pub music: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VisRam {
+    pub ui_block: u32,
+    pub ui_entry: u32,
+    pub stock_hidden_mask: u32,
+    pub ui_state: u8,
+    pub ui_active: u8,
+    pub stock_mask_ready: u8,
+    pub _pad: u8,
+}
+
+const _: () = assert!(VIS_RAM >= STUB_RAM + 0xE00 + 440);
+const _: () = assert!(VIS_RAM + core::mem::size_of::<VisRam>() as u32 <= BAS_CCC);
+
+#[cfg(target_os = "none")]
+pub fn vis_ram() -> &'static mut VisRam {
+    unsafe { &mut *(VIS_RAM as *mut VisRam) }
+}
+
 pub const NO_FACE: u8 = 0xFF;
 
 pub const VERSION_MAGIC: u32 = 0x5653_5057; // "WPSV"
@@ -536,7 +580,7 @@ mod tests {
         assert_eq!(offset_of!(StubRam, update_at), 0xD54);
         // the loaders since stub 37 read it here
         assert_eq!(offset_of!(StubRam, volume), 0xD50);
-        assert_eq!([36, 37, 38, 39, 41].map(has_volume), [false, true, false, true, true]);
+        assert_eq!([36, 37, 38, 39, 41, 53].map(has_volume), [false, true, false, true, true, true]);
         // stub 44, fx.api is read by the loader, fx.phase by tests/test_open_anim_e2e.py
         assert_eq!(offset_of!(StubRam, fx), 0xD58);
         assert_eq!(offset_of!(crate::fx::Fx, phase), 0x2A);
@@ -592,6 +636,10 @@ mod tests {
         assert_eq!(&slot_path(SHELL_SLOT, false)[..21], b"/NAND:/wp2apps/S.pkg\0");
         assert_eq!(&slot_path(3, true)[..21], b"/NAND:/wp2apps/3.tmp\0");
         assert!(slot_path(3, true)[21..].iter().all(|&b| b == 0));
+        assert_eq!(&slot_path_or_vis(VIS_SLOT, false)[..20], b"/NAND:/wp2vis/V.pkg\0");
+        assert_eq!(&slot_path_or_vis(VIS_SLOT, true)[..20], b"/NAND:/wp2vis/V.tmp\0");
+        assert_eq!(offset_of!(VisRam, stock_hidden_mask), 8);
+        assert_eq!(offset_of!(VisRam, ui_state), 12);
         assert_eq!(&DIR[..], b"/NAND:/wp2apps\0");
         assert_eq!(&file_path_in(dir_for(3, true), 3, b"pkg")[..22], b"/NAND2:/wp2apps/3.pkg\0");
         assert_eq!(&file_path_in(dir_for(23, true), 23, b"dat")[..22], b"/NAND2:/wp2apps/P.dat\0");

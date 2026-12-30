@@ -31,6 +31,7 @@ pub mod swipe;
 pub mod update;
 pub mod vibration;
 pub mod view;
+pub mod vis;
 pub mod wfguard;
 pub mod wfimg;
 pub mod wfproc;
@@ -164,6 +165,8 @@ pub struct StubHeader {
     pub charge: Option<extern "C" fn(u32, u32, *mut c_void, *mut u8) -> i32>,
     /// a step to another color in the face editor (0x101B3CB8, accent.rs); None keeps the stock's
     pub face_color: Option<extern "C" fn(*mut u8, *mut u8, u32)>,
+    /// version 28: custom view proc for the Menu Visibility screen (VIS_VIEW_ID = 0xF1); None = none
+    pub vis_proc: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
 }
 
 /// Where link.ld puts `.header`.
@@ -179,7 +182,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 27,
+    version: 28,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -244,6 +247,7 @@ pub const HEADER: StubHeader = StubHeader {
     haptic_pick: Some(vibration::wp2_haptic_pick),
     charge: None,
     face_color: None,
+    vis_proc: Some(vis::wp2_vis_view_proc),
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.
@@ -273,6 +277,7 @@ extern "C" fn wp2_boot_c() {
     ram.version_magic = wp2_core::layout::VERSION_MAGIC;
     ram.alarm = alarm::wp2_alarm as usize as u32;
     ram.ongoing = ongoing::wp2_ongoing as usize as u32;
+    vis::boot_init();
 }
 
 /// wp2_core::layout::apps_dir: the app slots' files are on /NAND2: while it is mounted (nand2.rs)
