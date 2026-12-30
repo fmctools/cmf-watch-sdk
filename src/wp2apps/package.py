@@ -212,6 +212,11 @@ SETTINGS_MAGIC = b"FMC1"
 
 def settings_bundle(data: bytes, html: bytes) -> bytes:
     """The complete watch package followed by the companion's settings page and footer."""
+    pkg = parse(data)
+    if pkg.kind != KIND_APP:
+        raise ValueError("only a native app can bundle settings")
+    if not pkg.name.strip() or "\0" in pkg.name:
+        raise ValueError("bundled settings need a nonblank app name without embedded NULs")
     if not 1 <= len(html) <= SETTINGS_MAX:
         raise ValueError(f"settings HTML must be 1..{SETTINGS_MAX} bytes")
     try:
@@ -242,8 +247,8 @@ def parse(data: bytes) -> Package:
         widget_icons = parse_trailer(data[end:]) if len(data) > end else ()
     except ValueError as error:
         if data.endswith(SETTINGS_MAGIC):
-            raise ValueError("open the FMC1 sideload bundle in the companion or use the plain "
-                             "package from --output with wp2apps") from error
+            raise ValueError(f"{error}. If this is an FMC1 sideload bundle, open it in the companion "
+                             "or use the plain package from --output with wp2apps") from error
         raise
     body = data[HEADER_SIZE:end]
     if zlib.crc32(body) != crc:

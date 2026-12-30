@@ -59,6 +59,11 @@ class PackageTest(unittest.TestCase):
             watch = package.pack(b"abcdFMC1", name="a", version=1, widget_icons=icons)
             self.assertEqual(package.parse(watch).widget_icons, tuple(icons))
 
+    def test_bad_icon_crc_ending_in_settings_magic(self):
+        watch = package.pack(bytes(40), name="a", version=1, widget_icons=[bytes(4796) + b"FMC1"])
+        with self.assertRaisesRegex(ValueError, "widget icon trailer CRC mismatch"):
+            package.parse(watch[:-5] + b"xFMC1")
+
     def test_cli_bundle_guidance(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "with_watch") as connect:
             path = Path(d) / "sideload.wp2app"
@@ -77,11 +82,27 @@ class PackageTest(unittest.TestCase):
             connect.assert_not_called()
 
     def test_settings_limits(self):
-        for size in (1, 262144):
-            self.assertEqual(len(package.settings_bundle(b"app", b"x" * size)), 3 + size + 8)
+        watch = package.pack(bytes(40), name="a", version=1)
+        for html in (b"x", "é".encode() * 131072):
+            self.assertEqual(len(package.settings_bundle(watch, html)), len(watch) + len(html) + 8)
         for html in (b"", b"x" * 262145, b"\xff"):
             with self.assertRaisesRegex(ValueError, "settings HTML"):
-                package.settings_bundle(b"app", html)
+                package.settings_bundle(watch, html)
+
+    def test_settings_require_plain_native_package(self):
+        loader = package.pack(bytes(40), name="l", version=1, kind=package.KIND_LOADER)
+        watch = package.pack(bytes(40), name="a", version=1)
+        for data in (loader, watch[:-1] + b"x", package.settings_bundle(watch, b"x")):
+            with self.assertRaises(ValueError):
+                package.settings_bundle(data, b"x")
+
+    def test_settings_require_nonblank_name_without_embedded_nuls(self):
+        for name in (" ", "\t", "x\0foo"):
+            with self.subTest(name=name):
+                watch = package.pack(bytes(40), name=name, version=1)
+                self.assertEqual(package.parse(watch).name, name)
+                with self.assertRaisesRegex(ValueError, "app name"):
+                    package.settings_bundle(watch, b"x")
 
     def test_set_order(self):
         image = b"\x01" * 8 + package.ORDER_MAGIC + bytes(24 * package.ORDER_SHORT) + b"\x02" * 8
@@ -235,8 +256,15 @@ class PackageTest(unittest.TestCase):
             page.write_bytes(b"<p/>")
             with contextlib.redirect_stderr(io.StringIO()):
                 for extra in (settings, output, settings + ["--bundle-output", str(watch)],
+                              settings + ["--bundle-output", str(Path(d) / "missing" / "bundle")],
                               settings + output + ["--kind", "loader"], settings + output + ["--kind", "wasm"]):
                     self.assertEqual(cli.main(args + extra), 1)
+                    self.assertFalse(watch.exists())
+                bundle.write_bytes(b"existing")
+                self.assertEqual(cli.main(args + settings + output), 1)
+                self.assertEqual(bundle.read_bytes(), b"existing")
+                self.assertFalse(watch.exists())
+                bundle.unlink()
                 page.write_bytes(b"\xff")
                 self.assertEqual(cli.main(args + settings + output), 1)
                 self.assertFalse(watch.exists())
@@ -249,6 +277,23 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(cli.main(args + settings + output), 0)
             self.assertEqual(watch.read_bytes(), plain)
             self.assertEqual(bundle.read_bytes(), plain + b"<p/>\x04\0\0\0FMC1")
+
+    def test_pack_write_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            watch, bundle = Path(d) / "plain", Path(d) / "bundle"
+            open_file = Path.open
+
+            @contextlib.contextmanager
+            def fail_on_close(path, mode):
+                with open_file(path, mode) as out:
+                    yield out
+                    if path == bundle:
+                        raise OSError("disk full")
+
+            with mock.patch.object(Path, "open", fail_on_close), self.assertRaisesRegex(OSError, "disk full"):
+                cli.write_packages([(watch, b"data"), (bundle, b"more data")])
+            self.assertFalse(watch.exists())
+            self.assertFalse(bundle.exists())
 
     def test_cli_error_exit(self):
         with tempfile.TemporaryDirectory() as d:
@@ -342,6 +387,14 @@ class ModelByteTest(unittest.TestCase):
 
 
 class WasmPackageTest(unittest.TestCase):
+    def test_invalid_module_leaves_no_output(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stderr(io.StringIO()):
+            image, out = Path(d) / "a.wasm", Path(d) / "a.wp2app"
+            image.write_bytes(b"bad")
+            self.assertEqual(cli.main(["pack", str(image), "--kind", "wasm", "--version", "1",
+                                       "--output", str(out)]), 1)
+            self.assertFalse(out.exists())
+
     def test_round_trip_named_by_manifest(self):
         from tests.test_install import WASM
         pkg = package.parse(package.pack_wasm(WASM, version=4))

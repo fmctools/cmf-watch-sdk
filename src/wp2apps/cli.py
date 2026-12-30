@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,15 @@ from bleak.exc import BleakError
 from . import blegatt, build, channel, firmware, h4, icon, install, link, package, paths
 
 
+def write_packages(outputs):
+    with ExitStack() as rollback:
+        for path, data in outputs:
+            with path.open("xb") as out:
+                rollback.callback(path.unlink, missing_ok=True)
+                out.write(data)
+        rollback.pop_all()
+
+
 def cmd_pack(args):
     if bool(args.settings) != bool(args.bundle_output):
         raise ValueError("use --settings and --bundle-output together")
@@ -24,8 +34,7 @@ def cmd_pack(args):
         raise ValueError("only a native app can bundle settings")
     image = args.image.read_bytes()
     if args.kind == "wasm":
-        with args.output.open("xb") as out:
-            out.write(package.pack_wasm(image, version=args.version))
+        write_packages([(args.output, package.pack_wasm(image, version=args.version))])
         return
     if not args.name or not args.elf:
         raise ValueError("an app or a loader needs --name and --elf")
@@ -38,18 +47,14 @@ def cmd_pack(args):
     data = package.pack(image, name=args.name, version=args.version, kind=kind, entry=entry,
                         relocs=package.relocations(elf), abi_minor=package.abi_minor(image, elf), widget_icons=icons,
                         model=args.model)
+    outputs = [(args.output, data)]
     if args.settings:
         if args.bundle_output.resolve() == args.output.resolve():
             raise ValueError("--bundle-output must differ from --output")
-        if args.bundle_output.exists():
-            raise FileExistsError(f"{args.bundle_output} already exists")
         with args.settings.open("rb") as page:
             bundle = package.settings_bundle(data, page.read(package.SETTINGS_MAX + 1))
-    with args.output.open("xb") as out:
-        out.write(data)
-    if args.settings:
-        with args.bundle_output.open("xb") as out:
-            out.write(bundle)
+        outputs.append((args.bundle_output, bundle))
+    write_packages(outputs)
 
 
 def cmd_info(args):
