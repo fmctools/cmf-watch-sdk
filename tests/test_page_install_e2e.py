@@ -1,8 +1,8 @@
 """An app page behind the face keeps the loader loaded, yet a K host installs a new loader and the page's app without
 the user removing the page (stub 6, ble.rs `behind_face`): the stub takes the packages and loads them again on the
 page's next FOCUS (view.rs). A page in view is covered by the upgrade screen (stub 38). Needs target/app-wp2.bin (scripts/build-fw, stub 6),
-target/loader.wp2app, target/loader-v2.wp2app (WP2_LOADER_VERSION=2 scripts/build-fw) and hello (scripts/build-app).
-Frames go to runs/page-install/."""
+target/loader.wp2app, target/loader-v2.wp2app (the same with a higher --version: the firmware puts its own over a
+lower one) and hello (scripts/build-app). Frames go to runs/page-install/."""
 import asyncio
 import json
 import struct
@@ -12,7 +12,7 @@ from unittest import skipUnless
 from tests.e2e import harness
 from tests.test_chan_key_e2e import k_session
 from tests.test_demo_e2e import save_png
-from wp2apps import h4, install, paths
+from wp2apps import h4, install, package, paths
 
 OUT = paths.ROOT / "runs" / "page-install"
 RAM = harness.STUB_RAM
@@ -68,7 +68,7 @@ class PageInstallTest(unittest.TestCase):
                 await install.upload(s, hello, HELLO.read_bytes())
                 return version
             mark = len(emu.uart())
-            self.assertEqual(self.k(port, in_view), 2)
+            self.assertEqual(self.k(port, in_view), package.parse(LOADER_V2.read_bytes()).version)
             emu.sleep(3)
             self.assertIn(f"view {page} layout", emu.uart()[mark:], "the page did not start again")
             self.assertEqual((emu.peek(RELOAD, 1), emu.peek(FOCUS, 1)), (b"\x00", b"\x01"))
