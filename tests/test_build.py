@@ -19,6 +19,13 @@ class LoadTest(unittest.TestCase):
         for model in ("wp2", "wp3"):  # the crate the manifest names is the one in the folder
             self.assertIn(f'name = "{cfg[model]["stub"]}"', (paths.ROOT / f"firmwares/fmc/{model}-stub/Cargo.toml").read_text())
 
+    def test_every_firmware_brings_the_app_loader(self):
+        for folder in (paths.ROOT / "firmwares").iterdir():
+            cfg = build.load(folder)
+            for model, name in (("wp2", "target/loader.wp2app"), ("wp3", "target/loader-wp3.wp2app")):
+                if model in cfg:
+                    self.assertEqual(cfg[model].get("loader") or cfg[model].get("res_e", {}).get("L.pkg"), name, f"{folder.name} {model}")
+
     def test_refusals(self):
         for text, what in (("[wp2]\nstub = 'x'\nwaek = 1\n", "unknown"), ("[wp4]\nstub = 'x'\n", "unknown"),
                            ("out = 'target'\n", "no model"), ("[wp3]\nweak = 1\n", "unknown"), ("[wp2]\n", "no stub")):

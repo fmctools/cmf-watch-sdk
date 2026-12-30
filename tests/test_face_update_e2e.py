@@ -2,8 +2,8 @@
 the stock's upgrade screen covers it with the percent, the button does not close it, and when the install ends the face
 starts from the new files. A host that goes silent loses the screen, and its late END still restarts the face.
 Needs target/app-wp2.bin (scripts/build-fw), target/cinder/app-wp2.bin (scripts/build-fw cinder), target/loader.wp2app,
-target/loader-v2.wp2app (WP2_LOADER_VERSION=2 scripts/build-fw) and face-clock (scripts/build-app). Frames go to
-runs/face-update/."""
+target/loader-v2.wp2app (the same with a higher --version: the firmware puts its own over a lower one) and face-clock
+(scripts/build-app). Frames go to runs/face-update/."""
 import asyncio
 import struct
 import unittest
@@ -14,7 +14,7 @@ from tests.e2e import harness
 from tests.e2e.netsim import netsim, paired_nor
 from tests.test_chan_key_e2e import k_session
 from tests.test_demo_e2e import save_png
-from wp2apps import firmware, h4, install, paths
+from wp2apps import firmware, h4, install, package, paths
 
 OUT = paths.ROOT / "runs" / "face-update"
 RUNNING, FOCUS, RELOAD, UPDATE_AT = (harness.STUB_RAM + off for off in (6, 0xB64, 0xB65, 0xD54))  # layout.rs
@@ -88,7 +88,7 @@ class FaceUpdateTest(unittest.TestCase):
                     await send(s, install.LOADER_SLOT, loader, 0, len(loader))
                     await pause(3)
                     on_face("3-new-loader")
-                    self.assertEqual((await install.info(s, install.LOADER_SLOT)).version, 2)
+                    self.assertEqual((await install.info(s, install.LOADER_SLOT)).version, package.parse(loader).version)
 
                     mark = len(emu.uart())
                     await send(s, 0, clock, 0, len(clock))  # the face app itself

@@ -3,6 +3,7 @@
 pub mod aes;
 pub mod accent;
 pub mod alarm;
+pub mod bundled;
 pub mod cards;
 pub mod chan;
 pub mod dashes;

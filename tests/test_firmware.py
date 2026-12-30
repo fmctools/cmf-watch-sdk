@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import skipUnless
 
-from wp2apps import bitfont, build, cli, emoji, firmware, paths
+from wp2apps import bitfont, build, cli, emoji, firmware, package, paths
 
 try:
     STOCK = paths.stock_app()
@@ -837,6 +837,18 @@ class FirmwareTest(unittest.TestCase):
         old = bytearray(firmware.STUB_OFFSET) + b"WP2S" + struct.pack("<I", 13) + bytes(0x80)
         with self.assertRaises(ValueError):
             firmware.add_emoji(old, font)
+
+    def test_loader_at_the_very_end(self):
+        """wp2-core bundled.rs finds it from the image's end."""
+        for model in ("wp2", "wp3"):
+            data = package.pack(bytes(68), name="loader", version=3, kind=package.KIND_LOADER, relocs=[4], model=model)
+            out = bytearray(b"app..")
+            firmware.add_loader(out, data, model)
+            self.assertEqual(bytes(out), b"app..\0\0\0" + data + b"WP2L" + struct.pack("<I", len(data)))
+            with self.assertRaisesRegex(ValueError, "not an App Loader"):
+                firmware.add_loader(out, data, {"wp2": "wp3", "wp3": "wp2"}[model])
+        with self.assertRaisesRegex(ValueError, "not an App Loader"):
+            firmware.add_loader(bytearray(), package.pack(bytes(68), name="app", version=3), "wp2")
 
     def test_stub_too_big_rejected(self):
         with self.assertRaises(ValueError):

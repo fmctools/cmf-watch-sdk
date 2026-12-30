@@ -6,6 +6,7 @@ use wp2_core::wfguard::{self, Timers, WP2};
 pub extern "C" fn wp2_wf_boot(para: *mut u8) -> i32 {
     // the face's first load, after the stock mounts: /NAND2: is there before any app or install needs it
     crate::nand2::boot();
+    wp2_core::bundled::install(&wp2_core::model::WP2);
     crate::alarm::boot();
     crate::vibration::boot();
     unsafe { wfguard::boot(&WP2, para, TIMERS) }

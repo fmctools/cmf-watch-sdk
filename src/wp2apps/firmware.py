@@ -4,7 +4,7 @@ import re
 import struct
 import zlib
 
-from . import aboutlabel
+from . import aboutlabel, package
 
 STOCK_SHA256_PREFIX = "30e7978c39d8fb79"
 STUB_OFFSET = 0x25A080
@@ -571,7 +571,7 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
           weak: int | None = None, label: str | None = None, drop_views: tuple[str, ...] = (),
           keep_widgets: tuple[int, ...] | None = None, empty_res_e: bool = False, quiet_hog: bool = False,
           no_message_popup: bool = False, blob: tuple[int, bytes] | None = None, res_e_version: int | None = None, emoji: bytes | None = None, nand2: bool = False,
-          _verify: bool = True) -> bytes:
+          loader: bytes | None = None, _verify: bool = True) -> bytes:
     """motor: stock vibrations at this many permille of their strength; reserve: the loader's heap reservation;
     weak: a fourth vibration level at this many permille; label: the firmware's name, "<version>-<label>" on the About page (add_label);
     drop_views: stock views (by name) whose entry in the stub's copy of the view table gets the stub's gone_view proc,
@@ -583,7 +583,8 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
     them itself); blob: (address, bytes) put on NOR at that address after everything else, read in place (figOS's
     fonts); res_e_version: app.bin expects res_e at this version (res_e_version(), figOS's own res_e);
     emoji: a font (wp2apps.emoji.build) the stub serves in place of the stock one (add_emoji); nand2:
-    FatFs volume 3 is "NAND2", which the stub mounts as /NAND2: in res_e (NAND2_TABLES)."""
+    FatFs volume 3 is "NAND2", which the stub mounts as /NAND2: in res_e (NAND2_TABLES);
+    loader: the App Loader's package, which the stub installs at boot (add_loader)."""
     if _verify and not hashlib.sha256(app).hexdigest().startswith(STOCK_SHA256_PREFIX):
         raise ValueError("not the stock JX402 1.0.0.73 app.bin (sha256 mismatch)")
     if stub is not None and not reserve:
@@ -634,6 +635,10 @@ def patch(app: bytes, stub: bytes | None = None, *, motor: int | None = None, re
             raise ValueError(f"blob at {at:#x}..{at + len(data):#x} does not fit between the app's end "
                              f"{APP_VBASE + len(out):#x} and the partition's {APP_VBASE + NOR_APP_SIZE:#x}")
         out += bytes(at - APP_VBASE - len(out)) + data + bytes(-len(data) % 4)
+    if loader is not None:
+        if stub is None:
+            raise ValueError("a built-in App Loader needs the stub")
+        add_loader(out, loader, "wp2")
     # stock size stops before the appended ksdfs tail; appended code must be covered
     fix_acth(out, None if stub is not None or label else size)
     check_acth(out)
@@ -920,10 +925,11 @@ def _check_proc_types(app: bytearray, stub: bytes, table: int) -> None:
 
 
 def patch_wp3(app: bytes, stub: bytes, *, label: str | None = None, drop_views: tuple[str, ...] = (),
-              keep_widgets: tuple[int, ...] | None = None, res_e_version: int | None = None) -> bytes:
+              keep_widgets: tuple[int, ...] | None = None, res_e_version: int | None = None,
+              loader: bytes | None = None) -> bytes:
     """Watch 3 Pro: appends firmwares/fmc/wp3-stub and points the GUARD_WP3 calls at it; a version 2 stub also gets the
     WP3_APPLIST slots and a view-table record for WP3_VIEW_ID (add_stub_wp3). label: add_label after the stub.
-    drop_views, keep_widgets, res_e_version: as in `patch`, with Ember's stub."""
+    drop_views, keep_widgets, res_e_version: as in `patch`, with Ember's stub; loader: as in `patch`."""
     if not hashlib.sha256(app).hexdigest().startswith(WP3_STOCK_SHA256_PREFIX):
         raise ValueError("not the stock jx402_08 1.0.1.77 app.bin (sha256 mismatch)")
     out = bytearray(app)
@@ -932,6 +938,8 @@ def patch_wp3(app: bytes, stub: bytes, *, label: str | None = None, drop_views: 
         set_res_e_version(out, res_e_version)
     if label:
         add_label(out, app, label)
+    if loader is not None:
+        add_loader(out, loader, "wp3")
     fix_acth(out)
     check_acth(out)
     return bytes(out)
@@ -1063,6 +1071,15 @@ def add_emoji(out: bytearray, font: bytes) -> None:
     struct.pack_into("<I", out, STUB_OFFSET + STUB_HEADER_V13.size, APP_VBASE + len(out))
     out += emoji.rom(font)
     out += bytes(-len(out) % 4)
+
+
+def add_loader(out: bytearray, data: bytes, model: str) -> None:
+    """Appends the App Loader's package and its trailer {"WP2L", u32 size}. The stub (58, wp2-core bundled.rs) looks for
+    them at the image's very end, so nothing may follow."""
+    pkg = package.parse(data)
+    if pkg.kind != package.KIND_LOADER or pkg.model != model:
+        raise ValueError(f"not an App Loader for {model}")
+    out += bytes(-len(out) % 4) + data + bytes(-len(data) % 4) + struct.pack("<4sI", b"WP2L", len(data))
 
 
 def check_wp3_widget(stub: bytes, base: int, widget: int) -> None:

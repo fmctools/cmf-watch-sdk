@@ -120,7 +120,8 @@ class Nand2Test(unittest.TestCase):
             self.assertSame(emu, b"/NAND2:/wp2apps/0.pkg", "hello")
             self.assertSame(emu, b"/NAND:/wp2apps/L.pkg", "loader")
             slots = json.loads(harness.cli_out(["list", "--hci-port", port]))["slots"]
-            self.assertEqual((slots["0"]["name"], slots["L"]["version"]), ("hello", 10))
+            loader = package.parse((TARGET / "loader.wp2app").read_bytes())
+            self.assertEqual((slots["0"]["name"], slots["L"]["version"]), ("hello", loader.version))
             # a new install goes to /NAND2:
             harness.cli_out(["install", TARGET / "vibration-lab.wp2app", "--hci-port", port])
             boot = reset(emu)

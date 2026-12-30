@@ -49,17 +49,19 @@ def fixtures(run, res_e: bytes):
 
 
 class Emu(harness.Emu):
-    def __init__(self, name: str):
+    def __init__(self, name: str, app=APP, res_e=RES_E):  # res_e None: the stock's
         super().__init__(name, nor=b"")
+        self.app, self.res_e = app, res_e
 
     def __enter__(self):
         cmf = paths.cmf_watch_utils()
         self.inputs.mkdir(parents=True)
-        app, rom = wp3_preview(self.inputs, APP)
+        app, rom = wp3_preview(self.inputs, self.app)
+        nand = fixtures(self.inputs / "fixtures", self.res_e.read_bytes()) if self.res_e else cmf / "fixtures/wp3"
         self.vm = subprocess.Popen(
             ["uv", "run", "--locked", "cmf-watch-utils", "emu", "run", "--profile", "wp3-stock", "--headless",
              "--allow-reboot", "--app", str(app), "--rom", str(rom), "--qmp-port", str(self.qmp_port),
-             "--fixtures", str(fixtures(self.inputs / "fixtures", RES_E.read_bytes())), "--qemu", str(harness.fast_qemu(self.inputs)),
+             "--fixtures", str(nand), "--qemu", str(harness.fast_qemu(self.inputs)),
              "--seconds", str(self.seconds), "--audio", "none", "--output", str(self.run)], cwd=cmf)
         self.qmp = harness.Qmp(self.qmp_port)
         for _ in range(300):  # the first boot reboots out of the setup state

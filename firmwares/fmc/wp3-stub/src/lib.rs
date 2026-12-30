@@ -111,6 +111,7 @@ pub(crate) fn free(block: *mut u8) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn wp3_wf_boot(para: *mut u8) -> i32 {
+    wp2_core::bundled::install(&model::WP3);
     unsafe { wfguard::boot(&WP3, para, TIMERS) }
 }
 
