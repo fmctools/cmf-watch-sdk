@@ -14,7 +14,7 @@ fn main() {}
 mod device {
     use crate::log::{self, Log};
     use cmf_wp2_app::lv::{Batch, Lv};
-    use cmf_wp2_app::{stock, Api, HourFormat, BUTTON, MESSAGE, MSG_MAX, RESUME, STORE_MAX, TOUCH_UP};
+    use cmf_wp2_app::{stock, time_of_day, Api, HourFormat, BUTTON, MESSAGE, MSG_MAX, RESUME, STORE_MAX, TOUCH_UP};
     use core::fmt::Write;
 
     cmf_wp2_app::entry!(main);
@@ -192,8 +192,9 @@ mod device {
         // Only the on-screen clock follows the preference. Keep the !time reply machine-readable.
         fn clock(api: &Api, line: &mut Buf<64>, t: cmf_wp2_app::Time) {
             if api.hour_format() == Some(HourFormat::Twelve) {
-                let period = if t.hour < 12 { "AM" } else { "PM" };
-                let _ = write!(line, "{}:{:02}:{:02} {}", (t.hour + 11) % 12 + 1, t.minute, t.second, period);
+                let (hour, pm) = time_of_day::twelve(t.hour);
+                let period = if pm { "PM" } else { "AM" };
+                let _ = write!(line, "{}:{:02}:{:02} {}", hour, t.minute, t.second, period);
             } else {
                 let _ = write!(line, "{:02}:{:02}:{:02}", t.hour, t.minute, t.second);
             }

@@ -5,7 +5,7 @@
 #![no_main]
 
 use cmf_wp2_app::lv::{Align, Batch, Class, Flag, Obj, Prop, StockFont};
-use cmf_wp2_app::{stock, Api, HourFormat, AOD, BUTTON};
+use cmf_wp2_app::{stock, time_of_day, Api, HourFormat, AOD, BUTTON};
 
 cmf_wp2_app::entry!(main);
 cmf_wp2_app::app_features!(cmf_wp2_app::FACE);
@@ -47,7 +47,7 @@ fn build(b: &mut Batch) -> Result<Face, cmf_wp2_app::lv::LvError> {
     })
 }
 
-/// "12:05", "Mon 21", "69%" into `buf`; returns the text.
+/// "Mon 21", "69%" into `buf`; returns the text.
 fn fmt<'a>(buf: &'a mut [u8; 16], parts: &[&[u8]]) -> &'a str {
     let mut n = 0;
     for p in parts {
@@ -65,11 +65,8 @@ fn show(b: &mut Batch, api: &Api, f: &Face, ambient: bool) -> Result<(), cmf_wp2
     let Some(t) = api.time() else { return Ok(()) };
     let mut buf = [0u8; 16];
     // Older loaders have no preference query. Keep this face's original 24-hour display there.
-    let twelve = api.hour_format() == Some(HourFormat::Twelve);
-    let h = two(if twelve { (t.hour + 11) % 12 + 1 } else { t.hour });
-    let hour = if twelve && h[0] == b'0' { &h[1..] } else { &h[..] };
-    let period: &[u8] = if !twelve { b"" } else if t.hour < 12 { b" AM" } else { b" PM" };
-    b.text(f.time, fmt(&mut buf, &[hour, b":", &two(t.minute), period]))?;
+    let format = api.hour_format().unwrap_or(HourFormat::TwentyFour);
+    b.text(f.time, time_of_day::time(format, t.hour, t.minute).as_str())?;
     // the always-on face: the time alone, dimmed; the rest hidden (fewer lit pixels)
     b.style(f.time, Prop::TextColor, 0, if ambient { stock::GREY } else { stock::WHITE })?;
     for o in [f.ring, f.date, f.battery] {
