@@ -37,7 +37,7 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
               entry=None, guard=None, types=None,
               proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None, grid=None, emoji=None,
               cards_read=None, gone=None, gesture=None, push=None, ble_disconn=None, post=None, msg_hooks=None,
-              notes=None, ember=None, bat=None, music=None, activity=None, vibration=None):
+              notes=None, ember=None, bat=None, music=None, activity=None, vibration=None, heart=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
     image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
@@ -53,7 +53,9 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     table and the periodic battery report hook; music: a header version 24 with the music view's proc
     and the music widget's entry; activity: a header version 25 with the Activity
     view's proc and the grey activity widgets' create; vibration: a header version 26 with the motor hook and
-    "Custom" in Haptic: its rows and three hooks."""
+    "Custom" in Haptic: its rows and three hooks; heart: a header version 28 with the heart rate driver's hook."""
+    if heart is not None:
+        vibration = (vibration or ()) + (0,) * (7 - len(vibration or ()))
     if vibration is not None:
         activity = activity or (0,) * 2
     if activity is not None:
@@ -108,6 +110,8 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
         fields, version = fields + tuple(activity), 25
     if vibration is not None:
         fields, version = fields + tuple(vibration), 26
+    if heart is not None:
+        fields, version = fields + (heart,), 28
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -524,6 +528,13 @@ class FirmwareTest(unittest.TestCase):
         for bad in ((0x10000001, 0), (0, 0x10000001)):  # a hook outside the stub
             with self.assertRaises(ValueError):
                 firmware.patch(STOCK, fake_stub(activity=bad))
+
+    def test_v28_heart_rate(self):
+        for hook, target in ((0, firmware.STOCK_HEART), (0x1025A0C1, 0x1025A0C0)):
+            out = firmware.patch(STOCK, fake_stub(heart=hook))
+            self.assertEqual(out[firmware.HEART_CALL - 0x10000000:][:4], firmware.thumb_bl(firmware.HEART_CALL, target))
+        with self.assertRaises(ValueError):
+            firmware.patch(STOCK, fake_stub(heart=0x10000001))  # a hook outside the stub
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]

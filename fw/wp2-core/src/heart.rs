@@ -7,6 +7,21 @@ pub const EMIT_MS: u32 = 1000;
 /// SENSOR record value for the heart rate (lvcmd::sensor).
 pub const SENSOR_HEART: u8 = 1;
 
+/// The modes of the stock's algorithm (docs/recon-health.md, "Heart rate"): 0 = no sport, 8 = its sport 4's.
+pub const REST: u8 = 0;
+pub const SPORT: u8 = 8;
+
+/// The mode to measure in. At rest the algorithm takes 6 or more off a pulse of 160, makes 125 to 140 of 170 and more and
+/// lets the arm through, and the stock leaves an app, its own Heart Rate and the sports missing from its table in it.
+/// `owner` is stock::HR_OWNER: 0 = only the background checks, which stay as they are.
+pub fn mode(now: u8, owner: u8) -> u8 {
+    match (now, owner) {
+        (REST, 1..) => SPORT,
+        (SPORT, 0) => REST,
+        _ => now,
+    }
+}
+
 /// The stock counts start and stop requests per algorithm (0x38048D16 + 5, docs/recon.md): every start needs
 /// exactly one stop, so the loader starts once per hold and never repeats it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -65,6 +80,13 @@ mod tests {
 
     const fn step(start: bool, stop: bool, emit: bool) -> Step {
         Step { start, stop, emit }
+    }
+
+    #[test]
+    fn a_held_sensor_measures_in_a_sport_mode() {
+        assert_eq!([mode(0, 0), mode(0, 1), mode(0, 2)], [0, 8, 8]);
+        assert_eq!([mode(8, 1), mode(8, 0)], [8, 0]);
+        assert_eq!([mode(1, 2), mode(1, 0)], [1, 1], "a sport's own mode is the stock's");
     }
 
     #[test]
