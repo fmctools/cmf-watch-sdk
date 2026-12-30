@@ -125,7 +125,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 57 = Cinder, Ember: a screen under the finger is cut to its circle band by band, right before the panel reads it (fx.rs
 //      wp2_de), and follows evenly; the stock's sheets and pages go on from the finger's speed on a spring (swipe.rs, header
 //      version 27)
-pub const STUB_VERSION: u32 = 57;
+// 59 = Watch Pro 2: an app, the stock Heart Rate and every sport measure the heart rate in a sport's mode of the stock's
+//      algorithm, not in the one for rest (heart.rs, header version 28); 58 is the App Loader in the firmware (#155)
+pub const STUB_VERSION: u32 = 59;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
