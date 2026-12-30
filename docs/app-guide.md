@@ -449,7 +449,7 @@ have ~5 ms granularity (`next_event` in `fw/wp2-loader/src/app.rs`). Never spin 
 |---|---|---|
 | `now() -> u32` | ms since boot | May stand still in deep sleep: a time that goes on with the screen dark counts by `time()` and `Time::ms()`. Wraps after ~49.7 days: compare with `(a.wrapping_sub(b) as i32) >= 0`, as every example does |
 | `time() -> Option<Time>` (1.1) | local wall-clock time, hour 0–23 regardless of display format | `None` if the RTC is unavailable. `Time { year, month 1–12, day, hour, minute, second, weekday (0 = Sunday), millis, utc_offset_min }`; `utc_offset_min` is `i16::MIN` when the phone never synced a zone |
-| `hour_format() -> Option<HourFormat>` | [Watch display preference](hour-format.md) | `Some(Twelve)` or `Some(TwentyFour)`. Keep the app’s existing display default on `None` (older loader or unavailable preference). |
+| `hour_format() -> Option<HourFormat>` | [Watch display preference](hour-format.md) | `Some(Twelve)` or `Some(TwentyFour)`; `time_of_day::time`, `of_day` and `hour` write a time in it. Keep the app’s existing display default on `None` (older loader or unavailable preference). |
 
 ### Motor
 
