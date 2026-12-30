@@ -10,10 +10,11 @@ pub mod lv;
 pub mod stock;
 pub mod storage;
 pub mod memory;
+pub mod time_of_day;
 
 pub use display::{Display, DisplayError, Frame};
 
-/// The watch's time-of-day display preference. Time fields stay in 24-hour units.
+/// The watch's time-of-day display preference. Time fields stay in 24-hour units; [`time_of_day`] writes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HourFormat {
     Twelve,
