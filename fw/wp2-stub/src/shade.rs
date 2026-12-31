@@ -1,17 +1,19 @@
-//! Ember's own quick settings (header version 19, `shade`), after figOS's: the proc of view 1 in place of the stock
+//! Ember's Material 3 Expressive quick settings (header version 19, `shade`): the proc of view 1 in place of the stock
 //! control centre's presenter. The stock pulls it down over the face, follows the finger and puts it away as it did
 //! its own (docs/recon.md "Quick settings"); this lays it out with stock LVGL objects and the baked font (font.rs), so
 //! none of the stock view's pictures and fonts are loaded.
-//! Taps move as in figOS: colors, corners, the brightness level and the line's text change over a fraction of a second,
-//! each redrawing its own tile only.
-//! Six tiles, the battery (a tap: power saving, as the stock's tile), and a line that says what a tap did.
+//! Expressive Material 3 shape morphing and dynamic tonal surfaces: stadium pills (radius 44) morph into rounded
+//! squircles (radius 22) when active and compact soft-squares (radius 16) when pressed, using Material 3's
+//! emphasized-decelerate curve. Unchanged tiles and styles are skipped so only what changed is redrawn.
+//! Six tiles, the battery chip (a tap: power saving, as the stock's tile), and a feedback line.
 
 use core::ffi::c_void;
 use core::mem::transmute;
+use wp2_core::accent::{m3_palette, M3Palette};
 use wp2_core::cards::{FOCUS, PRELOAD};
 
-use crate::stock::*;
 use crate::font::{Font, ICONS36, ICONS44, TEXT24, TEXT28, TEXT32};
+use crate::stock::*;
 
 pub type Obj = *mut u8;
 
@@ -40,12 +42,14 @@ pub const TOP_LEFT: u32 = 1;
 pub const TOP_MID: u32 = 2;
 pub const CENTER: u32 = 9;
 pub const LEFT_MID: u32 = 7;
+#[allow(dead_code)]
+pub const RIGHT_MID: u32 = 8;
 const LABEL_DOT: u32 = 1;
 
 const fn rgb(c: u32) -> u32 {
     (c >> 19 & 0x1F) << 11 | (c >> 10 & 0x3F) << 5 | c >> 3 & 0x1F
 }
-// figOS's neutral scheme (components/figos/core/theme.c)
+// Material 3 neutral fallback tokens (dynamic accent-tinted surfaces come from `palette()`)
 const SURFACE_LOW: u32 = rgb(0x212021); // its 0x272529 comes out blue in RGB565
 pub const SURFACE: u32 = rgb(0x323033);
 pub const SURFACE_HIGH: u32 = rgb(0x4B484D);
@@ -54,11 +58,30 @@ pub const ON_SURFACE_VARIANT: u32 = rgb(0xD1CDD1);
 const OUTLINE: u32 = rgb(0x888489);
 const DISABLED: u32 = rgb(0x6A676B);
 
+// Material 3 Expressive shape scale (corner radii in px)
+/// Full stadium / pill (tile rest state: h / 2 = 44)
+pub const SHAPE_FULL: u32 = 44;
+/// Expressive squircle (checked / active tile morph)
+pub const SHAPE_LARGE: u32 = 22;
+/// Medium soft-square (pressed tile morph, M3 badges)
+pub const SHAPE_MEDIUM: u32 = 16;
+/// Compact squircle (checked battery chip, pressed pill chip)
+pub const SHAPE_SMALL: u32 = 12;
+/// Extra-small squircle (color swatches)
+#[allow(dead_code)]
+pub const SHAPE_XS: u32 = 10;
+
+/// Active Material 3 dark tonal palette derived from the user's or face's accent.
+pub fn palette() -> M3Palette {
+    m3_palette(crate::accent::system())
+}
+
 // the root's children, in the order `layout` makes them
 const TIME: i32 = 0;
 const BATTERY: i32 = 1;
 const TILES: i32 = 2;
 const LINE: i32 = 8;
+const HANDLE: i32 = 9;
 
 const TILE_W: i32 = 116;
 const TILE_H: i32 = 88;
@@ -126,11 +149,12 @@ static MOVING: [u16; 4] = [LV_STYLE_BG_COLOR as u16, LV_STYLE_TEXT_COLOR as u16,
 const fn over(time: u32) -> Transition {
     Transition { props: MOVING.as_ptr(), user_data: core::ptr::null(), path: ease_out, time, delay: 0 }
 }
-static PRESS: Transition = over(100);
+// Material 3 Expressive motion: snappy 85 ms tactile press, 260 ms emphasized-decelerate settle
+static PRESS: Transition = over(85);
 static SETTLE: Transition = over(SETTLE_MS as u32);
-const SETTLE_MS: i32 = 250;
+const SETTLE_MS: i32 = 260;
 
-/// lv_anim_path_cb_t: a cubic that starts fast and lands softly.
+/// lv_anim_path_cb_t: Material 3 Emphasized Decelerate curve.
 extern "C" fn ease_out(a: *const i32) -> i32 {
     let word = |i: usize| unsafe { *a.add(i) };
     wp2_core::accent::ease_out(word(ANIM_FROM), word(ANIM_TO), word(ANIM_GONE), word(ANIM_TIME))
@@ -189,6 +213,28 @@ pub fn moving(o: Obj) {
     style(o, LV_STYLE_TRANSITION, &PRESS as *const Transition as u32, PRESSED);
 }
 
+/// Material 3 Expressive screen header in the active primary accent.
+#[allow(dead_code)]
+pub fn m3_header(root: Obj, title: &[u8], p: M3Palette) -> Obj {
+    let o = label(root, &TEXT32, title);
+    style(o, LV_STYLE_TEXT_COLOR, p.primary.into(), 0);
+    align(o, TOP_MID, 0, 48);
+    o
+}
+
+/// Material 3 Expressive interactive card with animated corner morphing (36 px -> 18 px pressed) and tonal elevation.
+/// 418 px wide (x 24..442, matching docs/ui-style.md) so the top corners stay cleanly inside the 466 px round bezel.
+#[allow(dead_code)]
+pub fn m3_card(root: Obj, y: i32, p: M3Palette, clicked: extern "C" fn(*mut u8), user_data: usize) -> Obj {
+    let row = boxed(root, 418, 120, 36, p.surface.into());
+    align(row, TOP_MID, 0, y);
+    moving(row);
+    style(row, LV_STYLE_BG_COLOR, p.surface_high.into(), PRESSED);
+    style(row, LV_STYLE_RADIUS, 18, PRESSED);
+    on_click(row, clicked, user_data);
+    row
+}
+
 pub fn prop(id: u32) -> u32 {
     let mut out = [0u32; 4]; // the ones read here are 4 bytes at most
     stock!(UX2SYS_GET, fn(u32, *mut u32) -> i32)(id, out.as_mut_ptr());
@@ -236,19 +282,20 @@ fn layout(scr: Obj) -> Obj {
     style(time, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
     align(time, TOP_MID, 0, 14);
 
-    let pill = boxed(root, 140, 48, 24, SURFACE_LOW);
+    // Battery status chip: full pill (24) -> squircle (14) when power saving -> compact (12) pressed
+    let pill = boxed(root, 152, 48, 24, SURFACE_LOW);
     align(pill, TOP_MID, 0, 62);
     let icon = label(pill, &ICONS36, "\u{E107}\0".as_bytes());
-    align(icon, LEFT_MID, 14, 0);
+    align(icon, LEFT_MID, 16, 0);
     let percent = label(pill, &TEXT28, b"100%\0");
     align(percent, LEFT_MID, 54, 0);
     on_click(pill, tapped, BATTERY_TAP);
 
     for i in 0..6 {
-        let tile = boxed(root, TILE_W, TILE_H, 44, SURFACE);
+        let tile = boxed(root, TILE_W, TILE_H, SHAPE_FULL, SURFACE);
         align(tile, TOP_LEFT, 47 + i % 3 * 128, 128 + i / 3 * 100);
         if i as usize == BRIGHTNESS {
-            // the level, cut by the tile's corners (a gradient goes to hardware the emulator does not have)
+            // tonal level indicator clipped by the tile's morphing corners
             style(tile, LV_STYLE_CLIP_CORNER, 1, 0);
             align(boxed(tile, 0, TILE_H, 0, SURFACE_HIGH), LEFT_MID, 0, 0);
         }
@@ -260,10 +307,11 @@ fn layout(scr: Obj) -> Obj {
         let o = child(root, i);
         moving(o);
         style(o, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
-        // figOS: on = the accent and a tighter corner, pressed = tighter still
-        style(o, LV_STYLE_RADIUS, if i == BATTERY { 24 } else { 36 }, CHECKED);
-        style(o, LV_STYLE_RADIUS, 18, PRESSED);
-        style(o, LV_STYLE_RADIUS, 18, PRESSED | CHECKED);
+        // Material 3 Expressive shape morphing: stadium pill -> expressive squircle when active -> compact square pressed
+        let (checked_r, pressed_r) = if i == BATTERY { (14, SHAPE_SMALL) } else { (SHAPE_LARGE, SHAPE_MEDIUM) };
+        style(o, LV_STYLE_RADIUS, checked_r, CHECKED);
+        style(o, LV_STYLE_RADIUS, pressed_r, PRESSED);
+        style(o, LV_STYLE_RADIUS, pressed_r, PRESSED | CHECKED);
         style(o, LV_STYLE_BG_COLOR, SURFACE_HIGH, PRESSED);
     }
 
@@ -273,7 +321,8 @@ fn layout(scr: Obj) -> Obj {
     style(line, LV_STYLE_TEXT_ALIGN, 2, 0);
     style(line, LV_STYLE_TEXT_COLOR, ON_SURFACE_VARIANT, 0);
     align(line, TOP_MID, 0, 344);
-    align(boxed(root, 40, 6, 3, OUTLINE), TOP_MID, 0, 438);
+    // M3 expressive drag handle pill
+    align(boxed(root, 44, 6, 3, OUTLINE), TOP_MID, 0, 438);
     root
 }
 
@@ -294,20 +343,45 @@ fn refresh(root: Obj) {
     set_text(child(root, LINE), if prop(PROP_CONNECTED) & 0xFF != 0 { b"Phone connected\0" } else { b"Phone not connected\0" });
 }
 
-/// The tiles and the battery.
-fn states(root: Obj) {
-    let (on, ink) = crate::accent::system();
+/// Applies the M3 tonal palette across the shade only when the active accent changed (avoids redrawing every tile on taps).
+fn sync_palette(root: Obj) {
+    let p = palette();
+    let get = stock!(LV_OBJ_GET_STYLE_PROP, fn(Obj, u32, u32) -> u32);
+    let fill = child(child(root, TILES + BRIGHTNESS as i32), 0);
+    let line = child(root, LINE);
+    // LINE has transparent BG_OPA = 0, so its BG_COLOR caches p.primary across all 65,536 colors (both WP2 & WP3)
+    if get(line, 0, LV_STYLE_BG_COLOR) == u32::from(p.primary)
+        && get(fill, 0, LV_STYLE_BG_COLOR) == u32::from(p.primary_container)
+    {
+        return;
+    }
+    style(line, LV_STYLE_BG_COLOR, p.primary.into(), 0);
+    style(fill, LV_STYLE_BG_COLOR, p.primary_container.into(), 0);
+    style(child(root, HANDLE), LV_STYLE_BG_COLOR, p.outline.into(), 0);
+    style(child(root, BATTERY), LV_STYLE_BG_COLOR, p.surface_low.into(), 0);
     for i in BATTERY..LINE {
         let o = child(root, i);
-        style(o, LV_STYLE_BG_COLOR, on.into(), CHECKED);
-        style(o, LV_STYLE_TEXT_COLOR, ink.into(), CHECKED);
+        if i != BATTERY {
+            style(o, LV_STYLE_BG_COLOR, p.surface.into(), 0);
+        }
+        style(o, LV_STYLE_BG_COLOR, p.surface_high.into(), PRESSED);
+        style(o, LV_STYLE_BG_COLOR, p.primary.into(), CHECKED);
+        style(o, LV_STYLE_TEXT_COLOR, p.on_primary.into(), CHECKED);
     }
+}
+
+/// The tiles and the battery.
+fn states(root: Obj) {
+    sync_palette(root);
     let tile = |i: usize| child(root, TILES + i as i32);
     set_state(tile(DND), CHECKED, prop(PROP_DND_NOW) != 0);
     set_state(tile(AOD), CHECKED, prop(PROP_AOD) != 0);
     let connected = prop(PROP_CONNECTED) & 0xFF != 0;
-    style(tile(FIND), LV_STYLE_TEXT_COLOR, if connected { ON_SURFACE } else { DISABLED }, 0);
-    // automatic: no level, the whole tile in the accent
+    let want_find = if connected { ON_SURFACE } else { DISABLED };
+    if stock!(LV_OBJ_GET_STYLE_PROP, fn(Obj, u32, u32) -> u32)(tile(FIND), 0, LV_STYLE_TEXT_COLOR) != want_find {
+        style(tile(FIND), LV_STYLE_TEXT_COLOR, want_find, 0);
+    }
+    // automatic: no level, the whole tile in the accent squircle
     let level = prop(PROP_BRIGHTNESS);
     let (auto, tile) = (level & AUTO != 0, tile(BRIGHTNESS));
     set_state(tile, CHECKED, auto);

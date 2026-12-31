@@ -506,23 +506,48 @@ extern "C" fn clicked(_e: *mut u8) {
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(LOADER_VIEW, 0);
 }
 
-// Own artwork: a filled circle with a 2x2 grid of rounded squares, antialiased; distances in 1/16 px.
+// Own artwork: a filled Material 3 squircle (L4 superellipse) with a 2x2 grid of rounded squares, antialiased;
+// 4-way quadrant symmetry cuts the pixel work by 4x. Distances in 1/16 px.
 fn draw_icon(out: &mut [u8]) {
     const C: i32 = ICON as i32 * 8;
     const SQ: i32 = 17 * 16;
     const GAP: i32 = 6 * 16;
     const R: i32 = 5 * 16;
-    for y in 0..ICON {
-        for x in 0..ICON {
-            let (px, py) = (x as i32 * 16 + 8 - C, y as i32 * 16 + 8 - C);
-            let circle = cover(isqrt(px * px + py * py) - C);
-            // each square's centre is (SQ + GAP) / 2 from the icon centre on both axes
-            let (qx, qy) = (px.abs() - (SQ + GAP) / 2, py.abs() - (SQ + GAP) / 2);
-            let (qx, qy) = (qx.abs() - (SQ / 2 - R), qy.abs() - (SQ / 2 - R));
-            let glyph = cover(isqrt(qx.max(0).pow(2) + qy.max(0).pow(2)) + qx.max(qy).min(0) - R);
+    const HALF: usize = ICON / 2;
+    const R_HALF: u64 = (ICON - 3) as u64;
+    const R_SCALED: i32 = (R_HALF * 16) as i32;
+    const IN4: u64 = (R_HALF - 2) * (R_HALF - 2) * (R_HALF - 2) * (R_HALF - 2);
+    const OUT4: u64 = (R_HALF + 2) * (R_HALF + 2) * (R_HALF + 2) * (R_HALF + 2);
+    for y in 0..HALF {
+        let py = (ICON - 1 - 2 * y) as u64;
+        let py4 = py * py * py * py;
+        let py16 = C - (y as i32 * 16 + 8);
+        let qy = (py16 - (SQ + GAP) / 2).abs() - (SQ / 2 - R);
+        let row_top = y * ICON;
+        let row_bot = (ICON - 1 - y) * ICON;
+        for x in 0..HALF {
+            let px = (ICON - 1 - 2 * x) as u64;
+            let s4 = px * px * px * px + py4;
+            let a = if s4 <= IN4 {
+                255u8
+            } else if s4 >= OUT4 {
+                0u8
+            } else {
+                let norm = (s4 << 16).isqrt().isqrt() as i32;
+                let v = R_SCALED + 16 - norm;
+                if v <= 0 { 0 } else if v >= 32 { 255 } else { ((v * 255) >> 5) as u8 }
+            };
+            let px16 = C - (x as i32 * 16 + 8);
+            let qx = (px16 - (SQ + GAP) / 2).abs() - (SQ / 2 - R);
+            let d = (qx.max(0).pow(2) + qy.max(0).pow(2)) as u32;
+            let glyph = cover(d.isqrt() as i32 + qx.max(qy).min(0) - R);
             let c = mix(CIRCLE, GLYPH, glyph);
-            let i = (y * ICON + x) * 3;
-            out[i..i + 3].copy_from_slice(&[c as u8, (c >> 8) as u8, (circle * 255 / 16) as u8]);
+            let pixel = [c as u8, (c >> 8) as u8, a];
+            let rx = ICON - 1 - x;
+            for idx in [row_top + x, row_top + rx, row_bot + x, row_bot + rx] {
+                let i = idx * 3;
+                out[i..i + 3].copy_from_slice(&pixel);
+            }
         }
     }
 }
@@ -538,23 +563,4 @@ fn mix(a: u16, b: u16, t: i32) -> u16 {
         (((ca * (16 - t) + cb * t + 8) / 16) as u16) << shift
     };
     ch(11, 31) | ch(5, 63) | ch(0, 31)
-}
-
-fn isqrt(n: i32) -> i32 {
-    let mut x = n as u32;
-    let mut r = 0u32;
-    let mut bit = 1u32 << 30;
-    while bit > x {
-        bit >>= 2;
-    }
-    while bit != 0 {
-        if x >= r + bit {
-            x -= r + bit;
-            r = (r >> 1) + bit;
-        } else {
-            r >>= 1;
-        }
-        bit >>= 2;
-    }
-    r as i32
 }

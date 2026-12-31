@@ -24,9 +24,8 @@ const PAGE: usize = LIST + 1;
 const TOTAL: usize = LIST + 2;
 const STATE: usize = LIST + 3;
 
-// figOS's neutral scheme: track, timeText
-const TRACK: u16 = 0x3186; // #303030
-const THUMB: u16 = 0xC638; // #C6C6C6
+// Material 3 tonal scroll indicator: subtle accent-tinted surface track + crisp high-contrast onSurface thumb
+const THUMB: u16 = 0xEF5D; // #ECE6EB (M3 onSurface: keeps red > 100 on dimmed panel in all accents)
 /// lv_img_dsc_t's first word: TRUE_COLOR_ALPHA (RGB565 and an opacity byte)
 const HEADER: u32 = 5 | (W as u32) << 10 | (H as u32) << 21;
 /// Before the pixels, like the stock's resource cache has it: the emulator's GPU knows the format by it, the watch's
@@ -114,7 +113,8 @@ fn draw(ctx: *mut u8, bar: Obj, s: &mut State) {
         let p = &mut s.pictures[s.turn];
         if p.of != of {
             p.of = of;
-            scrollbar::draw(&of.0, TRACK, THUMB, of.1, &mut p.px);
+            let track = wp2_core::accent::m3_palette(crate::accent::system()).surface;
+            scrollbar::draw(&of.0, track, THUMB, of.1, &mut p.px);
             sync_psram(p.head.as_mut_ptr() as *mut u8, (HEAD + BYTES) as u32);
         }
     }

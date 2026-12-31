@@ -28,7 +28,8 @@ static CARD: Look = Look {
         button(MEDIA_PLAY, 172, 108, PLAY_ICON),
         button(MEDIA_NEXT, 282, 92, NEXT_ICON),
     ],
-    corners: (18, 12),
+    // M3 Expressive morph: pill (31) -> squircle (16) playing -> compact soft-square (10) pressed
+    corners: (16, 10),
     level: None,
 };
 

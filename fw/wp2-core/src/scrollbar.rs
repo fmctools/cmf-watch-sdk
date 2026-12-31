@@ -49,31 +49,61 @@ fn point(at: i32) -> (i32, i32) {
 
 /// Draws the pieces into `px` (BYTES of it), the track and the thumb in their RGB565 colours, at `opa` of 255.
 pub fn draw(pieces: &Pieces, track: u16, thumb: u16, opa: i32, px: &mut [u8]) {
+    let opa = opa.clamp(0, 255);
+    if opa == 0 {
+        px.fill(0);
+        return;
+    }
     let ends = pieces.map(|p| p.map(|(a, b)| (point(a), point(b))));
-    for (i, px) in px.chunks_exact_mut(3).enumerate() {
-        let x = (LEFT + i as i32 % W) * ONE + ONE / 2;
-        let y = (TOP + i as i32 / W) * ONE + ONE / 2;
-        // from the centre line, in 1/256 px: sqrt(r^2 + t) - r = q - q^2 / 2r, q = t / 2r
-        let q = (x * x + y * y - RADIUS * RADIUS) * 4 / (2 * RADIUS);
-        let line = (q - q * q / (8 * RADIUS)).abs();
-        let (mut best, mut color) = (0, 0);
-        for (i, piece) in ends.iter().enumerate() {
-            let &Some((a, b)) = piece else { continue };
-            // past an end (the sign of the cross product) it is the distance to the end
-            let far = if a.0 * y < a.1 * x {
-                distance(x - a.0, y - a.1)
-            } else if b.0 * y > b.1 * x {
-                distance(x - b.0, y - b.1)
-            } else {
-                line
-            };
-            let cover = (6 * 256 + 128 - far).clamp(0, 256);
-            if cover > best {
-                (best, color) = (cover, if i == 1 { thumb } else { track });
+    let r2 = RADIUS * RADIUS;
+    let track_le = track.to_le_bytes();
+    let thumb_le = thumb.to_le_bytes();
+    const REACH: i32 = 6 * 256 + 128;
+    let mut off = 0usize;
+    for row in 0..H {
+        let y = (TOP + row) * ONE + ONE / 2;
+        let y2_r2 = y * y - r2;
+        for col in 0..W {
+            let x = (LEFT + col) * ONE + ONE / 2;
+            // from the centre line, in 1/256 px: sqrt(r^2 + t) - r = q - q^2 / 2r, q = t / 2r
+            let q = (x * x + y2_r2) * 4 / (2 * RADIUS);
+            let line = (q - q * q / (8 * RADIUS)).abs();
+            // every piece and its round ends lie on RADIUS, so by the triangle inequality dist(P, end) >= line
+            if line >= REACH {
+                px[off] = 0;
+                px[off + 1] = 0;
+                px[off + 2] = 0;
+                off += 3;
+                continue;
             }
+            let (mut best, mut is_thumb) = (0, false);
+            for (i, piece) in ends.iter().enumerate() {
+                let &Some((a, b)) = piece else { continue };
+                // past an end (the sign of the cross product) it is the distance to the end
+                let far = if a.0 * y < a.1 * x {
+                    distance(x - a.0, y - a.1)
+                } else if b.0 * y > b.1 * x {
+                    distance(x - b.0, y - b.1)
+                } else {
+                    line
+                };
+                let cover = (REACH - far).clamp(0, 256);
+                if cover > best {
+                    (best, is_thumb) = (cover, i == 1);
+                }
+            }
+            if best == 0 {
+                px[off] = 0;
+                px[off + 1] = 0;
+                px[off + 2] = 0;
+            } else {
+                let c = if is_thumb { thumb_le } else { track_le };
+                px[off] = c[0];
+                px[off + 1] = c[1];
+                px[off + 2] = ((best * opa) >> 8) as u8;
+            }
+            off += 3;
         }
-        let [lo, hi] = color.to_le_bytes();
-        px.copy_from_slice(&[lo, hi, (best * opa.clamp(0, 255) / 256) as u8]);
     }
 }
 

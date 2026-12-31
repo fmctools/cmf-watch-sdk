@@ -61,11 +61,12 @@ const fn button(cmd: u8, at: (i32, i32), size: (i32, i32), icon: &'static [u8], 
     Button { cmd, x: at.0, y: at.1, w: size.0, h: size.1, icon, font }
 }
 
-/// figOS apps/player BTN
+/// Material 3 Expressive player layout: circle play button morphing to squircle (32) when playing and soft-square (20)
+/// when pressed; stadium transport capsules and tonal volume pills.
 static SCREEN: Look = Look {
     w: 466,
     h: 466,
-    empty: (100, 196, Some(242)),
+    empty: (94, 196, Some(242)),
     title: (66, 288),
     artist: (112, 320),
     buttons: &[
@@ -75,14 +76,15 @@ static SCREEN: Look = Look {
         button(MEDIA_VOLUME_DOWN, (181, 356), (88, 88), "\u{E006}\0".as_bytes(), &ICONS44),
         button(MEDIA_VOLUME_UP, (285, 356), (88, 88), "\u{E007}\0".as_bytes(), &ICONS44),
     ],
-    corners: (36, 24),
+    corners: (32, 20),
     level: Some(414),
 };
 pub const PREVIOUS_ICON: &[u8] = "\u{E200}\0".as_bytes();
 pub const PLAY_ICON: &[u8] = "\u{E201}\0".as_bytes();
 const PAUSE_ICON: &[u8] = "\u{E202}\0".as_bytes();
 pub const NEXT_ICON: &[u8] = "\u{E203}\0".as_bytes();
-const LEVEL_W: i32 = 120;
+const LEVEL_W: i32 = 128;
+const LEVEL_H: i32 = 10;
 
 /// The stock's fonts the track is in, opened when a text needs them: the title's, the artist's, and the one with every
 /// script for both.
@@ -243,9 +245,11 @@ fn layout(parent: Obj, look: &'static Look, state: *mut State) -> Obj {
 
     let empty = clear(root);
     let (note, title, body) = look.empty;
-    let circle = boxed(empty, 72, 72, 36, 0);
-    align(circle, TOP_MID, 0, note);
-    align(label(circle, &ICONS36, "\u{E100}\0".as_bytes()), CENTER, 0, 0);
+    // Material 3 Expressive squircle badge (84x84, radius 26 on screen; 72x72, radius 22 on widget)
+    let (badge_s, badge_r) = if look.level.is_some() { (84, 26) } else { (72, 22) };
+    let badge = boxed(empty, badge_s, badge_s, badge_r, 0);
+    align(badge, TOP_MID, 0, note);
+    align(label(badge, &ICONS36, "\u{E100}\0".as_bytes()), CENTER, 0, 0);
     text(empty, &TEXT32, title, look.w - 60, ON_SURFACE);
     if let Some(y) = body {
         text(empty, &TEXT28, y, 340, ON_SURFACE_VARIANT);
@@ -262,19 +266,16 @@ fn layout(parent: Obj, look: &'static Look, state: *mut State) -> Obj {
         align(o, CENTER, b.x - look.w / 2, b.y - look.h / 2);
         align(label(o, b.font, b.icon), CENTER, 0, 0);
         style(o, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
-        // as in the quick settings: a tighter corner under the finger, and on play while it plays
+        // Material 3 Expressive shape morphing: circle -> squircle while playing, soft-square while pressed
         style(o, LV_STYLE_RADIUS, look.corners.0, CHECKED);
         style(o, LV_STYLE_RADIUS, look.corners.1, PRESSED);
         style(o, LV_STYLE_RADIUS, look.corners.1, PRESSED | CHECKED);
-        if matches!(b.cmd, MEDIA_VOLUME_DOWN | MEDIA_VOLUME_UP) {
-            style(o, LV_STYLE_BG_COLOR, SURFACE_HIGH, PRESSED);
-        }
         on_click(o, tapped, state as usize);
     }
     if let Some(y) = look.level {
-        let level = boxed(player, LEVEL_W, 8, 4, SURFACE);
+        let level = boxed(player, LEVEL_W, LEVEL_H, LEVEL_H as u32 / 2, SURFACE);
         align(level, TOP_MID, 0, y);
-        align(boxed(level, 0, 8, 4, 0), LEFT_MID, 0, 0);
+        align(boxed(level, 0, LEVEL_H, LEVEL_H as u32 / 2, 0), LEFT_MID, 0, 0);
     }
     root
 }
@@ -354,15 +355,30 @@ fn colors(s: &mut State) {
         return;
     }
     s.accent = Some(now);
-    let (on, ink) = (u32::from(now.0), u32::from(now.1));
-    // figOS's primaryContainer is close to the ink on the accent
-    for (o, bg, fg) in [(child(child(s.root, EMPTY), 0), ink, on), (button_of(s, PLAY - 1), ink, on),
-                        (button_of(s, PLAY), on, ink), (button_of(s, PLAY + 1), ink, on)] {
-        style(o, LV_STYLE_BG_COLOR, bg, 0);
-        style(o, LV_STYLE_TEXT_COLOR, fg, 0);
+    let p = wp2_core::accent::m3_palette(now);
+    // 3-tier Material 3 tonal hierarchy: hero Play (primary), transport Prev/Next (secondaryContainer),
+    // empty squircle badge (primaryContainer), volume controls & track (surfaceContainer / surfaceContainerHigh)
+    for (o, bg, fg, pressed) in [
+        (child(child(s.root, EMPTY), 0), p.primary_container, p.on_primary_container, None),
+        (button_of(s, PLAY - 1), p.secondary_container, p.on_secondary_container, Some(p.primary_container)),
+        (button_of(s, PLAY), p.primary, p.on_primary, None),
+        (button_of(s, PLAY + 1), p.secondary_container, p.on_secondary_container, Some(p.primary_container)),
+    ] {
+        style(o, LV_STYLE_BG_COLOR, bg.into(), 0);
+        style(o, LV_STYLE_TEXT_COLOR, fg.into(), 0);
+        if let Some(pr) = pressed {
+            style(o, LV_STYLE_BG_COLOR, pr.into(), PRESSED);
+        }
+    }
+    for i in (PLAY + 2)..s.look.buttons.len() {
+        let o = button_of(s, i);
+        style(o, LV_STYLE_BG_COLOR, p.surface.into(), 0);
+        style(o, LV_STYLE_BG_COLOR, p.surface_high.into(), PRESSED);
     }
     if s.look.level.is_some() {
-        style(child(button_of(s, s.look.buttons.len()), 0), LV_STYLE_BG_COLOR, on, 0);
+        let level = button_of(s, s.look.buttons.len());
+        style(level, LV_STYLE_BG_COLOR, p.surface.into(), 0);
+        style(child(level, 0), LV_STYLE_BG_COLOR, p.primary.into(), 0);
     }
 }
 

@@ -146,8 +146,18 @@ extern "C" fn picture(pixels: *mut u8, size: u32) {
                 // repaint below, which recolors its accent like any other picture
                 if i < APPS {
                     match icon_type() {
-                        ICONS_ACCENT => accent::paint_accent(px, baked_mine(i), system().0),
-                        ICONS_FMC => accent::paint(px, baked(i)),
+                        ICONS_ACCENT => {
+                            accent::paint_accent(px, baked_mine(i), system().0);
+                            if word(4) == word(5) {
+                                accent::mask_squircle(px, word(4) as usize);
+                            }
+                        }
+                        ICONS_FMC => {
+                            accent::paint(px, baked(i));
+                            if word(4) == word(5) {
+                                accent::mask_squircle(px, word(4) as usize);
+                            }
+                        }
                         _ => accent::repaint(px, word(6) as usize, system),
                     }
                 } else if icon_type() != ICONS_STOCK {

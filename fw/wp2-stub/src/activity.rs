@@ -112,6 +112,7 @@ pub fn text(parent: Obj, font: &'static Font, words: &[u8], (x, y): (i32, i32), 
 }
 
 fn rings(scr: Obj) -> Obj {
+    let p = palette();
     let rings = boxed(scr, 466, 466, 0, BLACK);
     for i in 0..3 {
         let (r, color) = (R[i], ring(i).into());
@@ -132,11 +133,16 @@ fn rings(scr: Obj) -> Obj {
     for (r, icon) in R.into_iter().zip(RING_ICONS) {
         text(rings, &ICONS28, icon, (233, MID_Y - r), BLACK);
     }
-    text(rings, &TEXT28, b"Activity\0", (233, 40), GREY);
-    let steps = text(rings, &TEXT28, b"0\0", (233, 426), GREY);
+    text(rings, &TEXT28, b"Activity\0", (233, 40), p.primary.into());
+    // Material 3 tonal stadium pill chip for today's steps
+    let chip = boxed(rings, 188, 44, 22, p.surface_low.into());
+    at(chip, 233, 426);
+    let steps = label(chip, &TEXT28, b"0\0");
+    style(steps, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
     style(steps, LV_STYLE_PAD_LEFT, 36, 0);
+    align(steps, CENTER, 0, 0);
     let icon = label(steps, &ICONS28, STEPS_ICON);
-    style(icon, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
+    style(icon, LV_STYLE_TEXT_COLOR, p.primary.into(), 0);
     align(icon, LEFT_MID, -36, 0);
     rings
 }
@@ -237,7 +243,7 @@ fn refresh() {
         let (x, degrees) = if left > 0 { (-LINE / 2, 90 + left) } else { (LINE / 2, 270 + right) };
         end_at(part(5), (233 + x, MID_Y), R[i], degrees);
     }
-    set_text(child(look, STEPS), &grouped(today[3].0));
+    set_text(child(child(look, STEPS), 0), &grouped(today[3].0));
 }
 
 fn line(o: Obj, from: i32, to: i32, y: i32) {

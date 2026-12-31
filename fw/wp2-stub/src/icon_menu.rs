@@ -1,9 +1,6 @@
-//! The icons of the app list and the Grid (stub 60): "Icon type" in the stock Settings opens this. One row, a tap
-//! cycles it: FMC (the default: fw/icons/apps, figOS's Material glyphs), Accent (fw/icons/mine, Hugeicons tinted by the
-//! accent: dull dark disc, vivid light stroke) or Stock (the stock's own pictures, repainted in the accent like any other). The
-//! choice is one byte in ICONS_PATH, read at boot with the accent (accent.rs `load`); the Settings rows' glyphs
-//! follow only Stock, which restores them. It is laid out like the stock Settings, out of the quick settings'
-//! helpers (shade.rs), as activity_menu.rs does.
+//! The icons of the app list and the Grid (stub 60): "Icon type" in the stock Settings opens this. One Material 3
+//! Expressive morphing card with a tonal value pill; a tap cycles FMC (default: Material Symbols in M3 squircles),
+//! Accent (Hugeicons tinted by the accent in M3 squircles) or Stock (the stock's circular pictures).
 //! ponytail: one row fits the screen; a second needs the list to scroll
 
 use core::ffi::c_void;
@@ -13,7 +10,7 @@ use wp2_core::fs;
 use wp2_core::layout::{icon_type_name, DIR, ICONS_PATH, ICONS_STOCK};
 
 use crate::accent::icon_type;
-use crate::font::{TEXT28, TEXT32};
+use crate::font::{TEXT24, TEXT28, TEXT32};
 use crate::shade::*;
 use crate::stock::*;
 
@@ -21,32 +18,42 @@ use crate::stock::*;
 /// but the breathing exercise opened it (breath_result_view 0x8F is Activity's screen)
 pub const VIEW: u32 = 0x8C;
 
-/// the stock rows'
-const ROW_BG: u32 = 0x2966;
-const SUBTITLE: u32 = 0xAD55;
-// the root's children, and the row's
+// the root's children: 0 header, 1 card, 2 hint pill; card's child 2 is the value pill (child 0 is the text)
 const ROW: i32 = 1;
-const VALUE: i32 = 1;
+const VALUE_PILL: i32 = 2;
+const HINT_PILL: i32 = 2;
 
 fn layout(scr: Obj) -> Obj {
+    let p = palette();
     let root = boxed(scr, 466, 466, 0, 0);
-    let title = label(root, &TEXT32, b"Icon type\0");
-    style(title, LV_STYLE_TEXT_COLOR, 0xFFFF, 0);
-    align(title, TOP_MID, 0, 48);
-    let row = boxed(root, 434, 120, 40, ROW_BG);
-    align(row, TOP_MID, 0, 110);
-    style(row, LV_STYLE_BG_COLOR, SURFACE_HIGH, PRESSED);
-    for (font, text, y, color) in [(&TEXT32, b"Icons\0" as &[u8], -21, 0xFFFF), (&TEXT28, b"\0", 21, SUBTITLE)] {
-        let o = label(row, font, text);
-        style(o, LV_STYLE_TEXT_COLOR, color, 0);
-        align(o, LEFT_MID, 36, y);
-    }
-    on_click(row, tapped, 0);
+    m3_header(root, b"Icon type\0", p);
+    let row = m3_card(root, 110, p, tapped, 0);
+    let title = label(row, &TEXT32, b"Icons\0");
+    style(title, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
+    align(title, LEFT_MID, 32, -20);
+    let sub = label(row, &TEXT24, b"Shape & style\0");
+    style(sub, LV_STYLE_TEXT_COLOR, ON_SURFACE_VARIANT, 0);
+    align(sub, LEFT_MID, 32, 20);
+    let chip = boxed(row, 132, 46, 23, p.primary_container.into());
+    align(chip, RIGHT_MID, -26, 0);
+    let val = label(chip, &TEXT28, b"\0");
+    style(val, LV_STYLE_TEXT_COLOR, p.on_primary_container.into(), 0);
+    align(val, CENTER, 0, 0);
+
+    // M3 tonal note pill explaining the active icon shape
+    let note = boxed(root, 356, 54, 27, p.surface_low.into());
+    align(note, TOP_MID, 0, 254);
+    let hint = label(note, &TEXT24, b"\0");
+    style(hint, LV_STYLE_TEXT_COLOR, ON_SURFACE_VARIANT, 0);
+    align(hint, CENTER, 0, 0);
     root
 }
 
 fn refresh(root: Obj) {
-    set_text(child(child(root, ROW), VALUE), icon_type_name(icon_type()));
+    let kind = icon_type();
+    set_text(child(child(child(root, ROW), VALUE_PILL), 0), icon_type_name(kind));
+    let hint: &[u8] = if kind == ICONS_STOCK { b"Stock circular icons\0" } else { b"Material 3 squircle icons\0" };
+    set_text(child(child(root, HINT_PILL), 0), hint);
 }
 
 extern "C" fn tapped(_: *mut u8) {
