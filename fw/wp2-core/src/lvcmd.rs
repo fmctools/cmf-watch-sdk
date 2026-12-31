@@ -721,6 +721,41 @@ pub fn steps(buf: &[u8]) -> bool {
     buf.len() == 12 && buf[..4] == [0x22, 8, 0, 0]
 }
 
+/// A stock sport record as the firmware stores it (docs/abi-1.4.md, "Exercise"): 104 bytes, the first the
+/// sport type. `0` is a valid type (the 3 Pro's first), so an all-zero record is indistinguishable from no
+/// workout by content alone; the count says whether any exist.
+pub const EXERCISE_LEN: usize = 104;
+
+/// EXERCISE record (op 0x28, handle 0), alone in a batch: `[0x28, len, 0, 0, op, idx, payload…]`, len = payload
+/// + 2. op 0 = count: payload = 4 bytes, the loader overwrites with the stored-record count (u32 LE).
+/// op 1 = read: idx = record index, payload = [`EXERCISE_LEN`] bytes the loader overwrites (104 B stock record).
+/// op 2 = live: idx ignored, payload = [`EXERCISE_LEN`] bytes (the running workout's snapshot, ux2sys 0x34).
+/// op 3 = write: idx ignored, payload = [`EXERCISE_LEN`] bytes the app supplies; the loader appends it as a
+/// stored record (Nothing X then syncs it like a stock workout). On an older loader op 0x28 is `Malformed` (-22).
+pub fn exercise(buf: &[u8]) -> Option<(u8, u8)> {
+    let [0x28, len, 0, 0, op @ (0 | 1 | 2 | 3), idx, rest @ ..] = buf else {
+        return None;
+    };
+    let want = match op {
+        0 => 4,
+        _ => EXERCISE_LEN,
+    };
+    (usize::from(*len) == rest.len() + 2 && rest.len() == want).then_some((*op, *idx))
+}
+
+/// WEATHER_LEN bytes of the phone-pushed forecast (ux2sys 0x14, docs/abi-1.4.md, "Weather"): start hour at
+/// +2, current code +0xC, temperature (deg C) +0x10, 24 hours of {i32 deg C, u8 code} from +0x98, city +0x158.
+pub const WEATHER_LEN: usize = 0x1B0;
+
+/// WEATHER record (op 0x29, handle 0), alone in a batch: `[0x29, len_lo, 0, 0, payload…]` with len over 255
+/// split as `len = payload.len()` in the single length byte the batch format has, so the payload is the whole
+/// [`WEATHER_LEN`]: the loader overwrites it with the forecast (ux2sys 0x14). Read-only: apps get what
+/// Nothing X pushed for the stock weather app. On an older loader op 0x29 is `Malformed` (-22).
+pub fn weather(buf: &[u8]) -> bool {
+    // 0xB0 = 0x1B0 & 0xFF: the batch length byte carries the low 8 bits (records are u8-length-prefixed)
+    buf.len() == 4 + WEATHER_LEN && buf[..4] == [0x29, (WEATHER_LEN & 0xFF) as u8, 0, 0]
+}
+
 /// ALARM record (op 0x23, handle 0, payload = delay in ms, u32 LE, 0 = none), alone in a batch (docs/abi-1.4.md,
 /// "Alarms"). On an older loader op 0x23 is `Malformed` (-22), as 0x24.
 pub fn alarm(buf: &[u8]) -> Option<u32> {
@@ -1027,6 +1062,32 @@ mod tests {
     fn hour_format_is_not_a_gui_command() {
         // Older loaders send unknown requests here. A batch must never execute this as a GUI operation.
         assert_eq!(validate(&[0x27, 0, 0, 0], &Table::new(), 0), Err(Error::Malformed));
+    }
+
+    #[test]
+    fn exercise_weather_records() {
+        // count: 4-byte payload
+        assert_eq!(exercise(&[0x28, 6, 0, 0, 0, 0, 1, 2, 3, 4]), Some((0, 0)));
+        assert_eq!(exercise(&[0x28, 5, 0, 0, 0, 0, 1, 2, 3]), None, "short count payload");
+        // read/live/write: 104-byte payload
+        let mut r = std::vec![0x28, 106, 0, 0, 1, 3];
+        r.extend([7u8; 104]);
+        assert_eq!(exercise(&r), Some((1, 3)));
+        let mut w = std::vec![0x28, 106, 0, 0, 3, 0];
+        w.extend([9u8; 104]);
+        assert_eq!(exercise(&w), Some((3, 0)));
+        let mut l = std::vec![0x28, 106, 0, 0, 2, 0];
+        l.extend([5u8; 104]);
+        assert_eq!(exercise(&l), Some((2, 0)));
+        assert_eq!(exercise(&[0x28, 106, 0, 0, 4, 0]), None, "op 4 does not exist");
+        let short = &r[..r.len() - 1];
+        assert_eq!(exercise(short), None, "short record payload");
+        // weather: 432-byte payload, length byte carries 0xB0
+        let mut wtr = std::vec![0x29, 0xB0, 0, 0];
+        wtr.extend([3u8; 432]);
+        assert!(weather(&wtr));
+        assert!(!weather(&wtr[..wtr.len() - 1]));
+        assert!(!weather(&[0x29, 0xB0, 0, 0]));
     }
 
     #[test]

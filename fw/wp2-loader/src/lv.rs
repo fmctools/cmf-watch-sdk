@@ -279,6 +279,11 @@ pub fn tick() {
     } else if lvcmd::steps(buf) {
         // the record lies in the app block (checked in submit): its payload is the app's to overwrite
         steps(unsafe { (p as *mut u8).add(4) })
+    } else if let Some((op, idx)) = lvcmd::exercise(buf) {
+        // payload at +6 (op, idx header); a write reads it, reads overwrite it
+        exercise(op, idx, unsafe { (p as *mut u8).add(6) })
+    } else if lvcmd::weather(buf) {
+        weather(unsafe { (p as *mut u8).add(4) })
     } else if let Some(slot) = lvcmd::app_widget(buf) {
         crate::svc::app_widget(slot, unsafe { core::slice::from_raw_parts_mut((p as *mut u8).add(4), lvcmd::APP_WIDGET_LEN) })
     } else if let Some(slot) = lvcmd::app_open(buf) {
@@ -309,6 +314,70 @@ fn steps(out: *mut u8) -> i32 {
             unsafe { core::ptr::copy_nonoverlapping(buf as *const u8, out.add(4 * i), 4) };
         }
         0
+    }
+}
+
+/// EXERCISE (docs/abi-1.4.md, "Exercise"): the stock sport records, read and written through the stock's own
+/// ux2sys properties and flash store, on this (UI) thread as the stock record view does. op 0 count, 1 read
+/// stored, 2 read live, 3 append stored; `out` is the record payload in the app block (104 B, 4 B for count).
+/// Records are personal data (time, distance, HR, route-less summaries): the loader never logs them.
+fn exercise(op: u8, idx: u8, out: *mut u8) -> i32 {
+    #[cfg(feature = "wp3")]
+    {
+        let _ = (op, idx, out);
+        -95 // WP3's sport-record properties are not re-derived yet (model.rs)
+    }
+    #[cfg(not(feature = "wp3"))]
+    {
+        use crate::plat::stock::{EXERCISE_LEN, PROP_SPORT_COUNT, PROP_SPORT_CURSOR, PROP_SPORT_LIVE, PROP_SPORT_RECORD, SPORT_APPEND, SPORT_BUF, SPORT_VALID_NUM, UX2SYS_GET, UX2SYS_SET};
+        let get: extern "C" fn(u32, *mut u32) -> i32 = stock!(UX2SYS_GET, fn(u32, *mut u32) -> i32);
+        let set: extern "C" fn(u32, *const u32) -> i32 = stock!(UX2SYS_SET, fn(u32, *const u32) -> i32);
+        // The stock getters return 0 (count/live/weather) or the byte count 104 (record) on success,
+        // negative on failure: map any non-negative to 0 here.
+        let ok = |rc: i32| if rc >= 0 { 0 } else { rc };
+        match op {
+            // count: the 0x3E getter (it has no setter; calling one asserts in the stock)
+            0 => ok(get(PROP_SPORT_COUNT, out as *mut u32)),
+            // read stored: cursor (0x3D, reads a u32 index) then the record (0x3C)
+            1 => {
+                let i = u32::from(idx);
+                if set(PROP_SPORT_CURSOR, &i) != 0 {
+                    return -22;
+                }
+                ok(get(PROP_SPORT_RECORD, out as *mut u32))
+            }
+            // read live: the running workout's snapshot (0x34)
+            2 => ok(get(PROP_SPORT_LIVE, out as *mut u32)),
+            // write stored: the stock writer streams the type-7 RAM buffer (0xB8 object: SN tags, count
+            // u16 at +8, payload at +0x0C, the 104 B record at +0x44), so stage the app's record there
+            // first, as the stock sport-end save does, then append (it stamps the SN tags itself).
+            _ => {
+                let buf = SPORT_BUF as *mut u8;
+                unsafe {
+                    core::ptr::copy_nonoverlapping(out, buf.add(0x44), EXERCISE_LEN);
+                    let n = stock!(SPORT_VALID_NUM, fn(u32) -> i32)(7);
+                    let at = if n >= 15 { 14 } else { n.max(0) as usize };
+                    core::ptr::write_volatile(buf.add(8) as *mut u16, (at + 1) as u16);
+                }
+                stock!(SPORT_APPEND, fn(u32, i32) -> i32)(7, -1)
+            }
+        }
+    }
+}
+
+/// WEATHER (docs/abi-1.4.md, "Weather"): the forecast Nothing X pushed for the stock weather app, copied
+/// through ux2sys 0x14 as the stock weather card reads it. Read-only; `out` is the payload in the app block.
+fn weather(out: *mut u8) -> i32 {
+    #[cfg(feature = "wp3")]
+    {
+        let _ = out;
+        -95
+    }
+    #[cfg(not(feature = "wp3"))]
+    {
+        use crate::plat::stock::{PROP_WEATHER, UX2SYS_GET};
+        let rc = stock!(UX2SYS_GET, fn(u32, *mut u32) -> i32)(PROP_WEATHER, out as *mut u32);
+        if rc >= 0 { 0 } else { rc }
     }
 }
 

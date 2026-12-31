@@ -796,6 +796,38 @@ the counter with floats. So a call waits for the UI tick, and for the wake while
 always-on display). `0`; `-95` on the Watch 3 Pro (its block is not known yet); `-22` on an older loader. Steps are personal
 data: apps do not log them.
 
+## Exercise (WP2 loader, no ABI bump)
+
+SDK: `Api::exercise_count() -> Option<u32>`, `Api::exercise_read(idx) -> Option<Exercise>`,
+`Api::exercise_live() -> Option<Exercise>`, `Api::exercise_write(&rec) -> i32`. Proof: the emulator
+`exercise-probe` (count → write → read-back → live, all through the SDK; UART `data_storage_write type:7`);
+not yet on hardware, and Nothing X's pull of a written record is untested. Stock side: the firmware's sport
+records live in its flash record store (type 7, at most 15, a 104 B record), not in files; the loader reads
+and appends them through ux2sys 0x3D (cursor) / 0x3C (record) / 0x3E (count) / 0x34 (live) and the store's own
+append entry, which stamps the SN tags — so a written record is a stock record and syncs like one. Records
+are personal data (time, distance, HR, route-less summaries): the loader never logs them, and a write must be
+user-triggered (a workout ending), never per frame — it is a synchronous NAND write.
+
+EXERCISE record `[0x28, len, 0, 0, op, idx, payload…]`, alone in a batch, in the app block; `len` = payload + 2.
+Ops: 0 count (payload 4 B, overwritten with the count), 1 read stored (payload 104 B, overwritten),
+2 read live (payload 104 B, overwritten), 3 append stored (payload 104 B the app supplies). `0`; `-22`
+malformed, out-of-range index or an older loader; `-95` on the Watch 3 Pro (not re-derived yet). The 104 B
+record is raw stock bytes (sport type first; distance u32 at +0x30): an app that writes one must match the
+stock layout exactly or Nothing X will show nonsense. At most 15 records are kept — the ring overwrites the
+oldest.
+
+## Weather (WP2 loader, no ABI bump)
+
+SDK: `Api::weather() -> Option<Weather>`. Proof: the emulator `exercise-probe` (the call returns; no forecast
+was pushed in the emulator, so the bytes are zero — hardware with Nothing X connected is untested). Stock side:
+ux2sys 0x14, the forecast Nothing X pushes for the stock weather app, read as the stock weather card reads it.
+The 432 B block: start hour at +2, current code +0xC, temperature (deg C) +0x10, 24 hours of {i32 deg C, u8
+code} from +0x98, city name +0x158. Personal data (the city): do not log it.
+
+WEATHER record `[0x29, 0xB0, 0, 0, <432 bytes>]`, alone in a batch, in the app block; the loader overwrites the
+payload (the length byte carries 0xB0, the low 8 bits of 432). Read-only. `0`; `-22` malformed or an older
+loader; `-95` on the Watch 3 Pro.
+
 ## Alarms (stub 28, loader of 2026-12-22, no ABI bump)
 
 SDK: `Api::alarm(delay_ms) -> i32`, `Api::notify(title, text) -> i32`, event `ALARM` (15). Example: `sdk/examples/timer`.

@@ -238,6 +238,27 @@ pub const PROP_PHONE_LINK: u32 = 0x31;
 pub const PROP_TOTALS: u32 = 0x15;
 pub const PROP_GOALS: u32 = 0x33;
 pub const TOTALS_LEN: usize = 0x1F4;
+// Exercise records (docs/abi-1.4.md, "Exercise"; own disasm of app.bin 1.0.0.73, the ux2sys table at
+// 0x101F4274): 0x3D set = record cursor (bounded by the count), 0x3C get = one stored record (104 B),
+// 0x3E get = the stored-record count (valid_num(7) stored to *out; it has no setter), 0x34 get = the
+// running workout's live snapshot (104 B). Records (with time/distance/HR) are personal data: never logged.
+pub const PROP_SPORT_RECORD: u32 = 0x3C;
+pub const PROP_SPORT_CURSOR: u32 = 0x3D;
+pub const PROP_SPORT_COUNT: u32 = 0x3E;
+pub const PROP_SPORT_LIVE: u32 = 0x34;
+pub const EXERCISE_LEN: usize = 104;
+// Weather (ux2sys 0x14, 0x1B0 B): the forecast Nothing X pushes for the stock weather app, as the stock
+// weather card (0x100ACB20) reads it. Personal data (city name): never logged.
+pub const PROP_WEATHER: u32 = 0x14;
+pub const WEATHER_LEN: usize = 0x1B0;
+// The stock flash record store's append entry for a type (the wrapper the sport-end save and save_all_data
+// call: r2 = 0, tail to data_storage_write(type, -1, buf)): the writer stamps the SN tags itself.
+pub const SPORT_APPEND: u32 = 0x101B_5A6F;
+// (type) -> stored count, through the lookup thunk (the 0x3D cursor bound).
+pub const SPORT_VALID_NUM: u32 = 0x101B_5A7D;
+// The type-7 RAM buffer the writer streams (0xB8 object): SN tags, count u16 at +8, payload at +0x0C, the
+// 104 B record at +0x44 (the reader copies obj+0x0C then returns +0x38..). Emulator-proven.
+pub const SPORT_BUF: u32 = 0x3800_E098;
 pub const PROP_MEDIA_AVAILABLE: u32 = 0x4C;
 pub const PROP_MEDIA_PLAYING: u32 = 0x4D;
 pub const PROP_MEDIA_CMD: u32 = 0x4E;
