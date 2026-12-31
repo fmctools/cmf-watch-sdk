@@ -132,7 +132,7 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      algorithm, not in the one for rest (heart.rs, header version 28)
 // 60 = Ember on the Watch Pro 2: the app list and Grid icons picked in Settings > Icon type (fw/icons/mine
 //      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
-//      in accent.rs `load`; no file = the Hugeicons set. No new hook
+//      in accent.rs `load`; no file = figOS's, as before. No new hook
 pub const STUB_VERSION: u32 = 60;
 pub const STUB_HIDE_APPS: u32 = 48;
 
@@ -242,23 +242,23 @@ pub const ACTIVITY_ACCENT: u32 = 2;
 pub const ACTIVITY_SETTINGS: u32 = ACTIVITY_ARCS | ACTIVITY_ACCENT;
 pub const ACTIVITY_PATH: &[u8] = b"/NAND:/wp2apps/rings.cfg\0";
 
-// stub 60: Ember's app-list icons, one byte in StubRam.icon_type and in this file, no file = ICONS_ACCENT: the
-// Hugeicons glyphs tinted by the system accent, its dull dark disc and its saturated light stroke (fw/icons/mine,
-// accent.rs `paint_accent`); ICONS_FMC = figOS's Material glyphs on dark discs (fw/icons/apps, before stub 60 the only
-// set); ICONS_STOCK = the stock's own pictures (the accent repaint still recolors them like any other picture).
+// stub 60: Ember's app-list icons, one byte in StubRam.icon_type and in this file, no file = ICONS_FMC: figOS's Material
+// glyphs on dark discs (fw/icons/apps, before stub 60 the only set); ICONS_ACCENT = the Hugeicons glyphs tinted by the
+// system accent, its dull dark disc and its saturated light stroke (fw/icons/mine, accent.rs `paint_accent`);
+// ICONS_STOCK = the stock's own pictures (the accent repaint still recolors them like any other picture).
 // Written by Settings > Icon type (fw/wp2-stub/src/icon_menu.rs), read with the accent (accent.rs `load`). The
 // Settings rows' glyphs and our own rows' icons change only with ICONS_STOCK, as with the stock's restored
-pub const ICONS_ACCENT: u8 = 0;
-pub const ICONS_FMC: u8 = 1;
+pub const ICONS_FMC: u8 = 0;
+pub const ICONS_ACCENT: u8 = 1;
 pub const ICONS_STOCK: u8 = 2;
 pub const ICONS_PATH: &[u8] = b"/NAND:/wp2apps/icons.cfg\0";
 
-/// The name Settings shows for an icon type; anything past ICONS_STOCK reads as the default (ICONS_ACCENT).
+/// The name Settings shows for an icon type; anything past ICONS_STOCK reads as the default (ICONS_FMC).
 pub fn icon_type_name(t: u8) -> &'static [u8] {
     match t {
-        ICONS_FMC => b"FMC\0",
+        ICONS_ACCENT => b"Accent\0",
         ICONS_STOCK => b"Stock\0",
-        _ => b"Accent\0",
+        _ => b"FMC\0",
     }
 }
 
@@ -413,12 +413,12 @@ pub struct StubRam {
     pub aod: u8,
     // stub 25: millis() | 1 of the last crown press the launcher got, 0 = none (fw/wp2-stub/src/key.rs)
     pub press_at: u32,
-    // stub 25: the Settings row's subtitle, the picked app's name or "Off" (fw/wp2-stub/src/settings.rs); since
-    // stub 60 it is 21 bytes (a name past it is cut): the freed bytes hold the icon type and, at the end, the
-    // Icon type picker's root, so StubRam stays within its 0xE00
-    pub pick_name: [u8; 21],
-    // stub 60 (fw/wp2-stub/src/icon_menu.rs): Ember's app-list icons (ICONS_*), the default ICONS_ACCENT when the
-    // file is missing or junk; in pick_name's old last byte, so nothing after it moves
+    // stub 25: the Settings row's subtitle, the picked app's name or "Off" (fw/wp2-stub/src/settings.rs). It had 25 bytes
+    // before stub 60, which took the last 5 for the two fields below: what comes after them must not move, the loader
+    // and the stub may be of different builds
+    pub pick_name: [u8; 20],
+    // stub 60 (fw/wp2-stub/src/icon_menu.rs): the Icon type screen's LVGL root while it is laid out; Ember's icons (ICONS_*)
+    pub icon_menu: u32,
     pub icon_type: u8,
     // stub 27: the app that is the watch face while the clock view (16) lives, from FACE_PATH at its PRELOAD; NO_FACE
     // = the stock face. The loader takes the slot from here when it runs in view 16 (cards.rs face_slot)
@@ -485,8 +485,6 @@ pub struct StubRam {
     pub ongoing_gone: core::sync::atomic::AtomicU32,
     // Ember's player (fw/wp2-stub/src/music.rs): its state while view 0x90 is laid out, 0 = it is not
     pub music: u32,
-    // stub 60: the Icon type picker's LVGL root while it is laid out (icon_menu.rs); appended at the end
-    pub icon_menu: u32,
 }
 
 pub const NO_FACE: u8 = 0xFF;
@@ -577,13 +575,13 @@ mod tests {
         assert_eq!(offset_of!(crate::fx::Fx, phase), 0x2A);
         // stub 46, read by tests/test_ongoing_e2e.py; the loader reads `ongoing`
         assert_eq!((offset_of!(StubRam, ongoing), offset_of!(StubRam, ongoing_state)), (0xDEC, 0xDF0));
-        // stub 60: icon_type in pick_name's old bytes and icon_menu after `music`; StubRam stays 0xE00
-        assert!(offset_of!(StubRam, icon_type) > offset_of!(StubRam, pick_name));
-        assert!(offset_of!(StubRam, icon_menu) > offset_of!(StubRam, music));
+        // stub 60 took the end of pick_name; the loader reads face_app, and all after it, where stub 59 had them
+        assert_eq!((offset_of!(StubRam, icon_menu), offset_of!(StubRam, icon_type)), (0xC40, 0xC44));
+        assert_eq!(offset_of!(StubRam, face_app), 0xC45);
         assert_eq!(icon_type_name(ICONS_ACCENT), b"Accent\0");
         assert_eq!(icon_type_name(ICONS_FMC), b"FMC\0");
         assert_eq!(icon_type_name(ICONS_STOCK), b"Stock\0");
-        assert_eq!(icon_type_name(9), b"Accent\0");
+        assert_eq!(icon_type_name(9), b"FMC\0");
         assert!(size_of::<StubRam>() <= 0xE00);
     }
 

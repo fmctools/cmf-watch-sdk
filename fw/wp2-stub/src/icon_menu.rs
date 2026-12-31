@@ -1,6 +1,6 @@
 //! The icons of the app list and the Grid (stub 60): "Icon type" in the stock Settings opens this. One row, a tap
-//! cycles it: Accent (fw/icons/mine, Hugeicons tinted by the accent: dull dark disc, vivid light stroke), FMC (fw/icons/apps,
-//! figOS's Material glyphs) or Stock (the stock's own pictures, repainted in the accent like any other). The
+//! cycles it: FMC (the default: fw/icons/apps, figOS's Material glyphs), Accent (fw/icons/mine, Hugeicons tinted by the
+//! accent: dull dark disc, vivid light stroke) or Stock (the stock's own pictures, repainted in the accent like any other). The
 //! choice is one byte in ICONS_PATH, read at boot with the accent (accent.rs `load`); the Settings rows' glyphs
 //! follow only Stock, which restores them. It is laid out like the stock Settings, out of the quick settings'
 //! helpers (shade.rs), as activity_menu.rs does.
@@ -10,7 +10,7 @@ use core::ffi::c_void;
 use core::mem::transmute;
 use wp2_core::cards::{FOCUS, PRELOAD};
 use wp2_core::fs;
-use wp2_core::layout::{icon_type_name, DIR, ICONS_ACCENT, ICONS_PATH, ICONS_STOCK};
+use wp2_core::layout::{icon_type_name, DIR, ICONS_PATH, ICONS_STOCK};
 
 use crate::accent::icon_type;
 use crate::font::{TEXT28, TEXT32};
@@ -51,11 +51,7 @@ fn refresh(root: Obj) {
 
 extern "C" fn tapped(_: *mut u8) {
     let ram = stub_ram();
-    let next = match icon_type() {
-        ICONS_ACCENT => 1,
-        1 => ICONS_STOCK,
-        _ => ICONS_ACCENT,
-    };
+    let next = (icon_type() + 1) % (ICONS_STOCK + 1);
     ram.icon_type = next;
     fs::mkdir(DIR); // a new watch has none before its first app
     write_file(ICONS_PATH, &[next]);

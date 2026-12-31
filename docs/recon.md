@@ -1718,13 +1718,12 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 ## Icon type (Ember, stub 60)
 
 Settings > Icon type (`icon_menu.rs`, in the deleted `breath_view` `0x8C`'s place; Activity's screen keeps
-`breath_result_view` `0x8F`): one row cycling Accent (Hugeicons, `fw/icons/mine`, the default), FMC (figOS's
-Material set, `fw/icons/apps`) and Stock. The picture hook draws by `StubRam.icon_type` (one byte in
-`/NAND:/wp2apps/icons.cfg`, read with the accent at boot; in `pick_name`'s freed bytes, so StubRam stays
-0xE00 and nothing moves). Accent re-blends each baked ink step between the system's disc and stroke
+`breath_result_view` `0x8F`): one row cycling FMC (figOS's Material set,
+`fw/icons/apps`, the default), Accent (Hugeicons, `fw/icons/mine`) and Stock. The picture hook draws by `StubRam.icon_type` (one byte in
+`/NAND:/wp2apps/icons.cfg`, read with the accent at boot; in `pick_name`'s last bytes, so nothing after it moves). Accent re-blends each baked ink step between the system's disc and stroke
 (`accent::paint_accent`, `icon_disc`/`icon_stroke`: the accent's hue, the disc desaturated and dark, the
 stroke saturated and light); Stock repaints the stock pictures' accent like any other and restores the
-Settings glyphs. Checked in QEMU (2026-12-31, `scripts/verify-icon-type-windows.py`): all three types'
+Settings glyphs. Checked in QEMU (2026-12-31, `tests/test_ember_icons_e2e.py`): all three types'
 decoded pixels, and a live tap through the picker (the hook runs at decode, so a switch shows on the next
 decode of each icon).
 

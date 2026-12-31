@@ -217,11 +217,11 @@ and 25, two of 24:
 - `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, or the face's color in figOS's soft tones (docs/accent-color.md
   "Ember: the whole system"). The App Loader answers apps in the same tones.
 - The same picture hook puts our icons over the stock's (Watch Pro 2, stubs 51 and 60): in the app list and the Grid,
-  by "Icon type" in Settings (`icon_menu.rs`, stub 60; one byte in `/NAND:/wp2apps/icons.cfg`, no file = Accent):
-  Accent (the default), Hugeicons Stroke Rounded glyphs tinted by the system accent (`fw/icons/mine`;
+  by "Icon type" in Settings (`icon_menu.rs`, stub 60; one byte in `/NAND:/wp2apps/icons.cfg`, no file = FMC):
+  Accent, Hugeicons Stroke Rounded glyphs tinted by the system accent (`fw/icons/mine`;
   `accent::paint_accent` blends each ink step between the accent's disc and stroke, one hue: the disc
   desaturated and dark, the stroke saturated and light);
-  FMC, figOS's Material Symbols on dark discs (`fw/icons/apps`, stub 51's set); or Stock, the stock's own
+  FMC (the default), figOS's Material Symbols on dark discs (`fw/icons/apps`, stub 51's set); or Stock, the stock's own
   pictures (the repaint still recolors their accent). In Settings the rows' glyphs are plain white ones, a little
   larger than the stock's, in Accent and FMC; Stock restores them, ours included. Our own rows there have theirs too
   (`settings.rs` `own_icon`). Sources and rules: `fw/icons/README.md`; `scripts/icon-bake` packs them (19 KB a set).

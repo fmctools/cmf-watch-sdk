@@ -23,8 +23,8 @@ glyph box is 52x56), the stock grey disc (`#292C31`, RGB565 `0x2966`, the stock 
 measures from, and the glyph stroked in white at that scale (about 4 px strokes). The bake packs them like `apps`
 (`icons2.rle`); at runtime `accent::paint_accent` re-blends each step's share of ink between the accent's disc
 and stroke (`icon_disc`/`icon_stroke`: one hue, the disc desaturated and dark, the stroke saturated and light),
-so disc and glyph follow the accent the watch is drawn in. Settings > Icon type picks between this set (Accent,
-the default, no file), `apps` above (FMC) and the stock's own pictures (Stock, the repaint still recolors them).
+so disc and glyph follow the accent the watch is drawn in. Settings > Icon type picks between this set (Accent),
+`apps` above (FMC, the default, no file) and the stock's own pictures (Stock, the repaint still recolors them).
 In the order of `ICONS`: WorkoutRun=Exercise, TransactionHistory=Exercise Records, HeartPulse=Heart Rate,
 BloodPressure=Blood Oxygen, Flash=Active Score, SportShoe=Activity, Moon02=Sleep, Grimacing=Stress,
 Call02=Phone Call, Cd=Music, StopWatch=Stopwatch, Timer01=Timers, AlarmClock=Alarms, PhoneShake=Find My Phone,

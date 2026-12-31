@@ -63,8 +63,8 @@ const fn rec(text: &'static [u8]) -> TextRec {
 static ACTIVITY_TITLE: TextRec = rec(b"Activity\0");
 static ACTIVITY_SUBTITLE: TextRec = rec(b"View, colors\0");
 static ICON_TITLE: TextRec = rec(b"Icon type\0");
-// the current type's name (accent.rs `icon_type_label`), by its value; read fresh at every layout
-static ICON_SUBTITLES: [TextRec; 3] = [rec(b"Accent\0"), rec(b"FMC\0"), rec(b"Stock\0")];
+// by the type's value (layout::ICONS_*); read fresh at every layout
+static ICON_SUBTITLES: [TextRec; 3] = [rec(b"FMC\0"), rec(b"Accent\0"), rec(b"Stock\0")];
 static HAPTIC_SUBTITLE: TextRec = rec(b"Custom\0");
 static HIDDEN_TITLE: TextRec = rec(b"Hidden apps\0");
 // by their number
@@ -187,7 +187,7 @@ fn own_icon(row: *mut u8, i: usize) {
 /// StubRam.pick_name: the picked app's name from DOUBLE_PATH (after its slot byte), "Off" without one.
 fn read_name() {
     let name = &mut stub_ram().pick_name;
-    *name = [0; 21];
+    name.fill(0);
     let mut f: fs::File = [0; 0x2C];
     let mut n = 0;
     if fs::open(&mut f, DOUBLE_PATH, fs::READ) >= 0 {

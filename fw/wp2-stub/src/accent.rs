@@ -6,8 +6,7 @@
 
 use core::mem::transmute;
 use wp2_core::accent::{self, Effective, Face, Saved};
-use wp2_core::layout::{icon_type_name, ACTIVITY_ACCENT, ACTIVITY_PATH, ACTIVITY_SETTINGS, ICONS_ACCENT, ICONS_FMC,
-                       ICONS_PATH, ICONS_STOCK};
+use wp2_core::layout::{ACTIVITY_ACCENT, ACTIVITY_PATH, ACTIVITY_SETTINGS, ICONS_ACCENT, ICONS_FMC, ICONS_PATH, ICONS_STOCK};
 
 use crate::stock::*;
 
@@ -43,12 +42,9 @@ pub fn load() {
     let mut activity = [0u8; 1];
     read_file(ACTIVITY_PATH, &mut activity);
     ram.activity = ram.activity & !ACTIVITY_SETTINGS | u32::from(activity[0]) & ACTIVITY_SETTINGS;
-    let mut icons = [ICONS_ACCENT; 1];
+    let mut icons = [ICONS_FMC; 1];
     read_file(ICONS_PATH, &mut icons);
-    ram.icon_type = match icons[0] {
-        ICONS_FMC | ICONS_STOCK => icons[0],
-        _ => ICONS_ACCENT,
-    };
+    ram.icon_type = if icons[0] > ICONS_STOCK { ICONS_FMC } else { icons[0] };
 }
 
 /// A step to another color in the face editor, by a swipe or the crown (`face_color`, header version 26; 0x12 on the Watch 3
@@ -121,17 +117,9 @@ fn baked_mine(i: usize) -> &'static [u8] {
     &icons2::DATA[if i == 0 { 0 } else { at(i - 1) }..at(i)]
 }
 
-/// The icon type Settings shows and the picture hook draws (layout::ICONS_*); junk reads as the default.
+/// The icon type Settings shows and the picture hook draws (layout::ICONS_*).
 pub fn icon_type() -> u8 {
-    match stub_ram().icon_type {
-        ICONS_FMC | ICONS_STOCK => stub_ram().icon_type,
-        _ => ICONS_ACCENT,
-    }
-}
-
-/// The name Settings shows for the current icon type.
-pub fn icon_type_label() -> &'static [u8] {
-    icon_type_name(icon_type())
+    stub_ram().icon_type
 }
 
 /// The icon of our row `i` in Settings: they come after the stock's. In the stock type (stub 60) the row keeps
