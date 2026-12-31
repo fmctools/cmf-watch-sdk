@@ -14,6 +14,7 @@
 //! - the button's app list over the face: the same steps, but the old screen shrinks into the dark and the new one comes
 //!   out of it. The display engine scales; the composer cannot ask it to, so `wp2_de` does for the layers that carry a
 //!   scale in their colour.
+//! - a screen that slides is cut to its circle once, into a copy with an alpha (`cut`): it stands still on its way.
 //! - a box of the stock's (its view 62: a message, a call, a question) over any screen: the same zoom. The screen below
 //!   lives on, so only the box is copied, when it goes.
 //!
@@ -26,7 +27,7 @@
 use core::ffi::c_void;
 use core::mem::transmute;
 use core::sync::atomic::{compiler_fence, Ordering};
-use wp2_core::fx::{Api, band, black, corner, dark, darken, ease, finger, slide, under_x, zoom, Fx, Phase, Side, LO, MAX_MS, REST_MS, W, ZOOM_MS};
+use wp2_core::fx::{Api, band, black, cut_row, dark, ease, finger, slide, under_x, zoom, CutRow, Fx, Phase, Side, CUT_PX, LO, MAX_MS, REST_MS, W, ZOOM_MS};
 use wp2_core::heap::{self, FB, HEAP};
 use wp2_core::layout::{stub_ram, StubRam};
 use wp2_core::load::sync_psram;
@@ -34,7 +35,7 @@ use wp2_core::stock::{LV_TIMER_CREATE, LV_TIMER_DEL, OS_SLEEP, SYS_CLOCK_TICK_GE
 use wp2_core::underlay;
 
 use crate::dots::{self, buf_init, repaint};
-use crate::stock::{Layer, NONE, POST, VIEWS};
+use crate::stock::{Layer, BUF_INIT, BUF_PIXELS, NONE, POST, VIEWS};
 
 // the view stack's jump (old entry, new entry) -> res, and the id it went to
 const JUMP: usize = 0x1018_91F9;
@@ -69,8 +70,12 @@ const WAIT_MS: u32 = 1500;
 
 /// A copy: a graphic buffer, then its pixels.
 const HEAD: u32 = 0x40;
+const FORMAT: u32 = 8;
 const REFS: u32 = 0x1C;
 const BYTES: u32 = (W * W * 2) as u32;
+/// The stock's name for RGB565 with an alpha byte behind each pixel, which the display engine blends.
+const RGB565_A8: u32 = 0x400;
+const CUT_BYTES: u32 = (W as usize * size_of::<CutRow>()) as u32;
 /// What the heap keeps free beside a copy.
 const SPARE: u32 = 0x8_0000;
 /// ... what the face leaves beside one when it is back
@@ -83,8 +88,6 @@ const DE_COMPOSE: usize = 0x2FFB_35BD;
 const BLEND: u8 = 2;
 /// The colour of a layer with pixels, which nothing else reads: scale it (4096 = 1)
 const SCALED: u32 = 0x5A5A_0000;
-/// ... it is `b` at this x, cut to its circle
-const CUT: u32 = 0x5A5B_0000;
 /// ... it is a live `a` under b at this x: black right of its circle (a copy is already)
 const LIVE: u32 = 0x5A5C_0000;
 const MARK: u32 = 0xFFFF_0000;
@@ -199,12 +202,12 @@ pub fn compose(layers: *mut Layer, count: u32, last: bool) -> Option<(*mut Layer
     let (a, b) = match phase(fx) {
         Phase::Wait => (buffer(if fx.a.block != 0 { fx.a } else { fx.b }), 0),
         Phase::Out => (buffer(fx.a), 0),
-        _ => (buffer(fx.a), buffer(fx.b)),
+        _ => (buffer(fx.a), if x > 0 && fx.cut_done == 1 { fx.cut } else { buffer(fx.b) }),
     };
     let still = b == 0;
     if b != 0 && x < W {
         top = unsafe { top.sub(1) };
-        unsafe { layer(top, b, x, if x > 0 { CUT | x as u32 } else { 0 }, stock) };
+        unsafe { layer(top, b, x, 0, stock) };
         n += 1;
     }
     if !still && x > 0 && a != 0 {
@@ -224,6 +227,12 @@ pub fn compose(layers: *mut Layer, count: u32, last: bool) -> Option<(*mut Layer
             }
         }
         n += 1;
+    }
+    if n == 1 && unsafe { (*top).blending } != 0 {
+        // the composer sends one layer alone straight to the panel, which knows no alpha: it would never take another
+        top = unsafe { top.sub(1) };
+        unsafe { shade(top, 32) };
+        n = 2;
     }
     done_with(stock);
     Some((top, n))
@@ -252,7 +261,12 @@ pub extern "C" fn wp2_post(layers: *mut Layer, count: u32, flags: u32) -> i32 {
 /// After the post: the next vsync's frame, while the slide goes on by itself or the finger is ahead.
 pub fn posted() {
     let fx = &stub_ram().fx;
-    if phase(fx) == Phase::Slide || phase(fx) == Phase::Drag && fx.x != fx.to {
+    if match phase(fx) {
+        Phase::Slide => true,
+        Phase::Drag => fx.x != fx.to,
+        Phase::Wait => fx.cut_done != 0, // it starts now
+        _ => false,
+    } {
         frame(fx);
     }
 }
@@ -294,8 +308,7 @@ struct Pixels {
 /// layer of ours that carries a scale gets the pixels that belong into the band. The driver scales what has another
 /// size than its frame, one layer at a time.
 /// The composer gives a band to the driver when the panel has all of the one before (its callback, in the display's
-/// interrupt; only a frame's first one may come with the post). So a cut made here, in this band's rows of a buffer
-/// that is the same in each frame, is never seen by another frame.
+/// interrupt; only a frame's first one may come with the post): next to no time for anything here.
 /// (dev, inst, target, layers, count on the stack): on to the driver with nothing of ours left on displayworkq's stack.
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
@@ -325,8 +338,6 @@ extern "C" fn ours(layers: *mut Overlay, count: u32) {
         match o.color & MARK {
             SCALED => scaled(o, v),
             LIVE => right(o, v as i32),
-            // a is the bottom one, if there is one
-            CUT => left(o, unsafe { &*layers }, v as i32),
             _ => {}
         }
     }
@@ -374,51 +385,16 @@ fn right(o: &mut Overlay, x: i32) {
     written();
 }
 
-/// `o` is b at `x`, cut to its circle: left of it its pixels, which its own round panel never shows, get those of `a`
-/// there, as dark as the display engine makes them.
-#[inline(never)]
-fn left(o: &mut Overlay, a: &Overlay, x: i32) {
-    o.color = 0;
-    let [fx, y, w, h] = o.frame.map(i32::from);
-    let live = stub_ram().fx.a.block == 0;
-    let n = dark(x);
-    for r in 0..h {
-        let (from, to) = corner(y + r, x);
-        let (mut p, to) = ((from + x).max(fx), (to + x).min(fx + w));
-        if p >= to {
-            continue;
-        }
-        let dst = row(o, r, UNCACHED);
-        if !a.pixels.is_null() {
-            let src = row(a, r, if live { UNCACHED } else { 0 });
-            let circle = W - LO[(y + r) as usize] as i32 + under_x(x);
-            let have = to.min(i32::from(a.frame[0] + a.frame[2])).min(circle);
-            while p < have {
-                unsafe {
-                    let (dst, src) = (dst.add(p as usize), src.add(p as usize));
-                    if p % 2 == 0 && p + 2 <= have {
-                        (dst as *mut u32).write(darken((src as *const u32).read(), n));
-                        p += 2;
-                    } else {
-                        dst.write(darken(u32::from(src.read()), n) as u16);
-                        p += 1;
-                    }
-                }
-            }
-        }
-        if p < to {
-            unsafe { core::ptr::write_bytes(dst.add(p as usize), 0, (to - p) as usize) };
-        }
-    }
-    written();
-}
-
-/// `buf` with its left edge at x; the stock's cleanup of that buffer's frame goes with it.
+/// `buf` with its left edge at x, by its own alpha if it has one; the stock's cleanup of that buffer's frame goes with
+/// it.
 #[inline(never)]
 unsafe fn layer(at: *mut Layer, buf: u32, x: i32, color: u32, stock: &mut [Layer]) {
     unsafe { at.write(NONE) };
     let l = unsafe { &mut *at };
     (l.buf, l.color) = (buf, color);
+    if rd::<u32>(buf + FORMAT) == RGB565_A8 {
+        (l.color, l.blending) = (BLACK.color, BLEND); // all of its alpha
+    }
     let (x, end) = (x as i16, W as i16 - 1);
     l.crop = [(-x).max(0), 0, end - x.max(0), end];
     l.frame = [x.max(0), 0, end + x.min(0), end];
@@ -441,6 +417,11 @@ fn step(ram: &mut StubRam, stock: &[Layer], last: bool) {
     if fx.painted != 0 {
         match phase(fx) {
             Phase::Wait if fx.wait != LOADER_VIEW || ram.open_ready != 0 || t.wrapping_sub(fx.since) > LOADER_MS => {
+                if fx.cut != 0 && fx.cut_done == 0 {
+                    // takes about a frame: the slide starts with the next one
+                    fx.cut_done = if fill(fx.cut, fx.b.view) { 1 } else { 2 };
+                    return;
+                }
                 (fx.at, fx.x) = (0, fx.from);
                 if fx.zoom {
                     // a shrinks, b comes in a little past its place: the panel shows their corners
@@ -516,15 +497,22 @@ fn free_bytes() -> u32 {
     rd(HEAP + 8)
 }
 
-/// A copy of the view's picture, black outside its circle: 0 when it does not fill the panel or the heap is
-/// short.
-fn grab(view: u16) -> u32 {
+/// The view's picture, if it fills the panel and is at its place.
+fn picture(view: u16) -> u32 {
     let v = underlay::node(view);
     let b = underlay::buffer(v, None, W);
-    if b == 0 || rd::<u32>(v as u32 + 8) != 0 || free_bytes() < HEAD + BYTES + SPARE {
-        return 0;
-    }
-    let block = heap::alloc(FB, HEAD + BYTES, 0x40);
+    if b == 0 || rd::<u32>(v as u32 + 8) != 0 { 0 } else { b }
+}
+
+/// A block for `bytes` of pixels, NULL when the heap is short.
+fn block(bytes: u32) -> *mut u8 {
+    if free_bytes() < HEAD + bytes + SPARE { core::ptr::null_mut() } else { heap::alloc(FB, HEAD + bytes, 0x40) }
+}
+
+/// A copy of the view's picture, black outside its circle: 0 when it has none or the heap is short.
+fn grab(view: u16) -> u32 {
+    let b = picture(view);
+    let block = if b == 0 { core::ptr::null_mut() } else { block(BYTES) };
     if block.is_null() {
         return 0;
     }
@@ -545,12 +533,65 @@ fn grab(view: u16) -> u32 {
     block as u32
 }
 
+/// A block for a picture cut to its circle, 0 when the heap is short: the screen then slides uncut.
+fn blank() -> u32 {
+    let block = block(CUT_BYTES);
+    if !block.is_null() {
+        let pixels = unsafe { block.add(HEAD as usize) };
+        stock!(BUF_INIT, fn(*mut u8, u32, u32, u32, u32, u32, *mut u8) -> i32)(
+            block, W as u32, W as u32, RGB565_A8, dots::USAGE, CUT_PX as u32, pixels,
+        );
+    }
+    block as u32
+}
+
+/// The view's picture into `cut`, for the whole way: the panel is given nothing that is still written, and the edge is
+/// the display engine's to blend. False: it has none.
+#[inline(never)]
+fn fill(cut: u32, view: u16) -> bool {
+    let b = picture(view);
+    if b == 0 {
+        return false;
+    }
+    let (from, to) = (rd::<u32>(b + BUF_PIXELS), cut + HEAD);
+    sync_psram(from as *mut u8, BYTES); // the GPU drew it: no stale lines of ours
+    for y in 0..W as usize {
+        unsafe { cut_row(&mut *(to as *mut CutRow).add(y), &*(from as *const [u32; W as usize / 2]).add(y), y as i32) };
+    }
+    sync_psram(to as *mut u8, CUT_BYTES);
+    true
+}
+
+/// The top side is the view `id`, which has its picture.
+fn cut(fx: &mut Fx, id: u16) {
+    fx.cut = blank();
+    fx.cut_done = u32::from(fx.cut != 0 && fill(fx.cut, id));
+}
+
+/// The same as a copy that outlives the view; a square one when that is all there is room for.
+fn cut_copy(view: u16) -> u32 {
+    let block = blank();
+    if block != 0 && fill(block, view) {
+        return block;
+    }
+    if block != 0 {
+        unsafe { heap::free(FB, block as *mut u8) };
+    }
+    grab(view)
+}
+
+fn uncut(fx: &mut Fx) {
+    fx.cut_done = 0;
+    let mut s = Side { block: core::mem::take(&mut fx.cut), ..Side::default() };
+    discard(fx, &mut s);
+}
+
 /// The composer may still show it: freed by the timer once only our reference is left.
 fn discard(fx: &mut Fx, s: &mut Side) {
     let block = core::mem::take(s).block;
     if block != 0 && !heap::locked(|| fx.junk.iter_mut().find(|j| **j == 0).map(|j| *j = block).is_some()) && unseen(block) {
         unsafe { heap::free(FB, block as *mut u8) };
-    } // ponytail: 3 at once would need four slides within the composer's queue; the fourth would leak
+    } // ponytail: 5 at once would need three slides within the composer's queue; the sixth would leak
 }
 
 /// The composer has nothing of the copy any more.
@@ -600,7 +641,7 @@ extern "C" fn room(size: u32, align: u32) {
 }
 
 fn used(fx: &Fx) -> bool {
-    fx.a.block | fx.b.block | fx.junk.iter().chain(fx.kept.iter().map(|k| &k.block)).fold(0, |n, b| n | b) != 0
+    fx.a.block | fx.b.block | fx.cut | fx.junk.iter().chain(fx.kept.iter().map(|k| &k.block)).fold(0, |n, b| n | b) != 0
 }
 
 #[inline(never)]
@@ -624,7 +665,21 @@ fn make_room(size: u32, align: u32) {
             }
         }
     };
-    if spare(fx) || fx.a.block | fx.b.block == 0 || rd::<u32>(CURRENT_THREAD) != fx.ui {
+    if spare(fx) || rd::<u32>(CURRENT_THREAD) != fx.ui {
+        return;
+    }
+    // the cut first: without it the slide only loses its round edge
+    uncut(fx);
+    for _ in 0..ROOM_MS / 4 {
+        if fx.junk == [0; 5] {
+            break;
+        }
+        stock!(OS_SLEEP, fn(u32) -> i32)(4);
+        if spare(fx) {
+            return;
+        }
+    }
+    if fx.a.block | fx.b.block == 0 {
         return;
     }
     // the live side alone stays on the panel, and the tick clears up
@@ -730,16 +785,7 @@ fn finish(ram: &mut StubRam) {
     }
     let fx = &mut ram.fx;
     enter(fx, Phase::Idle);
-    if fx.b.block == 0 {
-        // what its corners showed goes
-        let v = underlay::node(fx.b.view);
-        for i in 0..2 {
-            let b = underlay::buffer(v, Some(i), W);
-            if b != 0 {
-                round(rd(b + 0xC));
-            }
-        }
-    }
+    uncut(fx);
     underlay::settle(&mut ram.swipe_under);
     let (mut a, mut b) = (fx.a, fx.b);
     if fx.keep_as != 0 {
@@ -761,7 +807,7 @@ extern "C" fn tick(_timer: *mut u8) {
     match phase(&ram.fx) {
         Phase::Idle => {
             sweep(&mut ram.fx);
-            if ram.fx.junk == [0; 3] {
+            if ram.fx.junk == [0; 5] {
                 stock!(LV_TIMER_DEL, fn(*mut u8) -> ())(ram.fx.timer as *mut u8);
                 ram.fx.timer = 0;
             }
@@ -819,6 +865,9 @@ extern "C" fn push_c(old: *const u32, new: *const u32, push: u32) -> i32 {
     ram.fx.wait = to;
     ram.fx.keep_as = if on_top == from && (plain && ordinary(from) || from == CLOCK_VIEW) { from } else { 0 };
     ram.fx.zoom = to == LIST_VIEW;
+    if !ram.fx.zoom {
+        ram.fx.cut = blank(); // filled once the view has drawn itself
+    }
     ram.opens = ram.opens.wrapping_add(1);
     begin(ram, Phase::Wait, a, Side { view: to, ..Side::default() }, W, 0);
     0
@@ -853,9 +902,13 @@ pub extern "C" fn wp2_pop(old: *const u32, new: *const u32) -> i32 {
         let b = Side { view: from, ..Side::default() };
         ram.fx.zoom = from == LIST_VIEW;
         if let Some(a) = copy_of(&mut ram.fx, to) {
+            if !ram.fx.zoom {
+                cut(&mut ram.fx, from);
+            }
             begin(ram, Phase::Slide, a, b, 0, W);
         } else {
-            ram.fx.b = Side { block: grab(from), ..Side::default() }; // `room` may take it
+            // `room` may take it
+            ram.fx.b = Side { block: if ram.fx.zoom { grab(from) } else { cut_copy(from) }, ..Side::default() };
             let res = jump(old, new);
             let b = core::mem::take(&mut ram.fx.b);
             if b.block != 0 {
@@ -876,6 +929,9 @@ pub extern "C" fn wp2_pop(old: *const u32, new: *const u32) -> i32 {
     if phase(&ram.fx) == Phase::Slide {
         // the panel is off: no frames
         finish(ram);
+    }
+    if phase(&ram.fx) == Phase::Out {
+        uncut(&mut ram.fx); // its place is the new view's
     }
     let res = jump(old, new);
     if phase(&ram.fx) == Phase::Out {
@@ -960,6 +1016,7 @@ extern "C" fn drag(view: u32, x: i32) -> bool {
             }
         };
         ram.fx.zoom = false;
+        cut(&mut ram.fx, view);
         begin(ram, Phase::Drag, a, Side { view, ..Side::default() }, 0, 0);
     }
     let fx = &mut ram.fx;
