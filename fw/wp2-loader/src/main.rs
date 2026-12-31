@@ -174,6 +174,23 @@ mod view {
                 let m = st();
                 m.scr = scr;
                 let launch = crate::plat::stub_ram().launch;
+                // a tap on the Watch 3 Pro's "Icon type" Settings row (stub 62): cycle the type, save it, and
+                // pop straight back (the row itself is the picker; on the Watch Pro 2 the row opens a screen)
+                if launch == wp2_core::layout::ICON_TYPE_TAP {
+                    use crate::plat::fs;
+                    use wp2_core::layout::{DIR, ICONS_PATH, ICONS_STOCK};
+                    let ram = crate::plat::stub_ram();
+                    let next = (ram.icon_type.min(ICONS_STOCK) + 1) % (ICONS_STOCK + 1);
+                    ram.icon_type = next;
+                    fs::mkdir(DIR); // a new watch has none before its first app
+                    let mut f: fs::File = [0; 0x2C];
+                    if fs::open(&mut f, ICONS_PATH, fs::WRITE | fs::CREATE) >= 0 {
+                        fs::write(&mut f, &[next]);
+                        fs::close(&mut f);
+                    }
+                    back_later();
+                    return 0;
+                }
                 m.pick = launch == wp2_core::layout::LAUNCH_PICK;
                 m.hidden = launch == wp2_core::layout::LAUNCH_HIDDEN;
                 m.vibration = !cfg!(feature = "wp3") && launch == wp2_core::layout::LAUNCH_VIBRATION;

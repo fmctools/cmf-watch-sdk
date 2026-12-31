@@ -1,4 +1,4 @@
-﻿# Firmwares
+# Firmwares
 
 A firmware is the stock `app.bin` of one or more watch models patched with a stub, labelled on the About page.
 The core all firmwares share lives in `fw/` and `src/wp2apps/`; what makes a firmware itself lives in
@@ -219,8 +219,9 @@ and 25, two of 24:
   and the other digits (`num*`, `nm*`: stopwatch, timer) stay the stock's. `scripts/font-bake FIGOS GOOGLESANS` draws `fw/fonts` and the quick settings' own font and icons again.
 - `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, or the face's color in figOS's soft tones (docs/accent-color.md
   "Ember: the whole system"). The App Loader answers apps in the same tones.
-- The same picture hook puts our icons over the stock's (Watch Pro 2, stubs 51 and 60): in the app list and the Grid,
-  by "Icon type" in Settings (`icon_menu.rs`, stub 60; one byte in `/NAND:/wp2apps/icons.cfg`, no file = FMC):
+- The same picture hook puts our icons over the stock's (Watch Pro 2, stubs 51 and 60; the Watch 3 Pro too, stub 62):
+  in the app list and the Grid, by "Icon type" in Settings (`icon_menu.rs` there, a row here; stub 60; one byte in
+  `/NAND:/wp2apps/icons.cfg`, no file = FMC):
   Accent, Hugeicons Stroke Rounded glyphs tinted by the system accent (`fw/icons/mine`;
   `accent::paint_accent` blends each ink step between the accent's disc and stroke, one hue: the disc
   desaturated and dark, the stroke saturated and light);
@@ -271,6 +272,20 @@ What is different there:
   where the installed apps have their icons too (`KEEP` in the stub, `applist::app_rows_hide` and
   `app_grid_hide` in FMC's, with the hidden mask). There is no sport widget in this watch's registry (ids 0..23);
   the cards of Exercise and AI Coach are views, kept by leaving them out of `drop_views`.
+- "Icon type" (stub 62): a 17th Settings row (below "Hidden apps", stub 61) cycles Accent/FMC/Stock in place -
+  one tap, the subtitle follows, and the loader writes `icons.cfg` and pops back (`ICON_TYPE_TAP`). The app
+  list's icons are mostly indexed pictures here (resource type 0x2B: a 256-entry RGBA palette then a byte of
+  index a pixel; PIC851..880), painted through their palette (`accent::paint_indexed`), the Grid's are their
+  own 160 px pictures (PIC881..910, `accent::paint_at` upscales the baked 96). The fifteen rows that have a
+  baked icon are ours in Accent and FMC; the other fifteen keep the stock's, repainted in the accent. The
+  Settings rows' glyphs stay the stock's here (no baked set for them on this watch yet). The stub carries
+  both baked sets now, so `WP3_STUB_MAX` is 0x38000 (232 KiB; the partition's tail after app.bin is 0x8DD80).
+- The accent reaches more of the stock UI (stub 62): every `b.w` tail call of the `lv_obj_set_style_*` wrappers
+  to `lv_obj_set_local_style_prop` (51 sites) and of the `lv_style_set_*` wrappers to
+  `lv_style_set_prop_internal` (22), where 8 and 1 were hooked before. The hooks swap only the stock accent
+  literal, so other values pass through; this is what made the Bluetooth pairing popup follow the accent here,
+  as it does on the Watch Pro 2 (it stayed the stock orange). Indexed pictures in general now take the
+  palette repaint too (`accent::repaint_indexed`).
 - Messages are in `sans36` at 2 bits a pixel, made of `font36`'s letters.
 - No `/NAND2:`: this watch has 31 MB for apps already, and its stock has a `/NAND2:` of its own, the Recorder's. No
   loader in res_e: it is at the end of app.bin.

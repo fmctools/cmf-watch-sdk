@@ -1,18 +1,21 @@
-//! "Hidden apps" in the stock Settings list of the Watch 3 Pro (setlist_view 0x44): a 16th row below the stock
-//! 15, built as they are, with the hidden count as its subtitle. A tap opens the loader's hidden list
-//! (StubRam.launch = LAUNCH_HIDDEN, view 0x147), which pops back here; the subtitle is fresh then.
+//! "Hidden apps" and "Icon type" in the stock Settings list of the Watch 3 Pro (setlist_view 0x44): a 16th
+//! and a 17th row below the stock 15, built as they are, with the hidden count and the current icon type as
+//! their subtitles. A tap on the first opens the loader's hidden list (StubRam.launch = LAUNCH_HIDDEN, view
+//! 0x147, stub 61), which pops back here; the subtitle is fresh then. A tap on the second cycles the icon
+//! type (stub 62), writes it to ICONS_PATH and updates its subtitle in place: the new icons arrive with the
+//! next decodes, as on the Watch Pro 2.
 //! `wp2apps firmware` points the layout word of setlist_view's descriptor (0x1021E25C, its layout at +0xC)
 //! at `wp3_settings_layout` (docs/recon.md "Watch 3 Pro: settings").
 //!
 //! The stock layout (0x100A67E5; view data `*(view + 0x14)`, the list at +4, the 15 rows from +8, their icons
 //! (lv_img_dsc, 12 B each) from +0x94, their titles from +0x16C (8 B each) with row 10's at +0x10C + (data[+0x30]
 //! * 8) + 0x1E4, the rows' background image at +0x154) builds 15 rows; its click callback looks the row up in
-//! the row array and does nothing past row 14, so an extra row never reaches it. Ours is row 15, with row 1's
-//! icon ("App view"), as on the Watch Pro 2.
+//! the row array and does nothing past row 14, so an extra row never reaches it. Ours are rows 15 and 16, both
+//! with row 1's icon ("App view"), as on the Watch Pro 2.
 
 use core::mem::transmute;
 use wp2_core::hidden::{count_text, MOST_WP3};
-use wp2_core::layout::LAUNCH_HIDDEN;
+use wp2_core::layout::{ICON_TYPE_TAP, ICONS_STOCK, LAUNCH_HIDDEN};
 use wp2_core::model::WP3 as M;
 
 const STOCK_LAYOUT: usize = M.settings_layout.unwrap() as usize & !1;
@@ -55,6 +58,8 @@ const fn rec(text: &'static [u8]) -> TextRec {
 }
 
 static HIDDEN_TITLE: TextRec = rec(b"Hidden apps\0");
+static ICON_TITLE: TextRec = rec(b"Icon type\0");
+static ICON_TYPE: [TextRec; 3] = [rec(b"FMC\0"), rec(b"Accent\0"), rec(b"Stock\0")];
 // by their number
 static COUNT_TEXT: [[u8; 8]; MOST_WP3 + 1] = {
     let mut t = [[0; 8]; MOST_WP3 + 1];
@@ -89,7 +94,9 @@ pub extern "C" fn wp3_settings_layout(view: *mut u8) -> i32 {
     }
     let last = unsafe { *(data.add(ROWS + 4 * (COUNT - 1)) as *const *mut u8) };
     let n = wp2_core::hidden::read().count_ones() as usize;
-    add_row(data, last, APP_VIEW, &HIDDEN_TITLE, &HIDDEN_COUNT[n.min(MOST_WP3)], LAUNCH_HIDDEN);
+    let hidden = add_row(data, last, APP_VIEW, &HIDDEN_TITLE, &HIDDEN_COUNT[n.min(MOST_WP3)], LAUNCH_HIDDEN);
+    let t = crate::stock::stub_ram().icon_type.min(ICONS_STOCK) as usize;
+    add_row(data, if hidden.is_null() { last } else { hidden }, APP_VIEW, &ICON_TITLE, &ICON_TYPE[t], ICON_TYPE_TAP);
     rc
 }
 

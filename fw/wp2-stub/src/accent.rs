@@ -131,6 +131,16 @@ pub fn row_icon(px: &mut [u8], i: usize) {
     }
 }
 
+/// The side of a decoded RGB565+alpha picture of `px` bytes (96, or 160 in the Watch 3 Pro's Grid).
+fn side(px: &[u8]) -> usize {
+    let n = px.len() / 3;
+    let mut s = 0;
+    while (s + 1) * (s + 1) <= n {
+        s += 1;
+    }
+    s.max(1)
+}
+
 /// The decoder is done with a picture of `size` bytes and writes the cache back; its lock is held.
 extern "C" fn picture(pixels: *mut u8, size: u32) {
     let mut node = unsafe { *(PICTURES as *const *const u32) };
@@ -140,23 +150,45 @@ extern "C" fn picture(pixels: *mut u8, size: u32) {
             let px = unsafe { core::slice::from_raw_parts_mut(pixels, size as usize) };
             if let Some(i) = RING_ICONS.iter().position(|&n| n == word(1)).filter(|_| !rings_in_accent()) {
                 accent::recolor(px, word(6) as usize, accent::RINGS[i % 3]);
-            } else if let Some(i) = ICONS.iter().position(|&n| n == word(1)).filter(|_| word(6) == 3) {
-                // Settings > Icon type (stub 60): the app icons are ours or the stock's; the Settings rows'
-                // glyphs too (Stock restores them, Accent and FMC draw them white). Stock falls through to the
-                // repaint below, which recolors its accent like any other picture
-                if i < APPS {
-                    match icon_type() {
-                        ICONS_ACCENT => accent::paint_accent(px, baked_mine(i), system().0),
-                        ICONS_FMC => accent::paint(px, baked(i)),
-                        _ => accent::repaint(px, word(6) as usize, system),
+            } else if let Some(i) = ICONS.iter().position(|&n| n == word(1)) {
+                // Settings > Icon type (stub 60; the Watch 3 Pro's list and Grid icons too, stub 62): the app
+                // icons are ours or the stock's; the Settings rows' glyphs too (Stock restores them, Accent and
+                // FMC draw them white). An app with no baked icon of ours (Watch 3 Pro only) keeps the stock's,
+                // repainted like any picture. The Watch 3 Pro's list icons are mostly indexed (1 byte a pixel);
+                // its Grid icons decode at 160 px.
+                let app = if i < APPS { Some(i) } else if i < APPS + GRID { Some(i - APPS) } else { None };
+                match app {
+                    Some(row) if APP_ICON[row] >= 0 => {
+                        let b = APP_ICON[row] as usize;
+                        match (icon_type(), word(6)) {
+                            (ICONS_ACCENT, 1) => accent::paint_accent_indexed(px, baked_mine(b), system().0),
+                            (ICONS_ACCENT, 3) => accent::paint_accent_at(px, baked_mine(b), system().0, side(px)),
+                            (ICONS_FMC, 1) => accent::paint_indexed(px, baked(b)),
+                            (ICONS_FMC, 3) => accent::paint_at(px, baked(b), side(px)),
+                            (_, 1) => accent::repaint_indexed(px, system),
+                            _ => accent::repaint(px, word(6) as usize, system),
+                        }
                     }
-                } else if icon_type() != ICONS_STOCK {
-                    accent::stencil(px, GLYPH, baked(i))
-                } else {
-                    accent::repaint(px, word(6) as usize, system);
+                    Some(_) => {
+                        if word(6) == 1 {
+                            accent::repaint_indexed(px, system);
+                        } else {
+                            accent::repaint(px, word(6) as usize, system);
+                        }
+                    }
+                    None if word(6) == 3 => {
+                        if icon_type() != ICONS_STOCK {
+                            accent::stencil(px, GLYPH, baked(i))
+                        } else {
+                            accent::repaint(px, word(6) as usize, system);
+                        }
+                    }
+                    None => accent::repaint(px, word(6) as usize, system),
                 }
             } else if ON.contains(&word(1)) && word(6) == 3 {
                 accent::tint(px, system().0);
+            } else if word(6) == 1 {
+                accent::repaint_indexed(px, system);
             } else {
                 accent::repaint(px, word(6) as usize, system);
             }

@@ -1,4 +1,4 @@
-﻿# Ember: a copy of Cinder (firmwares/cinder, same deleted stock apps, except Phone Call and Exercise, which stay)
+# Ember: a copy of Cinder (firmwares/cinder, same deleted stock apps, except Phone Call and Exercise, which stay)
 # with figOS's look on the stock LVGL: our quick settings in place of the control centre and Google Sans Flex in the
 # stock UI (docs/firmwares.md "Ember"). Exercise's .ajs animation videos stay out of res_e (below).
 

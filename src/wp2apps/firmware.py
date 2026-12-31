@@ -218,8 +218,11 @@ WP3_STOCK_SHA256_PREFIX = "815a21fc80aa3941"
 WP3_STUB_OFFSET = 0x2BD280
 # stub, the copied view table and the copied widget registry (firmwares/fmc/wp3-stub/link.ld). The 3 Pro's fw0_sys
 # partition is 0x34B000 bytes as on the Watch Pro 2 (cmf.arnv.dev's NOR table: 0x24000..0x36F000, then a reserved
-# 0x64000), so 0x8DD80 bytes follow the stock app.bin; check_acth checks the whole image against NOR_APP_SIZE
-WP3_STUB_MAX = 0x20000
+# 0x64000), so 0x8DD80 bytes follow the stock app.bin; check_acth checks the whole image against NOR_APP_SIZE.
+# 0x38000 (232 KiB) since stub 62: Ember's Watch 3 Pro stub carries the baked icon sets (fw/icons, tables.rs in
+# fw/wp2-stub/src/icons) for Settings > Icon type, which the 128 KiB left no room for; the bundled loader still
+# fits well under the partition's tail.
+WP3_STUB_MAX = 0x38000
 WP3_STUB_HEADER = struct.Struct("<4sI5I")
 # header version 2 (firmwares/fmc/wp3-stub): the guard's hooks, the app list's List and Grid update handlers, the view proc
 # and the view name of the stub's view WP3_VIEW_ID
@@ -254,9 +257,22 @@ WP3_SLOT_FRAME = (0x100D60B0, 0x101C675C)
 WP3_POST_CALLS, WP3_STOCK_POST = (0x101A299A, 0x101A37A8, 0x101A389E), 0x1010689C
 WP3_GESTURE_SCROLL = (0x10232E90, 0x101F93F7)
 WP3_SCROLL_BAR = ((0x10220098, 0x100D1721), (0x100D1864, 0x101D1EBB), (0x100D1868, 0x101D1FD9), (0x100D17E8, 0x101D1E17))
-WP3_ACCENT_OBJ = tuple((at, 0x101E609C) for at in (0x101E64C0, 0x101E64EA, 0x101E6514, 0x101E6548, 0x101E6586,
-                                                   0x101E65BA, 0x101E6616, 0x101E664A))
-WP3_ACCENT_STYLE = ((0x101EBC90, 0x10148E04),)
+# every b.w tail call of the lv_obj_set_style_* wrappers to lv_obj_set_local_style_prop (0x101E609C), and of
+# the lv_style_set_* wrappers to lv_style_set_prop_internal (0x10148E04): the hooks swap only the stock accent
+# literal, so a wrapper whose property never carries it passes its value through untouched (stub 62: this is
+# what made the pairing popup follow the accent on the Watch 3 Pro, as it does on the Watch Pro 2)
+WP3_ACCENT_OBJ = tuple((at, 0x101E609C) for at in (
+    0x101418A4, 0x101418D4, 0x101418E4, 0x101418F4,
+    0x101E6428, 0x101E6432, 0x101E643C, 0x101E6446, 0x101E6450, 0x101E645A, 0x101E6464, 0x101E646E,
+    0x101E6478, 0x101E6482, 0x101E648C, 0x101E6496, 0x101E64A0, 0x101E64C0, 0x101E64CA, 0x101E64EA,
+    0x101E64F4, 0x101E6514, 0x101E651E, 0x101E6528, 0x101E6548, 0x101E6552, 0x101E655C, 0x101E6566,
+    0x101E6586, 0x101E6590, 0x101E659A, 0x101E65BA, 0x101E65C4, 0x101E65CE, 0x101E65D8, 0x101E65E2,
+    0x101E65EC, 0x101E65F6, 0x101E6616, 0x101E6620, 0x101E662A, 0x101E664A, 0x101E6654, 0x101E665E,
+    0x101E6668, 0x101E6672, 0x101E667C, 0x101E6686, 0x101E6690, 0x101E669A, 0x101E66A4))
+WP3_ACCENT_STYLE = tuple((at, 0x10148E04) for at in (
+    0x101EBBD6, 0x101EBBDE, 0x101EBBE6, 0x101EBBEE, 0x101EBBF6, 0x101EBC08, 0x101EBC10, 0x101EBC22,
+    0x101EBC2A, 0x101EBC32, 0x101EBC3A, 0x101EBC4C, 0x101EBC54, 0x101EBC5C, 0x101EBC64, 0x101EBC76,
+    0x101EBC7E, 0x101EBC90, 0x101EBC98, 0x101EBCA0, 0x101EBCA8, 0x101EBCB0))
 WP3_ACCENT_SERIES = tuple((at, 0x10144748) for at in (0x1005D188, 0x10075DD0, 0x1009AF12))
 WP3_ACCENT_PICTURE = ((0x1019BE4E, 0x101DC6DC),)
 WP3_ACCENT_FACES = (0x100D2C84, 0x10235316)
