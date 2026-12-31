@@ -1,6 +1,7 @@
 """Ember's icons of the stock apps (fw/icons, scripts/icon-bake) in the app list and in the Grid, and of the rows of
 Settings: the picture hook puts them over the decoded ones. Needs target/ember/app-wp2.bin (scripts/build-fw
-ember). Frames go to runs/icons/."""
+ember). Frames go to runs/icons/. The boot picks the FMC type (icons.cfg = 1, stub 60) so these checks stay the
+stub 51 set's; the default Hugeicons set is checked by its baked palette in the host tests."""
 import re
 import struct
 import unittest
@@ -14,7 +15,7 @@ from wp2apps import firmware, paths
 OUT = paths.ROOT / "runs" / "icons"
 PICTURES = 0x380437D8  # fw/wp2-stub/src/stock.rs
 STUB = paths.ROOT / "fw/wp2-stub/src"
-KEPT, ROWS, OURS = 15, 13, 3  # apps, rows of Settings, our own rows below them
+KEPT, ROWS, OURS = 15, 13, 4  # apps, rows of Settings, our own rows below them (Double press, Activity, Hidden apps, Icon type)
 WHITE = b"\x9e\xf7"  # stock.rs GLYPH
 WEATHER = 554  # a deleted app: its icon stays the stock's
 
@@ -32,6 +33,9 @@ class EmberIconsTest(unittest.TestCase):
         emu = self.enterContext(harness.Emu(f"ember-icons-{name}", nor=nor))
         emu.wait_uart("launcher enter", 400)
         harness.ready(emu)
+        # the FMC type (stub 60): icons.cfg = 1, read at boot, so the checks below stay the stub 51 set's
+        harness.write_file(emu, b"/NAND:/wp2apps/icons.cfg", 0, b"\x01", create=True)
+        harness.reboot(emu, emu.port)
         emu.keep_awake()
         return emu
 
@@ -104,7 +108,7 @@ class EmberIconsTest(unittest.TestCase):
         self.check(emu, 40, slice(KEPT, None))
         # our rows' pictures go with the view
         free = []
-        for _ in range(3):
+        for _ in range(OURS):
             emu.send("c 1", "c 0", pause=1.5)
             free.append(harness.settle(emu)[0])
             emu.call(harness.OPEN_VIEW, grid.SETTINGS_VIEW, 0)

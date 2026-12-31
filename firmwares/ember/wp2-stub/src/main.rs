@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{accent, activity, activity_menu, applist, card, charge, font, frame, fx, music, music_widget, scrollbar, settings, shade, swipe, StubHeader};
+use wp2_stub::{accent, activity, applist, card, charge, font, frame, fx, icon_menu, music, music_widget, scrollbar, settings, shade, swipe, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 0 Exercise, 1 Exercise Records, 2 Heart Rate, 3 Blood Oxygen, 4 Active Score, 5 Activity, 6 Sleep, 7 Stress,
@@ -18,7 +18,7 @@ static HEADER: StubHeader = StubHeader {
     settings_layout: Some(settings::wp2_settings_layout_activity),
     // the cards drop the widgets and views of the deleted stock apps (firmware.toml drop_views, keep_widgets)
     cards_read: Some(card::wp2_cards_read),
-    gone_view: Some(activity_menu::wp2_gone_view),
+    gone_view: Some(icon_menu::wp2_icon_gone_view),
     // a right drag from the left edge moves the stock view with the finger (docs/recon.md "Cinder: interactive back
     // swipe")
     gesture: Some(&swipe::GESTURE),

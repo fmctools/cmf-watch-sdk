@@ -6,12 +6,16 @@
 
 use core::mem::transmute;
 use wp2_core::accent::{self, Effective, Face, Saved};
-use wp2_core::layout::{ACTIVITY_ACCENT, ACTIVITY_PATH, ACTIVITY_SETTINGS};
+use wp2_core::layout::{icon_type_name, ACTIVITY_ACCENT, ACTIVITY_PATH, ACTIVITY_SETTINGS, ICONS_ACCENT, ICONS_FMC,
+                       ICONS_PATH, ICONS_STOCK};
 
 use crate::stock::*;
 
 #[path = "icons/tables.rs"]
 mod icons;
+
+#[path = "icons/tables2.rs"]
+mod icons2;
 
 /// The four hooks and the face colors, in the order src/wp2apps/firmware.py reads them.
 #[repr(C)]
@@ -39,6 +43,12 @@ pub fn load() {
     let mut activity = [0u8; 1];
     read_file(ACTIVITY_PATH, &mut activity);
     ram.activity = ram.activity & !ACTIVITY_SETTINGS | u32::from(activity[0]) & ACTIVITY_SETTINGS;
+    let mut icons = [ICONS_ACCENT; 1];
+    read_file(ICONS_PATH, &mut icons);
+    ram.icon_type = match icons[0] {
+        ICONS_FMC | ICONS_STOCK => icons[0],
+        _ => ICONS_ACCENT,
+    };
 }
 
 /// A step to another color in the face editor, by a swipe or the crown (`face_color`, header version 26; 0x12 on the Watch 3
@@ -105,10 +115,32 @@ fn baked(i: usize) -> &'static [u8] {
     &icons::DATA[if i == 0 { 0 } else { at(i - 1) }..at(i)]
 }
 
-/// The icon of our row `i` in Settings: they come after the stock's.
+/// Icon `i` of fw/icons/mine.
+fn baked_mine(i: usize) -> &'static [u8] {
+    let at = |i: usize| usize::from(icons2::ENDS[i]);
+    &icons2::DATA[if i == 0 { 0 } else { at(i - 1) }..at(i)]
+}
+
+/// The icon type Settings shows and the picture hook draws (layout::ICONS_*); junk reads as the default.
+pub fn icon_type() -> u8 {
+    match stub_ram().icon_type {
+        ICONS_FMC | ICONS_STOCK => stub_ram().icon_type,
+        _ => ICONS_ACCENT,
+    }
+}
+
+/// The name Settings shows for the current icon type.
+pub fn icon_type_label() -> &'static [u8] {
+    icon_type_name(icon_type())
+}
+
+/// The icon of our row `i` in Settings: they come after the stock's. In the stock type (stub 60) the row keeps
+/// the borrowed stock icon it was built with, so `i` is not drawn.
 #[allow(dead_code)] // (the Watch 3 Pro has no such rows)
 pub fn row_icon(px: &mut [u8], i: usize) {
-    accent::stencil(px, GLYPH, baked(ICONS.len() + i));
+    if icon_type() != ICONS_STOCK {
+        accent::stencil(px, GLYPH, baked(ICONS.len() + i));
+    }
 }
 
 /// The decoder is done with a picture of `size` bytes and writes the cache back; its lock is held.
@@ -121,7 +153,20 @@ extern "C" fn picture(pixels: *mut u8, size: u32) {
             if let Some(i) = RING_ICONS.iter().position(|&n| n == word(1)).filter(|_| !rings_in_accent()) {
                 accent::recolor(px, word(6) as usize, accent::RINGS[i % 3]);
             } else if let Some(i) = ICONS.iter().position(|&n| n == word(1)).filter(|_| word(6) == 3) {
-                if i < APPS { accent::paint(px, baked(i)) } else { accent::stencil(px, GLYPH, baked(i)) }
+                // Settings > Icon type (stub 60): the app icons are ours or the stock's; the Settings rows'
+                // glyphs too (Stock restores them, Accent and FMC draw them white). Stock falls through to the
+                // repaint below, which recolors its accent like any other picture
+                if i < APPS {
+                    match icon_type() {
+                        ICONS_ACCENT => accent::paint_accent(px, baked_mine(i), system().0),
+                        ICONS_FMC => accent::paint(px, baked(i)),
+                        _ => accent::repaint(px, word(6) as usize, system),
+                    }
+                } else if icon_type() != ICONS_STOCK {
+                    accent::stencil(px, GLYPH, baked(i))
+                } else {
+                    accent::repaint(px, word(6) as usize, system);
+                }
             } else if ON.contains(&word(1)) && word(6) == 3 {
                 accent::tint(px, system().0);
             } else {

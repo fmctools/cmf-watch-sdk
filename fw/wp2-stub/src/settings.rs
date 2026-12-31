@@ -62,6 +62,9 @@ const fn rec(text: &'static [u8]) -> TextRec {
 
 static ACTIVITY_TITLE: TextRec = rec(b"Activity\0");
 static ACTIVITY_SUBTITLE: TextRec = rec(b"View, colors\0");
+static ICON_TITLE: TextRec = rec(b"Icon type\0");
+// the current type's name (accent.rs `icon_type_label`), by its value; read fresh at every layout
+static ICON_SUBTITLES: [TextRec; 3] = [rec(b"Accent\0"), rec(b"FMC\0"), rec(b"Stock\0")];
 static HAPTIC_SUBTITLE: TextRec = rec(b"Custom\0");
 static HIDDEN_TITLE: TextRec = rec(b"Hidden apps\0");
 // by their number
@@ -134,6 +137,13 @@ fn layout<const EMBER: bool>(view: *mut u8, hidden: bool) -> i32 {
         if EMBER {
             own_icon(row, 2);
         }
+        if EMBER {
+            // "Icon type" (stub 60): below "Hidden apps", its subtitle the current type (icon_menu.rs writes it;
+            // the list is laid out again on the way back, so the subtitle is fresh)
+            let t = crate::accent::icon_type() as usize;
+            let row = add_row(data, row, WORKOUT, &ICON_TITLE, &ICON_SUBTITLES[t.min(2)], icon_clicked, 0);
+            own_icon(row, 3);
+        }
     }
     rc
 }
@@ -159,8 +169,12 @@ fn add_row(data: *mut u8, prev: *mut u8, icon: usize, title: &'static TextRec, s
     row
 }
 
-/// Our icon `i` in place of the stock's in `row`; without memory for it that one stays.
+/// Our icon `i` in place of the stock's in `row`; without memory for it that one stays. In the stock type
+/// (stub 60) the row keeps the borrowed stock icon `add_row` gave it, so nothing is replaced.
 fn own_icon(row: *mut u8, i: usize) {
+    if crate::accent::icon_type() == wp2_core::layout::ICONS_STOCK {
+        return;
+    }
     let img = if row.is_null() { row } else { stock!(OBJ_GET_CHILD, fn(*mut u8, i32) -> *mut u8)(row, 0) };
     if img.is_null() {
         return;
@@ -173,7 +187,7 @@ fn own_icon(row: *mut u8, i: usize) {
 /// StubRam.pick_name: the picked app's name from DOUBLE_PATH (after its slot byte), "Off" without one.
 fn read_name() {
     let name = &mut stub_ram().pick_name;
-    *name = [0; 25];
+    *name = [0; 21];
     let mut f: fs::File = [0; 0x2C];
     let mut n = 0;
     if fs::open(&mut f, DOUBLE_PATH, fs::READ) >= 0 {
@@ -181,8 +195,9 @@ fn read_name() {
         n = fs::read(&mut f, &mut buf).max(0) as usize;
         fs::close(&mut f);
         if n > 1 {
-            name[..n - 1].copy_from_slice(&buf[1..n]);
-            name[24] = 0;
+            let take = (n - 1).min(name.len() - 1);
+            name[..take].copy_from_slice(&buf[1..take + 1]);
+            name[take] = 0;
         }
     }
     if n <= 1 || name[0] == 0 {
@@ -198,4 +213,9 @@ extern "C" fn clicked(e: *mut u8) {
 /// "Activity": its own screen.
 extern "C" fn activity_clicked(_: *mut u8) {
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(crate::activity_menu::VIEW, 0);
+}
+
+/// "Icon type": its own screen.
+extern "C" fn icon_clicked(_: *mut u8) {
+    stock!(OPEN_VIEW, fn(u32, u32) -> i32)(crate::icon_menu::VIEW, 0);
 }

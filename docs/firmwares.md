@@ -216,10 +216,16 @@ and 25, two of 24:
   and the other digits (`num*`, `nm*`: stopwatch, timer) stay the stock's. `scripts/font-bake FIGOS GOOGLESANS` draws `fw/fonts` and the quick settings' own font and icons again.
 - `accent: Some(&accent::HOOKS)`: the stock's orange is the user's accent, or the face's color in figOS's soft tones (docs/accent-color.md
   "Ember: the whole system"). The App Loader answers apps in the same tones.
-- The same picture hook puts our icons over the stock's (Watch Pro 2, stub 51): in the app list and the Grid in figOS's
-  look, Material Symbols on dark discs; in Settings plain white ones, a little larger than the stock's. Our own rows
-  there have theirs too (`settings.rs` `own_icon`). Sources and rules: `fw/icons/README.md`; `scripts/icon-bake` packs them (18 KB). e2e:
-  tests/test_ember_icons_e2e.py.
+- The same picture hook puts our icons over the stock's (Watch Pro 2, stubs 51 and 60): in the app list and the Grid,
+  by "Icon type" in Settings (`icon_menu.rs`, stub 60; one byte in `/NAND:/wp2apps/icons.cfg`, no file = Accent):
+  Accent (the default), Hugeicons Stroke Rounded glyphs tinted by the system accent (`fw/icons/mine`;
+  `accent::paint_accent` blends each ink step between the accent's disc and stroke, one hue: the disc
+  desaturated and dark, the stroke saturated and light);
+  FMC, figOS's Material Symbols on dark discs (`fw/icons/apps`, stub 51's set); or Stock, the stock's own
+  pictures (the repaint still recolors their accent). In Settings the rows' glyphs are plain white ones, a little
+  larger than the stock's, in Accent and FMC; Stock restores them, ours included. Our own rows there have theirs too
+  (`settings.rs` `own_icon`). Sources and rules: `fw/icons/README.md`; `scripts/icon-bake` packs them (19 KB a set).
+  e2e: tests/test_ember_icons_e2e.py.
 - `scroll_bar: Some(&scrollbar::HOOKS)`: figOS's scroll bar at 3 o'clock (`fw/wp2-core/src/scrollbar.rs`) in place of
   the look of the stock's `jx_scroll_bar`, so every list has it: the stock's, the App Loader's and the apps'. It fades in
   and out, and the thumb gets shorter when a list is pulled past its end. The widget itself stays the stock's
@@ -244,7 +250,8 @@ and 25, two of 24:
 - "Activity" in the stock Settings (`settings::wp2_settings_layout_activity`) opens our screen with the settings of the
   two above (`activity_menu.rs`): "View", rings or arcs, and "Colors", the Apple Watch's or the accent
   (docs/accent-color.md). It lives in the place of a deleted view, `0x8F`, which is why `gone_view` is
-  `activity_menu::wp2_gone_view` here. One byte in `/NAND:/wp2apps/rings.cfg`: bit 0 arcs, bit 1 accent.
+  `icon_menu::wp2_icon_gone_view` here (it dispatches `0x8C` to "Icon type" and the rest to Activity's). One byte
+  in `/NAND:/wp2apps/rings.cfg`: bit 0 arcs, bit 1 accent.
 
 On the Watch 3 Pro (`wp3-stub`, stub header 0x12) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
 scroll bar, the page dots, the slot frame and the text fonts, out of the same sources as on the Watch Pro 2:
