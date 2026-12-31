@@ -1715,6 +1715,19 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 | Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
 | Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |
 
+## Exercise records
+
+JX402 1.0.0.73, disassembly and the emulator (2026-12-31). A workout's record is data_storage type 7: 15 of them in NOR, a
+`0xB8` B object with the store's tags, a u16 count at `+8` (always 1 here), then 160 B: a `0x38` B header for the phone and
+the 104 B summary (`docs/abi-1.4.md`, "Exercise").
+
+| What | Where | Confidence |
+|---|---|---|
+| Save | `0x100C8A50(summary)`, called at a workout's end (`0x100C9348`) with `0x3800CAB0`: builds the header (start, duration, type, average pulse, kcal; end time = now at `+0x1C`; `+0x20` = 1 for an outdoor sport), then `motion_storage_write` `0x100C6114(7, record, 160)` | high (emulator) |
+| ... type 7's | `0x100C6BF8`: flushes the GPS points when `+0x20` is set, appends the record (`0x101B5A6E(7, -1)`), clears the RAM object `0x3800E098`, adds 1 to the records not synced yet, u32 `0x38007828` | high |
+| Sync | `0x100C5FE0(out, bytes)`, by `motion_storage_read` `0x100C61A8(7, …)`: takes the records from the oldest not synced on and counts `0x38007828` down. At 0 it hands out the RAM object if its count is not 0, and copies as many records as that count says. So an append without this save loses records and reads past the buffer | high (emulator) |
+| Reading | ux2sys `0x3D` sets the cursor, 0 = the newest (it lets one past the end through), `0x3C` the summary there, `0x3E` the number, `0x34` the running workout's (`0x3800CAB0`). `ux2sys_get` returns NULL when the property's function fails | high (emulator) |
+
 ## Activity rings (Ember, stub 49)
 
 JX402 1.0.0.73 (Ghidra) and jx402_08 1.0.1.77 (disassembly), then the emulator with made-up totals (2026-12-28). A ring's color is an

@@ -162,9 +162,8 @@ pub const EXERCISE_LEN: usize = 104;
 #[doc(hidden)]
 pub const WEATHER_LEN: usize = 0x1B0;
 
-/// One stock sport record (104 B) as the firmware stores it (docs/abi-1.4.md, "Exercise"). Raw bytes on
-/// purpose: the field layout past the type is the stock's, and an app that writes one must match it exactly
-/// or Nothing X will show nonsense. Personal data (time, distance, HR): never log it or send it unasked.
+/// The summary of a workout as the stock stores it (104 B; the fields known so far: docs/abi-1.4.md, "Exercise"). Raw
+/// bytes on purpose: the layout is the stock's. Personal data: never log it or send it unasked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Exercise(pub [u8; EXERCISE_LEN]);
 
@@ -175,9 +174,9 @@ impl Default for Exercise {
 }
 
 impl Exercise {
-    /// The stock sport type (the first byte).
+    /// The stock sport type.
     pub fn sport_type(&self) -> u8 {
-        self.0[0]
+        self.0[8]
     }
 }
 
@@ -194,7 +193,7 @@ impl Default for Weather {
 }
 
 impl Weather {
-    /// Degrees Celsius now (0xFF = no data).
+    /// Degrees Celsius now.
     pub fn temp_c(&self) -> i32 {
         i32::from_le_bytes([self.0[0x10], self.0[0x11], self.0[0x12], self.0[0x13]])
     }
@@ -643,15 +642,13 @@ impl Api {
         rc
     }
 
-    /// How many stock sport records are stored (at most 15 the firmware keeps, newest ring). `None` on an
-    /// older loader and on the Watch 3 Pro. Personal data: do not log it.
+    /// How many workouts the watch keeps, at most 15. `None` on an older loader and on the Watch 3 Pro.
     pub fn exercise_count(&self) -> Option<u32> {
         let mut b = [0u8; 4];
         (self.exercise_rec(0, 0, &mut b) == 0).then(|| u32::from_le_bytes(b))
     }
 
-    /// Stored sport record `idx` (0 = the first the ring holds), as the firmware stores it (104 B).
-    /// `None` on an older loader, on the Watch 3 Pro, or when `idx` is out of range.
+    /// Stored workout `idx`, 0 = the newest. `None` past the last one, on an older loader and on the Watch 3 Pro.
     pub fn exercise_read(&self, idx: u8) -> Option<Exercise> {
         let mut b = [0u8; EXERCISE_LEN];
         (self.exercise_rec(1, idx, &mut b) == 0).then_some(Exercise(b))
@@ -664,18 +661,17 @@ impl Api {
         (self.exercise_rec(2, 0, &mut b) == 0).then_some(Exercise(b))
     }
 
-    /// Appends `rec` as a stored sport record through the stock flash writer: afterwards it reads back with
-    /// [`Api::exercise_read`], shows in the stock Exercise Records, and Nothing X syncs it like a stock
-    /// workout (no companion needed). The stock keeps at most 15 (the oldest ring slot is overwritten).
-    /// Writes NAND synchronously: call it when a workout ends, not per frame. `0`; `-22` on an older loader;
-    /// `-95` on the Watch 3 Pro. Personal data: the app owns the bytes, the loader never logs them.
+    /// Stores `rec` as the stock does at the end of a workout: it is record 0 then, shows in the stock's Exercise Records
+    /// and waits for the phone's next sync. The end time the phone gets is now. The watch keeps 15, the oldest goes. It
+    /// writes flash: call it when a workout ends, never per frame. `0`; `-5` when the flash did not take it; `-22` on an
+    /// older loader; `-95` on the Watch 3 Pro.
     pub fn exercise_write(&self, rec: &Exercise) -> i32 {
         let mut b = rec.0;
         self.exercise_rec(3, 0, &mut b)
     }
 
-    /// The forecast Nothing X pushed for the stock weather app (432 B), as the stock weather card reads it.
-    /// `None` on an older loader and on the Watch 3 Pro. Personal data (the city): do not log it.
+    /// The forecast Nothing X pushed for the stock weather app. `None` without one of today, on an older loader and on
+    /// the Watch 3 Pro. Personal data (the city): do not log it.
     pub fn weather(&self) -> Option<Weather> {
         if self.abi_minor < 2 {
             return None;

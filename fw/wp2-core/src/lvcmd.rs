@@ -721,17 +721,13 @@ pub fn steps(buf: &[u8]) -> bool {
     buf.len() == 12 && buf[..4] == [0x22, 8, 0, 0]
 }
 
-/// A stock sport record as the firmware stores it (docs/abi-1.4.md, "Exercise"): 104 bytes, the first the
-/// sport type. `0` is a valid type (the 3 Pro's first), so an all-zero record is indistinguishable from no
-/// workout by content alone; the count says whether any exist.
+/// The summary of a workout as the stock stores it (docs/abi-1.4.md, "Exercise").
 pub const EXERCISE_LEN: usize = 104;
 
-/// EXERCISE record (op 0x28, handle 0), alone in a batch: `[0x28, len, 0, 0, op, idx, payload…]`, len = payload
-/// + 2. op 0 = count: payload = 4 bytes, the loader overwrites with the stored-record count (u32 LE).
-/// op 1 = read: idx = record index, payload = [`EXERCISE_LEN`] bytes the loader overwrites (104 B stock record).
-/// op 2 = live: idx ignored, payload = [`EXERCISE_LEN`] bytes (the running workout's snapshot, ux2sys 0x34).
-/// op 3 = write: idx ignored, payload = [`EXERCISE_LEN`] bytes the app supplies; the loader appends it as a
-/// stored record (Nothing X then syncs it like a stock workout). On an older loader op 0x28 is `Malformed` (-22).
+/// EXERCISE record (op 0x28, handle 0), alone in a batch: `[0x28, len, 0, 0, op, idx, payload…]`, len = payload + 2.
+/// op 0 = count: 4 bytes the loader overwrites with the number of stored records (u32 LE). 1 = read: record idx, 0 the
+/// newest, into [`EXERCISE_LEN`] bytes. 2 = live: the running workout's, the same way. 3 = write: the loader stores
+/// [`EXERCISE_LEN`] bytes of the app as a new record. On an older loader op 0x28 is `Malformed` (-22).
 pub fn exercise(buf: &[u8]) -> Option<(u8, u8)> {
     let [0x28, len, 0, 0, op @ (0 | 1 | 2 | 3), idx, rest @ ..] = buf else {
         return None;
@@ -743,16 +739,12 @@ pub fn exercise(buf: &[u8]) -> Option<(u8, u8)> {
     (usize::from(*len) == rest.len() + 2 && rest.len() == want).then_some((*op, *idx))
 }
 
-/// WEATHER_LEN bytes of the phone-pushed forecast (ux2sys 0x14, docs/abi-1.4.md, "Weather"): start hour at
-/// +2, current code +0xC, temperature (deg C) +0x10, 24 hours of {i32 deg C, u8 code} from +0x98, city +0x158.
+/// The forecast as the stock keeps it (docs/recon-cinder-stage3.md, "Weather").
 pub const WEATHER_LEN: usize = 0x1B0;
 
-/// WEATHER record (op 0x29, handle 0), alone in a batch: `[0x29, len_lo, 0, 0, payload…]` with len over 255
-/// split as `len = payload.len()` in the single length byte the batch format has, so the payload is the whole
-/// [`WEATHER_LEN`]: the loader overwrites it with the forecast (ux2sys 0x14). Read-only: apps get what
-/// Nothing X pushed for the stock weather app. On an older loader op 0x29 is `Malformed` (-22).
+/// WEATHER record (op 0x29, handle 0), alone in a batch: `[0x29, 0xB0, 0, 0, payload…]`, the payload [`WEATHER_LEN`] bytes
+/// the loader overwrites; the length byte has its low 8 bits. On an older loader op 0x29 is `Malformed` (-22).
 pub fn weather(buf: &[u8]) -> bool {
-    // 0xB0 = 0x1B0 & 0xFF: the batch length byte carries the low 8 bits (records are u8-length-prefixed)
     buf.len() == 4 + WEATHER_LEN && buf[..4] == [0x29, (WEATHER_LEN & 0xFF) as u8, 0, 0]
 }
 

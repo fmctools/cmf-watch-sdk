@@ -459,22 +459,6 @@ model! {
     prop_gps_mode: u32 = Prop,
     /// seconds of dark panel before "return to watch face"
     prop_return_timeout: u32 = Prop,
-    /// ux2sys 0x14: the phone-pushed weather forecast (0x1B0 B), as the stock weather card reads it
-    prop_weather: u32 = Prop,
-    /// ux2sys 0x3C getter: one stored sport record (104 B), cursor set by prop_sport_record_cursor
-    prop_sport_record: u32 = Prop,
-    /// ux2sys 0x3D setter: the sport-record cursor (index, bounded by the record count)
-    prop_sport_record_cursor: u32 = Prop,
-    /// ux2sys 0x3E getter (get-only, no setter): the stored-record count, valid_num(7)
-    prop_sport_record_count: u32 = Prop,
-    /// ux2sys 0x34 getter: the running workout's live snapshot (104 B)
-    prop_sport_live: u32 = Prop,
-    /// the stock flash store's append entry (type, -1): streams the type's RAM buffer, stamps SN tags
-    sport_append: Option<u32> = Func,
-    /// (type) -> stored count, through the lookup thunk
-    sport_valid_num: Option<u32> = Func,
-    /// the type-7 RAM buffer the append streams (0xB8 object, record at +0x44)
-    sport_buf: Option<u32> = Ram,
     hr_wear: Option<u32> = Ram,
     hr_owner: Option<u32> = Ram,
     hr_bpm: Option<u32> = Ram,
@@ -833,17 +817,6 @@ pub const WP2: Model = Model {
     prop_gps_mode: stock::PROP_GPS_MODE,
     // stock.rs RETURN_CB note: ux2sys 0x9C
     prop_return_timeout: 0x9C,
-    // own (app.bin 1.0.0.73, ux2sys table 0x101F4274): 0x14 get 0x100E112C len 0x1B0 weather;
-    // 0x34 get 0x100E2CE8 len 104 live snapshot; 0x3C get 0x100E2DE4 len 104 sport record;
-    // 0x3D set 0x100E2DC0 cursor; 0x3E get 0x100E2E3C count (get-only: calling its setter asserts)
-    prop_weather: 0x14,
-    prop_sport_record: 0x3C,
-    prop_sport_record_cursor: 0x3D,
-    prop_sport_record_count: 0x3E,
-    prop_sport_live: 0x34,
-    sport_append: Some(stock::SPORT_APPEND),
-    sport_valid_num: Some(stock::SPORT_VALID_NUM),
-    sport_buf: Some(stock::SPORT_BUF),
     hr_wear: Some(stock::HR_WEAR),
     hr_owner: Some(stock::HR_OWNER),
     hr_bpm: Some(stock::HR_BPM),
@@ -1306,15 +1279,6 @@ pub const WP3: Model = Model {
     prop_volume: 0x57,
     prop_gps_mode: 0x6A,
     prop_return_timeout: 0xA7,
-    // not re-derived for 1.0.1.77 yet: the loader answers -95 here, like steps() (its totals are unknown)
-    prop_weather: 0,
-    prop_sport_record: 0,
-    prop_sport_record_cursor: 0,
-    prop_sport_record_count: 0,
-    prop_sport_live: 0,
-    sport_append: None,
-    sport_valid_num: None,
-    sport_buf: None,
     // source: own + emu (gdb watchpoints, `o 2` + `h 1 72 98`, heart view): the ux2sys 0x13 getter reads the bool at
     // 0x2FF9BFB8 (0 -> 1 when worn). The map's 0x38064D9E..A2 guesses were off: the prop 2 setter writes the owner
     // at 0x38064DA2 (1 on, 0 off; a workout start sets 2), and the bpm byte 0x38064DA3 is cleared by 0x100DCC31 at
