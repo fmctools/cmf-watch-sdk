@@ -82,6 +82,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "exercise-probe"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+]
+
+[[package]]
 name = "face-clock"
 version = "0.1.0"
 dependencies = [

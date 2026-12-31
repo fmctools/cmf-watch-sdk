@@ -279,6 +279,10 @@ pub fn tick() {
     } else if lvcmd::steps(buf) {
         // the record lies in the app block (checked in submit): its payload is the app's to overwrite
         steps(unsafe { (p as *mut u8).add(4) })
+    } else if let Some((op, idx)) = lvcmd::exercise(buf) {
+        exercise(op, idx, unsafe { (p as *mut u8).add(6) })
+    } else if lvcmd::weather(buf) {
+        weather(unsafe { (p as *mut u8).add(4) })
     } else if let Some(slot) = lvcmd::app_widget(buf) {
         crate::svc::app_widget(slot, unsafe { core::slice::from_raw_parts_mut((p as *mut u8).add(4), lvcmd::APP_WIDGET_LEN) })
     } else if let Some(slot) = lvcmd::app_open(buf) {
@@ -309,6 +313,74 @@ fn steps(out: *mut u8) -> i32 {
             unsafe { core::ptr::copy_nonoverlapping(buf as *const u8, out.add(4 * i), 4) };
         }
         0
+    }
+}
+
+/// EXERCISE (docs/abi-1.4.md, "Exercise") on the UI thread, as the stock's Exercise Records reads them; `out` is the
+/// payload in the app block. Personal data: nothing of it is logged.
+fn exercise(op: u8, idx: u8, out: *mut u8) -> i32 {
+    #[cfg(feature = "wp3")]
+    {
+        let _ = (op, idx, out);
+        -95 // its properties are not known yet
+    }
+    #[cfg(not(feature = "wp3"))]
+    {
+        use crate::plat::stock::{PROP_SPORT_COUNT, PROP_SPORT_CURSOR, PROP_SPORT_LIVE, PROP_SPORT_RECORD, SPORT_SAVE, UX2SYS_SET};
+        let mut rec = [0u32; lvcmd::EXERCISE_LEN / 4]; // the payload is not aligned
+        let mut len = lvcmd::EXERCISE_LEN;
+        let read = |idx: u8, rec: &mut [u32]| {
+            // the stock's own check lets idx == count through
+            let mut count = 0u32;
+            if !ux2sys_get(PROP_SPORT_COUNT, &mut count) || u32::from(idx) >= count {
+                return -22;
+            }
+            stock!(UX2SYS_SET, fn(u32, *const u32) -> i32)(PROP_SPORT_CURSOR, &u32::from(idx));
+            if ux2sys_get(PROP_SPORT_RECORD, rec.as_mut_ptr()) { 0 } else { -5 }
+        };
+        let r = match op {
+            0 => {
+                len = 4;
+                if ux2sys_get(PROP_SPORT_COUNT, rec.as_mut_ptr()) { 0 } else { -5 }
+            }
+            1 => read(idx, &mut rec),
+            2 => if ux2sys_get(PROP_SPORT_LIVE, rec.as_mut_ptr()) { 0 } else { -5 },
+            _ => {
+                unsafe { core::ptr::copy_nonoverlapping(out, rec.as_mut_ptr() as *mut u8, len) };
+                stock!(SPORT_SAVE, fn(*mut u32) -> i32)(rec.as_mut_ptr());
+                // it does not tell whether the flash took it
+                let mut saved = [0u32; lvcmd::EXERCISE_LEN / 4];
+                return if read(0, &mut saved) == 0 && saved == rec { 0 } else { -5 };
+            }
+        };
+        if r == 0 {
+            unsafe { core::ptr::copy_nonoverlapping(rec.as_ptr() as *const u8, out, len) };
+        }
+        r
+    }
+}
+
+/// The stock getter answers NULL when the property's own function fails.
+#[cfg(not(feature = "wp3"))]
+fn ux2sys_get(prop: u32, out: *mut u32) -> bool {
+    stock!(crate::plat::stock::UX2SYS_GET, fn(u32, *mut u32) -> *mut u8)(prop, out) as usize != 0
+}
+
+/// WEATHER (docs/abi-1.4.md, "Weather"); `out` is the payload in the app block.
+fn weather(out: *mut u8) -> i32 {
+    #[cfg(feature = "wp3")]
+    {
+        let _ = out;
+        -95 // its property is not known yet
+    }
+    #[cfg(not(feature = "wp3"))]
+    {
+        // (a memset and a memcpy: the payload may lie anywhere)
+        if !ux2sys_get(crate::plat::stock::PROP_WEATHER, out as *mut u32) {
+            return -5;
+        }
+        // the day it came: the stock clears all of it at midnight
+        if unsafe { *out.add(3) } == 0 { -11 } else { 0 }
     }
 }
 

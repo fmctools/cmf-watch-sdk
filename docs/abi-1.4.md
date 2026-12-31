@@ -796,6 +796,48 @@ the counter with floats. So a call waits for the UI tick, and for the wake while
 always-on display). `0`; `-95` on the Watch 3 Pro (its block is not known yet); `-22` on an older loader. Steps are personal
 data: apps do not log them.
 
+## Exercise (loader of 2026-12-31, no ABI bump)
+
+SDK: `Api::exercise_count() -> Option<u32>`, `Api::exercise_read(idx) -> Option<Exercise>` (0 = the newest),
+`Api::exercise_live() -> Option<Exercise>`, `Api::exercise_write(&rec) -> i32`. Example: `sdk/examples/exercise-probe`. Proof:
+`tests/test_exercise_e2e.py` (emulator: two records written, read back, and both handed out by the stock function the
+phone's sync reads them with); not yet on hardware, and not with Nothing X. Stock side: `docs/recon.md`, "Exercise records".
+
+EXERCISE record `[0x28, len, 0, 0, op, idx, payload…]`, alone in a batch, in the app block; `len` = payload + 2. Ops: 0 count
+(payload 4 B, overwritten with the count), 1 read stored record `idx`, 2 read the running workout (both: payload 104 B,
+overwritten), 3 store the app's 104 B as a new record. `0`; `-5` when the stock could not read or store it; `-22` malformed,
+no record `idx` or an older loader; `-95` on the Watch 3 Pro (its addresses are not known yet).
+
+A write is the stock's own save at the end of a workout: it puts the header for the phone (type, duration, calories, pulse,
+the end time = now) before the summary out of the summary's fields, stores both and counts the record as not synced. The
+store keeps 15 records, the oldest goes first. It writes flash, so only at a workout's end, never per frame.
+
+The 104 bytes are the stock's (LE). Known fields; an app that writes a record leaves the others 0:
+
+| At | Field |
+|---|---|
+| `+0` u32 | start, s since 1970 in local time |
+| `+4` u32 | duration, s |
+| `+8` u8 | sport type |
+| `+0xA` u16 | the algorithm's id: 1002 for types 3 and 25, 1003 for 1, 2, 4, 26 and 27, 3001 for 5, 5001 for the rest |
+| `+0xC` u8 | heart rate now |
+| `+0xE` u16, `+0x10` u32 | kcal, and the same in cal |
+| `+0x2C` u32 | steps |
+| `+0x30` u32 | distance |
+| `+0x52` u8, `+0x53` u8 | average and highest heart rate |
+
+Workouts are personal data: the loader does not log them, and an app neither logs nor sends them unasked.
+
+## Weather (loader of 2026-12-31, no ABI bump)
+
+SDK: `Api::weather() -> Option<Weather>`: the forecast Nothing X pushes for the stock weather app (ux2sys `0x14`), read-only. Proof:
+`tests/test_exercise_e2e.py` (emulator, a made-up block); not yet on hardware. The stock clears it at midnight until the next push.
+
+WEATHER record `[0x29, 0xB0, 0, 0, <432 bytes>]`, alone in a batch, in the app block; the loader overwrites the payload (the
+length byte has the low 8 bits of 432). `0`; `-11` without a forecast; `-22` malformed or an older loader; `-95` on the Watch 3
+Pro. The block: `docs/recon-cinder-stage3.md`, "Weather" (when it came at `+0`…`+7`, current code `+0xC`, temperature in °C i32
+`+0x10`, 24 hours of {i32 °C, u8 code} from `+0x98`, city `+0x158`). The city is personal data: do not log it.
+
 ## Alarms (stub 28, loader of 2026-12-22, no ABI bump)
 
 SDK: `Api::alarm(delay_ms) -> i32`, `Api::notify(title, text) -> i32`, event `ALARM` (15). Example: `sdk/examples/timer`.
