@@ -18,6 +18,7 @@ pub mod key;
 pub mod msg;
 pub mod activity;
 pub mod activity_menu;
+pub mod icon_menu;
 pub mod music;
 pub mod music_widget;
 pub mod notes;

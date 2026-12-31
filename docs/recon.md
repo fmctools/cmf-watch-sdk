@@ -1715,6 +1715,18 @@ JX402 1.0.0.73, Ghidra on a scratch copy of the project, then the emulator (2026
 | Gradient | `bg_grad_*` (`0x22`..`0x25`) goes to hardware: the emulator stops at a write to `0x40070504`. Not tried on a watch, not used | high (emulator) |
 | Not checked | a real watch: drawing speed, colours, how smooth the motion is | — |
 
+## Icon type (Ember, stub 60)
+
+Settings > Icon type (`icon_menu.rs`, in the deleted `breath_view` `0x8C`'s place; Activity's screen keeps
+`breath_result_view` `0x8F`): one row cycling FMC (figOS's Material set,
+`fw/icons/apps`, the default), Accent (Hugeicons, `fw/icons/mine`) and Stock. The picture hook draws by `StubRam.icon_type` (one byte in
+`/NAND:/wp2apps/icons.cfg`, read with the accent at boot; in `pick_name`'s last bytes, so nothing after it moves). Accent re-blends each baked ink step between the system's disc and stroke
+(`accent::paint_accent`, `icon_disc`/`icon_stroke`: the accent's hue, the disc desaturated and dark, the
+stroke saturated and light); Stock repaints the stock pictures' accent like any other and restores the
+Settings glyphs. Checked in QEMU (2026-12-31, `tests/test_ember_icons_e2e.py`): all three types'
+decoded pixels, and a live tap through the picker (the hook runs at decode, so a switch shows on the next
+decode of each icon).
+
 ## Activity rings (Ember, stub 49)
 
 JX402 1.0.0.73 (Ghidra) and jx402_08 1.0.1.77 (disassembly), then the emulator with made-up totals (2026-12-28). A ring's color is an

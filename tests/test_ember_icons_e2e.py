@@ -1,6 +1,7 @@
 """Ember's icons of the stock apps (fw/icons, scripts/icon-bake) in the app list and in the Grid, and of the rows of
 Settings: the picture hook puts them over the decoded ones. Needs target/ember/app-wp2.bin (scripts/build-fw
-ember). Frames go to runs/icons/."""
+ember). Frames go to runs/icons/. "Icon type" (stub 60) picks another set: Accent, fw/icons/mine in the accent, or the
+stock's pictures."""
 import re
 import struct
 import unittest
@@ -14,8 +15,10 @@ from wp2apps import firmware, paths
 OUT = paths.ROOT / "runs" / "icons"
 PICTURES = 0x380437D8  # fw/wp2-stub/src/stock.rs
 STUB = paths.ROOT / "fw/wp2-stub/src"
-KEPT, ROWS, OURS = 15, 13, 3  # apps, rows of Settings, our own rows below them
+KEPT, ROWS, OURS = 15, 13, 4  # apps, rows of Settings, our own rows below them
 WHITE = b"\x9e\xf7"  # stock.rs GLYPH
+ICON_TYPE_VIEW = 0x8C  # icon_menu.rs
+ICONS_CFG = b"/NAND:/wp2apps/icons.cfg"
 WEATHER = 554  # a deleted app: its icon stays the stock's
 
 
@@ -38,18 +41,22 @@ class EmberIconsTest(unittest.TestCase):
     def shot(self, emu, name):
         save_png(OUT / f"{name}.png", *harness.round_panel(*emu.frame()))
 
-    def check(self, emu, side, part):
-        """The icons `part` of ICONS are ours: an app's in the stock's circle, a Settings row's in its white."""
-        items = words("ICONS", (STUB / "stock.rs").read_text())
-        starts = [0, *words("ENDS", (STUB / "icons/tables.rs").read_text())]
-        baked = (STUB / "icons/icons.rle").read_bytes()
-        self.assertEqual((len(items), len(starts)), (KEPT + ROWS, KEPT + ROWS + OURS + 1))
+    def decoded(self, emu, items, side):
         found, node = {}, harness.u32(emu, PICTURES)
         while node:
             w = struct.unpack("<16I", emu.peek(node, 64))
             if w[1] in (*items, WEATHER) and w[4:7] == (side, side, 3):
                 found[w[1]] = emu.peek(w[8], side * side * 3)
             node = w[15]
+        return found
+
+    def check(self, emu, side, part):
+        """The icons `part` of ICONS are ours: an app's in the stock's circle, a Settings row's in its white."""
+        items = words("ICONS", (STUB / "stock.rs").read_text())
+        starts = [0, *words("ENDS", (STUB / "icons/tables.rs").read_text())]
+        baked = (STUB / "icons/icons.rle").read_bytes()
+        self.assertEqual((len(items), len(starts)), (KEPT + ROWS, KEPT + ROWS + OURS + 1))
+        found = self.decoded(emu, items, side)
         for item, at in list(zip(items, starts))[part]:
             icon, px = baked[at:], found[item]
             pixels = [(px[i:i + 2], px[i + 2]) for i in range(0, len(px), 3)]
@@ -110,6 +117,44 @@ class EmberIconsTest(unittest.TestCase):
             emu.call(harness.OPEN_VIEW, grid.SETTINGS_VIEW, 0)
             emu.sleep(2)
         self.assertEqual(free[1], free[2], "nothing leaks")
+
+    def apps(self, emu, name):
+        """The app list's 15 icons, decoded again."""
+        harness.to_app_list(emu, bottom=False)
+        self.shot(emu, f"type-{name}")
+        for _ in range(4):
+            harness.swipe(emu, 233, 400, 233, 90, steps=8, pause=2)
+        items = words("ICONS", (STUB / "stock.rs").read_text())[:KEPT]
+        found = self.decoded(emu, items, 96)
+        return [struct.iter_unpack("<HB", found[i]) for i in items]
+
+    def pick(self, emu, value, name):
+        emu.call(harness.OPEN_VIEW, ICON_TYPE_VIEW, 0)
+        emu.sleep(2)
+        emu.send("t 1 233 170", "t 0 233 170", pause=1.5)
+        self.shot(emu, f"type-menu-{name}")
+        self.assertEqual(harness.read_file(emu, ICONS_CFG, 4), bytes([value]))
+        emu.send("c 1", "c 0", pause=2)
+
+    def test_type(self):
+        emu = self.boot("type")
+        self.pick(emu, 1, "accent")
+        starts = [0, *words("ENDS", (STUB / "icons/tables2.rs").read_text())]
+        baked = (STUB / "icons/icons2.rle").read_bytes()
+        palettes = set()
+        for px, at, end in zip(self.apps(emu, "accent"), starts, starts[1:]):
+            values = [run >> 4 for run in baked[at + 32:end] for _ in range((run & 15) + 1)]
+            colors = {}
+            for v, (color, _) in zip(values, px, strict=True):
+                colors.setdefault(v, set()).add(color)
+            self.assertTrue(all(len(c) == 1 for c in colors.values()), "a color for each step of the baked icon")
+            palettes.add((*colors[0], *colors[15]))
+        self.assertEqual(len(palettes), 1, "one disc and one stroke in all of them")
+        self.assertFalse({0x2966, 0xFFFF} & set(*palettes), "in the accent, not as baked")
+        self.pick(emu, 2, "stock")
+        for px in self.apps(emu, "stock"):
+            self.assertIn(0x2966, {color for color, _ in px}, "the stock's grey disc")
+        self.healthy(emu)
 
 
 if __name__ == "__main__":

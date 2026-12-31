@@ -439,6 +439,113 @@ pub fn paint(px: &mut [u8], icon: &[u8]) {
     }
 }
 
+/// The baked disc of Ember's Hugeicons icons (fw/icons/mine): RGB565 `0x2966`, the stock circle's grey. The
+/// runtime disc is [`icon_disc`] of it in the accent's hue; this stays the palette's index 0 the bake measures
+/// each step from.
+pub const ICON_GREY: u16 = 0x2966;
+
+/// `hsl` of an RGB565 color: hue 0..360, saturation and lightness 0..255 (the integer twins of `soft`'s hue math).
+fn hsl(rgb: u16) -> (i32, i32, i32) {
+    let [r, g, b] = rgb888(rgb);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let d = max - min;
+    let l = (max + min) / 2;
+    if d == 0 {
+        return (0, 0, l);
+    }
+    let s = if l <= 127 { 255 * d / (max + min).max(1) } else { 255 * d / (510 - max - min).max(1) };
+    let h = match max {
+        _ if max == r => 60 * (g - b) / d,
+        _ if max == g => 120 + 60 * (b - r) / d,
+        _ => 240 + 60 * (r - g) / d,
+    }
+    .rem_euclid(360);
+    (h, s, l)
+}
+
+/// RGB565 of `hsl`: hue 0..360, saturation and lightness 0..255. Chroma and the lightness offset in the same
+/// 0..255 units (at lightness 255 or 0 there is no chroma; at mid lightness there is all the saturation).
+fn from_hsl(h: i32, s: i32, l: i32) -> u16 {
+    let (h, s, l) = (h.rem_euclid(360), s.clamp(0, 255), l.clamp(0, 255));
+    let c = (255 - (2 * l - 255).abs()) * s / 255;
+    let x = c * (60 - ((h % 120) - 60).abs()) / 60;
+    let m = l - c / 2;
+    let (r, g, b) = match h / 60 {
+        0 => (c, x, 0),
+        1 => (x, c, 0),
+        2 => (0, c, x),
+        3 => (0, x, c),
+        4 => (x, 0, c),
+        _ => (c, 0, x),
+    };
+    rgb565([r + m, g + m, b + m])
+}
+
+/// The disc of a Hugeicons icon in the accent: the accent's hue much desaturated and darkened, so the disc reads
+/// as the accent's shadow rather than a grey. An achromatic accent (a white or grey face color) has no hue to
+/// borrow: the stock grey it replaces.
+pub fn icon_disc(accent: u16) -> u16 {
+    let (h, s, _) = hsl(accent);
+    if s < 26 {
+        return ICON_GREY;
+    }
+    from_hsl(h, 46, 33)
+}
+
+/// The stroke of a Hugeicons icon in the accent: the accent's hue pushed saturated and light, so it stands vivid
+/// on its disc. An achromatic accent keeps the system's own soft tone's ink path (white on the grey disc).
+pub fn icon_stroke(accent: u16) -> u16 {
+    let (h, s, _) = hsl(accent);
+    if s < 26 {
+        return accent;
+    }
+    from_hsl(h, 214, 196)
+}
+
+/// An app's Hugeicons icon (fw/icons/mine) in place of the colors of a decoded picture (RGB565 and alpha); its
+/// alpha, the disc, stays. The icon's palette is baked from the stock grey disc (`ICON_GREY` at index 0) to a
+/// white ink (index 1 onward, as `scripts/icon-bake` bakes them): drawn with each step's share of ink re-blended
+/// from the accent's disc ([`icon_disc`]) to its stroke ([`icon_stroke`]), so disc and glyph are one hue, the disc
+/// dull and dark, the stroke saturated and light. Index 0 is the disc.
+pub fn paint_accent(px: &mut [u8], icon: &[u8], accent: u16) {
+    let Some((colors, icon)) = icon.split_at_checked(32) else { return };
+    let ink_at = |i: usize| u16::from_le_bytes([colors[i * 2], colors[i * 2 + 1]]);
+    // the palette's ink is its farthest entry from the grey (baked from white, index 1..): find it by distance
+    let grey = rgb888(ICON_GREY);
+    let ink = {
+        let mut far = (0usize, -1i32);
+        for i in 1..16 {
+            let c = rgb888(ink_at(i));
+            let d: i32 = c.iter().zip(&grey).map(|(a, b)| (a - b) * (a - b)).sum();
+            if d > far.1 {
+                far = (i, d);
+            }
+        }
+        rgb888(ink_at(far.0))
+    };
+    let (disc, stroke) = (rgb888(icon_disc(accent)), rgb888(icon_stroke(accent)));
+    let mut table = [0u16; 16];
+    for (i, slot) in table.iter_mut().enumerate() {
+        if i == 0 {
+            *slot = icon_disc(accent);
+            continue;
+        }
+        let c = rgb888(ink_at(i));
+        // c sits on the grey->ink line: its share of ink by the widest channel, then disc->stroke at that share
+        let share = (0..3)
+            .map(|k| (c[k] - grey[k]).clamp(0, 255))
+            .zip((0..3).map(|k| (ink[k] - grey[k]).clamp(0, 255)))
+            .filter(|&(_, d)| d > 0)
+            .map(|(n, d)| n * 255 / d)
+            .max()
+            .unwrap_or(0);
+        *slot = rgb565([0, 1, 2].map(|k| (disc[k] * (255 - share) + stroke[k] * share) / 255));
+    }
+    for (p, c) in px.chunks_exact_mut(3).zip(runs(icon)) {
+        p[..2].copy_from_slice(&table[usize::from(c)].to_le_bytes());
+    }
+}
+
 /// A one-color icon in `color` in place of a decoded picture (RGB565 and alpha).
 pub fn stencil(px: &mut [u8], color: u16, icon: &[u8]) {
     for (p, a) in px.chunks_exact_mut(3).zip(runs(icon)) {
@@ -535,6 +642,46 @@ mod tests {
         paint(&mut px[..3], &icon); // a longer icon ends with the picture
         paint(&mut px, &[]);
         assert_eq!(px[..6], [3, 4, 17, 7, 8, 17]);
+    }
+
+    #[test]
+    fn paint_accent_tints_disc_and_stroke_from_the_accent() {
+        // grey disc (index 0, 0x2966) and a white ink with one halfway step, as icon-bake bakes fw/icons/mine
+        let mut icon = [0u8; 34];
+        let put = |icon: &mut [u8], i: usize, c: u16| icon[i * 2..i * 2 + 2].copy_from_slice(&c.to_le_bytes());
+        put(&mut icon, 0, ICON_GREY);
+        put(&mut icon, 1, rgb565([255, 255, 255]));
+        put(&mut icon, 2, rgb565([150, 150, 150]));
+        icon[32] = 0x00; // one pixel of index 0 (the disc)
+        icon[33] = 0x11; // one pixel of index 1 (the ink)
+        let mut px = [9u8; 6]; // two pixels, RGB565 + alpha
+        paint_accent(&mut px, &icon, 0x267C); // teal
+        assert_eq!(u16::from_le_bytes([px[0], px[1]]), icon_disc(0x267C), "the disc is the accent, dulled");
+        assert_eq!(u16::from_le_bytes([px[3], px[4]]), icon_stroke(0x267C), "the ink is the accent, vivid");
+        assert_ne!(icon_disc(0x267C), ICON_GREY);
+        assert_ne!(icon_stroke(0x267C), 0x267C);
+        // the disc is desaturated and dark, the stroke saturated and light, both in the accent's hue family
+        let (_, sd, ld) = hsl(icon_disc(0x267C));
+        let (_, ss, ls) = hsl(icon_stroke(0x267C));
+        let (_, sa, _) = hsl(0x267C);
+        assert!(sd < sa && ss > sa, "disc duller, stroke more saturated than the accent");
+        assert!(ld < ls && ld <= 40 && ls >= 160, "disc dark, stroke light");
+        // an achromatic accent keeps the stock grey disc and draws its own color as the stroke
+        assert_eq!(icon_disc(0xFFFF), ICON_GREY);
+        assert_eq!(icon_stroke(0xFFFF), 0xFFFF);
+        // a mid step lands between the disc and the stroke, and a short icon ends with the picture
+        icon[33] = 0x22;
+        paint_accent(&mut px, &icon, 0x267C);
+        let mid = u16::from_le_bytes([px[3], px[4]]);
+        let [r, g, b] = rgb888(mid);
+        let [dr, dg, db] = rgb888(icon_disc(0x267C));
+        let [sr, sg, sb] = rgb888(icon_stroke(0x267C));
+        let between = |v: i32, a: i32, b: i32| (a.min(b)..=a.max(b)).contains(&v);
+        assert!(between(r, dr, sr) && between(g, dg, sg) && between(b, db, sb), "{mid:#x}");
+        assert_ne!(mid, icon_disc(0x267C));
+        assert_ne!(mid, icon_stroke(0x267C));
+        paint_accent(&mut px[..3], &icon, 0x267C);
+        paint_accent(&mut px, &[], 0x267C);
     }
 
     #[test]

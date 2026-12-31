@@ -130,7 +130,10 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      loader" from this number on
 // 59 = Watch Pro 2: an app, the stock Heart Rate and every sport measure the heart rate in a sport's mode of the stock's
 //      algorithm, not in the one for rest (heart.rs, header version 28)
-pub const STUB_VERSION: u32 = 59;
+// 60 = Ember on the Watch Pro 2: the app list and Grid icons picked in Settings > Icon type (fw/icons/mine
+//      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
+//      in accent.rs `load`; no file = figOS's, as before. No new hook
+pub const STUB_VERSION: u32 = 60;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -238,6 +241,26 @@ pub const ACTIVITY_ARCS: u32 = 1;
 pub const ACTIVITY_ACCENT: u32 = 2;
 pub const ACTIVITY_SETTINGS: u32 = ACTIVITY_ARCS | ACTIVITY_ACCENT;
 pub const ACTIVITY_PATH: &[u8] = b"/NAND:/wp2apps/rings.cfg\0";
+
+// stub 60: Ember's app-list icons, one byte in StubRam.icon_type and in this file, no file = ICONS_FMC: figOS's Material
+// glyphs on dark discs (fw/icons/apps, before stub 60 the only set); ICONS_ACCENT = the Hugeicons glyphs tinted by the
+// system accent, its dull dark disc and its saturated light stroke (fw/icons/mine, accent.rs `paint_accent`);
+// ICONS_STOCK = the stock's own pictures (the accent repaint still recolors them like any other picture).
+// Written by Settings > Icon type (fw/wp2-stub/src/icon_menu.rs), read with the accent (accent.rs `load`). The
+// Settings rows' glyphs and our own rows' icons change only with ICONS_STOCK, as with the stock's restored
+pub const ICONS_FMC: u8 = 0;
+pub const ICONS_ACCENT: u8 = 1;
+pub const ICONS_STOCK: u8 = 2;
+pub const ICONS_PATH: &[u8] = b"/NAND:/wp2apps/icons.cfg\0";
+
+/// The name Settings shows for an icon type; anything past ICONS_STOCK reads as the default (ICONS_FMC).
+pub fn icon_type_name(t: u8) -> &'static [u8] {
+    match t {
+        ICONS_ACCENT => b"Accent\0",
+        ICONS_STOCK => b"Stock\0",
+        _ => b"FMC\0",
+    }
+}
 
 // The one character that names a slot's files: 0..9, A..F for 0..15 (as before stub 26), G..K, N..P for 16..23 (L is
 // the loader, M the old emoji pack); `_` for anything else, which no stub installs (`proto::parse`).
@@ -390,8 +413,13 @@ pub struct StubRam {
     pub aod: u8,
     // stub 25: millis() | 1 of the last crown press the launcher got, 0 = none (fw/wp2-stub/src/key.rs)
     pub press_at: u32,
-    // stub 25: the Settings row's subtitle, the picked app's name or "Off" (fw/wp2-stub/src/settings.rs)
-    pub pick_name: [u8; 25],
+    // stub 25: the Settings row's subtitle, the picked app's name or "Off" (fw/wp2-stub/src/settings.rs). It had 25 bytes
+    // before stub 60, which took the last 5 for the two fields below: what comes after them must not move, the loader
+    // and the stub may be of different builds
+    pub pick_name: [u8; 20],
+    // stub 60 (fw/wp2-stub/src/icon_menu.rs): the Icon type screen's LVGL root while it is laid out; Ember's icons (ICONS_*)
+    pub icon_menu: u32,
+    pub icon_type: u8,
     // stub 27: the app that is the watch face while the clock view (16) lives, from FACE_PATH at its PRELOAD; NO_FACE
     // = the stock face. The loader takes the slot from here when it runs in view 16 (cards.rs face_slot)
     pub face_app: u8,
@@ -547,6 +575,13 @@ mod tests {
         assert_eq!(offset_of!(crate::fx::Fx, phase), 0x2A);
         // stub 46, read by tests/test_ongoing_e2e.py; the loader reads `ongoing`
         assert_eq!((offset_of!(StubRam, ongoing), offset_of!(StubRam, ongoing_state)), (0xDEC, 0xDF0));
+        // stub 60 took the end of pick_name; the loader reads face_app, and all after it, where stub 59 had them
+        assert_eq!((offset_of!(StubRam, icon_menu), offset_of!(StubRam, icon_type)), (0xC40, 0xC44));
+        assert_eq!(offset_of!(StubRam, face_app), 0xC45);
+        assert_eq!(icon_type_name(ICONS_ACCENT), b"Accent\0");
+        assert_eq!(icon_type_name(ICONS_FMC), b"FMC\0");
+        assert_eq!(icon_type_name(ICONS_STOCK), b"Stock\0");
+        assert_eq!(icon_type_name(9), b"FMC\0");
         assert!(size_of::<StubRam>() <= 0xE00);
     }
 
