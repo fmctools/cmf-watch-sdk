@@ -431,12 +431,48 @@ fn runs(icon: &[u8]) -> impl Iterator<Item = u8> + '_ {
     icon.iter().flat_map(|run| core::iter::repeat_n(run >> 4, usize::from(run & 15) + 1))
 }
 
+/// The side of the baked icons (`scripts/icon-bake`: 96 px).
+pub const ICON_SIDE: usize = 96;
+
+/// Blits a baked icon through `table` into a decoded RGB565+alpha picture of `side` px (the Watch 3 Pro's Grid
+/// decodes its icons at 160 px: nearest neighbour up from the baked 96, streamed, no copy in between).
+fn blit(px: &mut [u8], icon: &[u8], table: &[u16; 16], side: usize) {
+    if side == ICON_SIDE {
+        for (p, c) in px.chunks_exact_mut(3).zip(runs(icon)) {
+            p[..2].copy_from_slice(&table[usize::from(c)].to_le_bytes());
+        }
+        return;
+    }
+    let mut it = runs(icon);
+    let mut cur = it.next();
+    let mut src = 0usize; // the source pixel `cur` is, row-major in the baked icon
+    let mut dst = 0usize; // the destination pixel being written, row-major in the picture
+    for p in px.chunks_exact_mut(3) {
+        let want = (dst / side) * ICON_SIDE / side * ICON_SIDE + (dst % side) * ICON_SIDE / side;
+        while src < want {
+            cur = it.next();
+            src += 1;
+        }
+        if let Some(c) = cur {
+            p[..2].copy_from_slice(&table[usize::from(c)].to_le_bytes());
+        }
+        dst += 1;
+    }
+}
+
 /// An app's icon in place of the colors of a decoded picture (RGB565 and alpha); its alpha, the disc, stays.
 pub fn paint(px: &mut [u8], icon: &[u8]) {
+    paint_at(px, icon, ICON_SIDE);
+}
+
+/// As [`paint`], into a picture decoded at `side` px (96 on the Watch Pro 2, 160 in the Watch 3 Pro's Grid).
+pub fn paint_at(px: &mut [u8], icon: &[u8], side: usize) {
     let Some((colors, icon)) = icon.split_at_checked(32) else { return };
-    for (p, c) in px.chunks_exact_mut(3).zip(runs(icon)) {
-        p[..2].copy_from_slice(&colors[usize::from(c) * 2..][..2]);
+    let mut table = [0u16; 16];
+    for (i, s) in table.iter_mut().enumerate() {
+        *s = u16::from_le_bytes([colors[i * 2], colors[i * 2 + 1]]);
     }
+    blit(px, icon, &table, side);
 }
 
 /// The baked disc of Ember's Hugeicons icons (fw/icons/mine): RGB565 `0x2966`, the stock circle's grey. The
@@ -508,7 +544,18 @@ pub fn icon_stroke(accent: u16) -> u16 {
 /// from the accent's disc ([`icon_disc`]) to its stroke ([`icon_stroke`]), so disc and glyph are one hue, the disc
 /// dull and dark, the stroke saturated and light. Index 0 is the disc.
 pub fn paint_accent(px: &mut [u8], icon: &[u8], accent: u16) {
+    paint_accent_at(px, icon, accent, ICON_SIDE);
+}
+
+/// As [`paint_accent`], into a picture decoded at `side` px (96 on the Watch Pro 2, 160 in the Watch 3 Pro's Grid).
+pub fn paint_accent_at(px: &mut [u8], icon: &[u8], accent: u16, side: usize) {
     let Some((colors, icon)) = icon.split_at_checked(32) else { return };
+    blit(px, icon, &accent_table(colors, accent), side);
+}
+
+/// The color table of [`paint_accent`] for a baked icon's 32 palette bytes: index 0 the accent's disc, each
+/// step of the ink re-blended from the disc to the stroke.
+fn accent_table(colors: &[u8], accent: u16) -> [u16; 16] {
     let ink_at = |i: usize| u16::from_le_bytes([colors[i * 2], colors[i * 2 + 1]]);
     // the palette's ink is its farthest entry from the grey (baked from white, index 1..): find it by distance
     let grey = rgb888(ICON_GREY);
@@ -541,9 +588,7 @@ pub fn paint_accent(px: &mut [u8], icon: &[u8], accent: u16) {
             .unwrap_or(0);
         *slot = rgb565([0, 1, 2].map(|k| (disc[k] * (255 - share) + stroke[k] * share) / 255));
     }
-    for (p, c) in px.chunks_exact_mut(3).zip(runs(icon)) {
-        p[..2].copy_from_slice(&table[usize::from(c)].to_le_bytes());
-    }
+    table
 }
 
 /// A one-color icon in `color` in place of a decoded picture (RGB565 and alpha).
@@ -551,6 +596,79 @@ pub fn stencil(px: &mut [u8], color: u16, icon: &[u8]) {
     for (p, a) in px.chunks_exact_mut(3).zip(runs(icon)) {
         p[..2].copy_from_slice(&color.to_le_bytes());
         p[2] = a * 17;
+    }
+}
+
+/// The Watch 3 Pro's indexed pictures (resource type 0x2B: a 256-entry RGBA palette, then a byte of index a
+/// pixel; verified against the stock `bt_watch.res`). 1024 bytes of palette, then the pixels.
+pub const INDEXED_PALETTE: usize = 1024;
+
+/// Whether `px` is such a picture at the baked 96 px: the palette's transparent entry first (its alpha byte 0),
+/// then 9216 indices. Anything else is left alone rather than painted over.
+fn indexed(px: &[u8]) -> bool {
+    px.len() >= INDEXED_PALETTE + ICON_SIDE * ICON_SIDE && px[3] == 0
+}
+
+/// An app's icon in place of an indexed picture, through `table`: the palette becomes entry 0 transparent (the
+/// stock's corners stay transparent, told by its own index 0) and entries 1..=16 the table; each pixel keeps
+/// the stock's transparent-or-not and takes the baked icon's step. Edge antialiasing flattens to the baked
+/// icon's own steps, as the palette has no per-pixel alpha.
+fn paint_indexed_table(px: &mut [u8], icon: &[u8], table: &[u16; 16]) {
+    if !indexed(px) {
+        return;
+    }
+    let mut pal = [0u8; 4];
+    pal.copy_from_slice(&px[0..4]);
+    px[0..4].copy_from_slice(&[pal[0], pal[1], pal[2], 0]);
+    for (i, c) in table.iter().enumerate() {
+        let [r, g, b] = rgb888(*c);
+        px[4 * (i + 1)..4 * (i + 1) + 4].copy_from_slice(&[r as u8, g as u8, b as u8, 255]);
+    }
+    for (at, c) in px[INDEXED_PALETTE..INDEXED_PALETTE + ICON_SIDE * ICON_SIDE].iter_mut().zip(runs(icon)) {
+        if *at != 0 {
+            *at = c + 1;
+        }
+    }
+}
+
+/// [`paint`] for an indexed picture (the Watch 3 Pro's app-list icons mostly).
+pub fn paint_indexed(px: &mut [u8], icon: &[u8]) {
+    let Some((colors, icon)) = icon.split_at_checked(32) else { return };
+    let mut table = [0u16; 16];
+    for (i, s) in table.iter_mut().enumerate() {
+        *s = u16::from_le_bytes([colors[i * 2], colors[i * 2 + 1]]);
+    }
+    paint_indexed_table(px, icon, &table);
+}
+
+/// [`paint_accent`] for an indexed picture.
+pub fn paint_accent_indexed(px: &mut [u8], icon: &[u8], accent: u16) {
+    let Some((colors, icon)) = icon.split_at_checked(32) else { return };
+    paint_indexed_table(px, icon, &accent_table(colors, accent));
+}
+
+/// [`repaint`] for an indexed picture: each palette entry that is the stock accent blended with white takes
+/// the user's accent instead (its alpha stays). The Watch 3 Pro's pairing picture is one of these, orange
+/// included; greys decompose to themselves.
+pub fn repaint_indexed(px: &mut [u8], to: impl FnOnce() -> (u16, u16)) {
+    if !indexed(px) {
+        return;
+    }
+    let to = to();
+    let (from, new) = (rgb888(STOCK), rgb888(to.0));
+    for e in px[..INDEXED_PALETTE].chunks_exact_mut(4) {
+        if e[3] == 0 {
+            continue;
+        }
+        let [r, g, b] = [i32::from(e[0]), i32::from(e[1]), i32::from(e[2])];
+        // as in `repaint`: c = a * accent + w * white, by red and blue; green tells whether that is what it is
+        let a = ((r - b) * 255 / (from[0] - from[2])).max(0);
+        let w = r - a * from[0] / 255;
+        if b <= r + 16 && (g - a * from[1] / 255 - w).abs() <= 24 {
+            for i in 0..3 {
+                e[i] = ((a * new[i] + w * 255) / 255).clamp(0, 255) as u8;
+            }
+        }
     }
 }
 
@@ -682,6 +800,65 @@ mod tests {
         assert_ne!(mid, icon_stroke(0x267C));
         paint_accent(&mut px[..3], &icon, 0x267C);
         paint_accent(&mut px, &[], 0x267C);
+    }
+
+    #[test]
+    fn paint_at_scales_the_baked_icon_to_the_decoded_side() {
+        // a 96x96 baked icon: 2 px of index 0, 16 px of index 1, then index 0 again
+        let mut icon = vec![0u8; 32];
+        let put = |icon: &mut [u8], i: usize, c: u16| icon[i * 2..i * 2 + 2].copy_from_slice(&c.to_le_bytes());
+        put(&mut icon, 0, 0x1111);
+        put(&mut icon, 1, 0x2222);
+        icon.extend_from_slice(&[0x01, 0x1F]); // 2 px of 0, 16 px of 1
+        icon.extend_from_slice(&[0x0F; 600]); // index 0 to past the end
+        let mut px = vec![0u8; 160 * 160 * 3];
+        paint_at(&mut px, &icon, 160);
+        let at = |x: usize, y: usize| u16::from_le_bytes([px[3 * (y * 160 + x)], px[3 * (y * 160 + x) + 1]]);
+        assert_eq!(at(0, 0), 0x1111, "src (0,0) is index 0");
+        assert_eq!(at(3, 0), 0x1111, "src x=1 is still index 0");
+        assert_eq!(at(4, 0), 0x2222, "src x=2 is index 1");
+        assert_eq!(at(30, 0), 0x1111, "src x=18 is index 0 again");
+        assert_eq!(at(0, 2), 0x1111, "src row 1 is index 0");
+        assert_eq!(at(159, 159), 0x1111);
+        // at the baked side it is the plain blit
+        let mut px = vec![0u8; 96 * 96 * 3];
+        paint_at(&mut px, &icon, 96);
+        assert_eq!(u16::from_le_bytes([px[0], px[1]]), 0x1111);
+        assert_eq!(u16::from_le_bytes([px[6], px[7]]), 0x2222);
+    }
+
+    #[test]
+    fn painted_indexed_keeps_the_corners_transparent() {
+        // a stock indexed icon (96x96): entry 0 transparent, entry 1 the disc grey; indices: corner 0, then 1s
+        let mut px = vec![0u8; INDEXED_PALETTE + ICON_SIDE * ICON_SIDE];
+        px[4..8].copy_from_slice(&[0x1d, 0x1b, 0x1b, 0xfe]);
+        for p in &mut px[INDEXED_PALETTE + 1..] {
+            *p = 1;
+        }
+        let mut icon = vec![0u8; 32];
+        let put = |icon: &mut [u8], i: usize, c: u16| icon[i * 2..i * 2 + 2].copy_from_slice(&c.to_le_bytes());
+        put(&mut icon, 0, 0xFFFF); // disc white, index 0 of the baked icon
+        put(&mut icon, 1, 0x0000);
+        icon.extend_from_slice(&[0x0F, 0x0F]); // 32 px of index 0
+        paint_indexed(&mut px, &icon);
+        assert_eq!(&px[0..4], &[0, 0, 0, 0], "entry 0 stays transparent");
+        assert_eq!(&px[4..8], &[255, 255, 255, 255], "entry 1 is baked index 0, opaque");
+        assert_eq!(px[INDEXED_PALETTE], 0, "the corner stays transparent");
+        assert_eq!(px[INDEXED_PALETTE + 1], 1, "the disc takes baked index 0, at entry 1");
+        // a short buffer that is not an indexed picture is left alone
+        let mut short = [7u8; 64];
+        paint_indexed(&mut short, &icon);
+        assert_eq!(short, [7u8; 64]);
+        // repaint_indexed moves the stock accent in the palette and leaves the greys
+        let mut px = vec![0u8; INDEXED_PALETTE + ICON_SIDE * ICON_SIDE];
+        px[3] = 0;
+        let [r, g, b] = rgb888(STOCK);
+        px[4..8].copy_from_slice(&[r as u8, g as u8, b as u8, 0xFE]);
+        px[8..12].copy_from_slice(&[0x40, 0x40, 0x40, 0xFF]);
+        repaint_indexed(&mut px, || (0x267C, 0));
+        let [tr, tg, tb] = rgb888(0x267C);
+        assert_eq!(&px[4..7], &[tr as u8, tg as u8, tb as u8], "the accent entry took the user's");
+        assert_eq!(&px[8..11], &[0x40, 0x40, 0x40], "the grey stayed");
     }
 
     #[test]

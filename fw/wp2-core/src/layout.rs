@@ -23,10 +23,21 @@ pub const LAUNCH_PICK: u8 = 0x3E;
 pub const LAUNCH_HIDDEN: u8 = 0x3D;
 // StubRam.launch: "Custom" in the stock's Haptic (stub 54): the loader shows its screen
 pub const LAUNCH_VIBRATION: u8 = 0x3C;
+// StubRam.launch: a tap on the Watch 3 Pro's "Icon type" Settings row (stub 62): the loader cycles the type
+// and pops back (there, unlike on the Watch Pro 2, the picker is the row itself, no screen of its own). Past
+// every slot + 1 (max 25), below the Watch 3 Pro's stock-row codes (LAUNCH_STOCK_WP3 from 0x1E); unused on WP2.
+pub const ICON_TYPE_TAP: u8 = 0x1D;
+const _: () = assert!(ICON_TYPE_TAP > SLOTS_MAX + 1 && ICON_TYPE_TAP < LAUNCH_STOCK_WP3);
 // StubRam.launch (stub 43): LAUNCH_STOCK + i stands for stock app i (0..24) where an app has its slot + 1; only with
 // LAUNCH_BACK | LAUNCH_SHEET, a long press on its row. Past every slot + 1, before the codes above
 pub const LAUNCH_STOCK: u8 = 0x20;
 const _: () = assert!(LAUNCH_STOCK > SLOTS_MAX && LAUNCH_STOCK + crate::hidden::ROWS <= LAUNCH_VIBRATION);
+// The Watch 3 Pro's 30 stock rows (stub 61): LAUNCH_STOCK_WP3 + i for stock app i (0..30), only with
+// LAUNCH_BACK | LAUNCH_SHEET. 0x20 + 30 = 0x3E would hit LAUNCH_PICK (0x3E, unused on this model), so the
+// Watch 3 Pro's stock base is 0x1E: 0x1E + 30 = 0x3C = LAUNCH_VIBRATION, which this model never sets (its
+// row 29's code is 0x3B). Past every slot + 1 (max 25).
+pub const LAUNCH_STOCK_WP3: u8 = 0x1E;
+const _: () = assert!(LAUNCH_STOCK_WP3 > SLOTS_MAX && LAUNCH_STOCK_WP3 + 30 <= LAUNCH_VIBRATION);
 pub const LOADER_ABI_MINOR: u16 = 3;
 // the stub's own release, bumped with every stub change that goes out by OTA. A host reads it with INFO for
 // STUB_SLOT (docs/abi-1.4.md, "Stub version"): the watch reports 1.0.0.73 whatever app.bin it runs, so this is the
@@ -133,7 +144,14 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 60 = Ember on the Watch Pro 2: the app list and Grid icons picked in Settings > Icon type (fw/icons/mine
 //      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
 //      in accent.rs `load`; no file = figOS's, as before. No new hook
-pub const STUB_VERSION: u32 = 60;
+// 61 = Ember on the Watch 3 Pro: Exercise, AI Coach and Exercise Records are back (their .ajs videos stay out of
+//      res_e, as on the Watch Pro 2), and hidden apps come to its list (hidden.rs with 30 rows, Settings at 28;
+//      settings.rs wp3_settings_layout, header version 0x13)
+// 62 = Ember on the Watch 3 Pro: Settings > Icon type (Accent/FMC/Stock, as on the Watch Pro 2 since stub 60):
+//      its app-list icons are mostly indexed pictures and its Grid icons decode at 160 px, both painted in the
+//      picture hook (accent.rs); a tap on the row cycles the type in the loader (ICON_TYPE_TAP). No new hook.
+//      The stub grew by the baked icon sets, so WP3_STUB_MAX is 0x38000 now (src/wp2apps/firmware.py)
+pub const STUB_VERSION: u32 = 62;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

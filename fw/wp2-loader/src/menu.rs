@@ -4,8 +4,12 @@ use wp2_core::pkg::{check_slot, parse_header, HEADER_SIZE};
 // only the first 16 (`StubRam::slots`)
 pub const ROWS: usize = if cfg!(feature = "wp3") { wp2_core::model::WP3.app_slots } else { wp2_core::model::WP2.app_slots } as usize;
 
-// the most rows the list shows: "Hidden apps" has installed and stock apps
-pub const LIST: usize = if cfg!(feature = "wp3") { ROWS } else { ROWS + wp2_core::hidden::ROWS as usize };
+// the most rows the list shows: "Hidden apps" has installed and stock apps (30 stock rows on the Watch 3 Pro)
+pub const LIST: usize = if cfg!(feature = "wp3") { ROWS + 30 } else { ROWS + wp2_core::hidden::ROWS as usize };
+
+/// This model's stock rows and its Settings row (hidden.rs): 25/24 on the Watch Pro 2, 30/28 on the Watch 3 Pro.
+pub const STOCK_ROWS: u8 = if cfg!(feature = "wp3") { 30 } else { wp2_core::hidden::ROWS };
+pub const SETTINGS_ROW: u8 = if cfg!(feature = "wp3") { 28 } else { wp2_core::hidden::SETTINGS };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Entry {
@@ -19,16 +23,19 @@ pub struct Entry {
 }
 
 // a stock app's Entry (stub 43, `lv::stock_apps`): this + its row in the stock list in place of a slot, so slot + 1 is the
-// stub's launch code as for an app
-const STOCK_SLOT: u8 = wp2_core::layout::LAUNCH_STOCK - 1;
+// stub's launch code as for an app. The Watch 3 Pro's stock base differs (layout::LAUNCH_STOCK_WP3, stub 49).
+pub const STOCK_SLOT: u8 = if cfg!(feature = "wp3") {
+    wp2_core::layout::LAUNCH_STOCK_WP3 - 1
+} else {
+    wp2_core::layout::LAUNCH_STOCK - 1
+};
 
 impl Entry {
     pub fn stock_row(&self) -> Option<u8> {
-        self.slot.checked_sub(STOCK_SLOT).filter(|&i| i < wp2_core::hidden::ROWS)
+        self.slot.checked_sub(STOCK_SLOT).filter(|&i| i < STOCK_ROWS)
     }
 
     /// its bit in wp2_core::hidden
-    #[cfg_attr(feature = "wp3", allow(dead_code))]
     pub fn hide_bit(&self) -> u8 {
         self.stock_row().unwrap_or(wp2_core::hidden::slot(self.slot))
     }
@@ -151,8 +158,8 @@ pub type Text = [u8; 50];
 
 // the shown names of `lv::stock_apps`, by stock row: longer than Entry::name in some languages
 #[cfg(target_os = "none")]
-fn stock_names() -> &'static mut [Text; wp2_core::hidden::ROWS as usize] {
-    static mut NAMES: [Text; wp2_core::hidden::ROWS as usize] = [[0; 50]; wp2_core::hidden::ROWS as usize];
+fn stock_names() -> &'static mut [Text; STOCK_ROWS as usize] {
+    static mut NAMES: [Text; STOCK_ROWS as usize] = [[0; 50]; STOCK_ROWS as usize];
     unsafe { &mut *core::ptr::addr_of_mut!(NAMES) }
 }
 
@@ -436,17 +443,16 @@ pub mod lv {
 
     /// The stock apps in `mask` (a bit per stock row) as list rows, with their icons and names in the watch's language from
     /// the stock list's own resources (docs/recon.md "Stock app list"), after the rows `out` has from `scan`.
-    #[cfg(not(feature = "wp3"))]
     pub fn stock_apps(mask: u32, out: &mut [Option<Entry>; LIST]) {
         let first = out.iter().flatten().count();
         let mut scene = [0u32; 3];
         let lang = stock!(SCENE_LANG, fn() -> u32)();
-        let open = stock!(SCENE_OPEN, fn(u32, *mut u32, u32, u32, u32) -> i32)(APPLIST_SCENE, scene.as_mut_ptr(), SCENE_STY,
+        let open = stock!(SCENE_OPEN, fn(u32, *mut u32, u32, u32, u32) -> i32)(crate::plat::HEAP_MODEL.applist_scene, scene.as_mut_ptr(), SCENE_STY,
                                                                               SCENE_RES, lang) >= 0;
-        for (row, i) in (0..wp2_core::hidden::ROWS).filter(|i| mask & 1 << i != 0).enumerate() {
+        for (row, i) in (0..STOCK_ROWS).filter(|i| mask & 1 << i != 0).enumerate() {
             let row = first + row;
             // {icon id, label id, target}
-            let ids = APPLIST_TABLE + 12 * u32::from(i);
+            let ids = crate::plat::HEAP_MODEL.applist_table + 12 * u32::from(i);
             let (mut img, mut name) = ([0u32; 3], [0u32; 2]);
             let mut icon = null_mut();
             if open && stock!(SCENE_IMGS, fn(*mut u32, u32, *mut u32, u32, u32) -> i32)(scene.as_mut_ptr(), ids, img.as_mut_ptr(), 0, 1) >= 0 {

@@ -21,7 +21,7 @@ use core::mem::transmute;
 use core::ptr::null_mut;
 use crate::SLOTS;
 use wp2_core::gfx;
-use wp2_core::layout::{slot_path, LAUNCH_BACK, LAUNCH_SHEET, LOADER_SLOT};
+use wp2_core::layout::{slot_path, LAUNCH_BACK, LAUNCH_SHEET, LAUNCH_STOCK_WP3, LOADER_SLOT};
 use wp2_core::model::WP3 as M;
 use wp2_core::order::{self, Order, Scan};
 use wp2_core::pkg::{check_slot, icon_ok, parse_header, HEADER_SIZE, ICON_DESC, ICON_SIDE};
@@ -108,8 +108,14 @@ pub extern "C" fn wp3_applist_list(view: *mut u8) {
 
 /// The stock update of the List, then our rows. `keep`: the stock rows that stay, a bit per entry; the rest is hidden.
 pub fn app_rows(view: *mut u8, keep: u32) {
+    app_rows_hide(view, keep, 0);
+}
+
+/// As `app_rows`, with the user's hidden mask (`wp2_core::hidden`, 30 rows, Settings at 28): a hidden stock row
+/// or installed app is left out, and a long press on a shown stock row opens the loader's sheet with "Hide".
+pub fn app_rows_hide(view: *mut u8, keep: u32, hide: u64) {
     stock!(LIST_UPDATE, fn(*mut u8) -> ())(view);
-    unsafe { rows(view, keep) };
+    unsafe { rows(view, keep, hide) };
 }
 
 pub extern "C" fn wp3_applist_grid(view: *mut u8) {
@@ -213,9 +219,9 @@ fn user_data(obj: Obj) -> u32 {
     unsafe { *(obj.add(USER_DATA) as *const u32) }
 }
 
-// Our rows after the stock ones: kept when they match the apps installed now, else replaced. The stock fisheye walks
-// every child, so ours zoom like the stock rows.
-unsafe fn rows(view: *mut u8, keep: u32) {
+// Our rows after the stock ones: kept when they match the apps installed now (and not hidden), else replaced.
+// The stock fisheye walks every child, so ours zoom like the stock rows.
+unsafe fn rows(view: *mut u8, keep: u32, hide: u64) {
     let Some((data, cont, shown)) = (unsafe { list_state(view) }) else { return };
     let get_child = stock!(M.lv_obj_get_child, fn(Obj, i32) -> Obj);
     let count = stock!(M.lv_obj_get_child_cnt, fn(Obj) -> u32)(cont);
@@ -224,17 +230,49 @@ unsafe fn rows(view: *mut u8, keep: u32) {
         return; // a child we did not make: leave the list stock
     }
     let apps = installed();
-    let want = |k: usize| if k < apps.n { apps.keys[k] } else { MARK | APPS_ROW << 16 };
-    if count as usize == shown as usize + apps.n + 1 && (0..=apps.n).all(|k| ours(shown + k as u32) == want(k)) {
+    // the shown apps: installed and not hidden by the user (wp2_core::hidden, bit 32 + slot)
+    let mut shown_slots = [0u8; SLOTS as usize];
+    let mut shown_keys = [0u32; SLOTS as usize];
+    let mut shown_n = 0usize;
+    for k in 0..apps.n {
+        if !wp2_core::hidden::is_hidden_m(hide, wp2_core::hidden::slot(apps.slots[k]), ENTRIES as u8, 28) {
+            shown_slots[shown_n] = apps.slots[k];
+            shown_keys[shown_n] = apps.keys[k];
+            shown_n += 1;
+        }
+    }
+    let want = |k: usize| if k < shown_n { shown_keys[k] } else { MARK | APPS_ROW << 16 };
+    if count as usize == shown as usize + shown_n + 1 && (0..=shown_n).all(|k| ours(shown + k as u32) == want(k)) {
+        // unchanged: but a hide/show since the last layout must re-hide the stock rows it touches (their
+        // long-press callbacks are already there from the rebuild that made the rows)
+        let mut prev: Obj = null_mut();
+        let align_to = stock!(M.lv_obj_align_to, fn(Obj, Obj, u32, i32, i32) -> ());
+        for i in (shown..count).chain(0..shown) {
+            let r = get_child(cont, i as i32);
+            if i < shown && !stock_shown(keep, hide, user_data(r)) {
+                stock!(M.lv_obj_add_flag, fn(Obj, u32) -> ())(r, HIDDEN);
+                continue;
+            }
+            if i < shown {
+                stock!(M.lv_obj_clear_flag, fn(Obj, u32) -> ())(r, HIDDEN);
+            }
+            if prev.is_null() {
+                stock!(M.lv_obj_align, fn(Obj, u32, i32, i32) -> ())(r, ALIGN_TOP_LEFT, 0x10, 0x50);
+            } else {
+                align_to(r, prev, OUT_BOTTOM_LEFT, 0, 8);
+            }
+            prev = r;
+        }
+        stock!(M.event_send, fn(Obj, u32, *mut u8) -> u32)(cont, SCROLL, null_mut());
         return;
     }
     for i in (shown..count).rev() {
         stock!(M.lv_obj_del, fn(Obj) -> ())(get_child(cont, i as i32));
     }
-    for k in 0..apps.n {
-        if let Some((block, dsc, text)) = app_icon(apps.slots[k]) {
-            let user = (u32::from(apps.slots[k]) + 1) as usize as *mut u8;
-            if let Some(row) = new_row(cont, data, block, dsc, text, open_app, user, apps.keys[k]) {
+    for k in 0..shown_n {
+        if let Some((block, dsc, text)) = app_icon(shown_slots[k]) {
+            let user = (u32::from(shown_slots[k]) + 1) as usize as *mut u8;
+            if let Some(row) = new_row(cont, data, block, dsc, text, open_app, user, shown_keys[k]) {
                 // stub 32: a long press opens the app's sheet in the loader (SHORT_CLICKED does not follow it)
                 stock!(M.lv_obj_add_event_cb, fn(Obj, extern "C" fn(*mut u8), u32, *mut u8) -> *mut u8)(row, open_sheet,
                                                                                                     LONG_PRESSED, user);
@@ -244,15 +282,19 @@ unsafe fn rows(view: *mut u8, keep: u32) {
     if let Some((block, dsc)) = icon_block(LIST_ICON) {
         new_row(cont, data, block, dsc, &LABEL, clicked, null_mut(), MARK | APPS_ROW << 16);
     }
-    // ours first, then the stock rows in their order
+    // ours first, then the stock rows in their order; a long press on a shown stock row offers "Hide"
     let align_to = stock!(M.lv_obj_align_to, fn(Obj, Obj, u32, i32, i32) -> ());
     let count = stock!(M.lv_obj_get_child_cnt, fn(Obj) -> u32)(cont);
     let mut prev: Obj = null_mut();
     for i in (shown..count).chain(0..shown) {
         let r = get_child(cont, i as i32);
-        if i < shown && keep >> user_data(r) & 1 == 0 {
+        if i < shown && !stock_shown(keep, hide, user_data(r)) {
             stock!(M.lv_obj_add_flag, fn(Obj, u32) -> ())(r, HIDDEN);
             continue;
+        }
+        if i < shown {
+            stock!(M.lv_obj_clear_flag, fn(Obj, u32) -> ())(r, HIDDEN);
+            stock_long_press(r, user_data(r) as u8);
         }
         if prev.is_null() {
             stock!(M.lv_obj_align, fn(Obj, u32, i32, i32) -> ())(r, ALIGN_TOP_LEFT, 0x10, 0x50);
@@ -262,6 +304,20 @@ unsafe fn rows(view: *mut u8, keep: u32) {
         prev = r;
     }
     stock!(M.event_send, fn(Obj, u32, *mut u8) -> u32)(cont, SCROLL, null_mut());
+}
+
+/// A stock row shows when it is in `keep` and the user did not hide it (`hide`: hidden::read, 30 rows).
+fn stock_shown(keep: u32, hide: u64, row: u32) -> bool {
+    keep >> row & 1 != 0 && !wp2_core::hidden::is_hidden_m(hide, row as u8, ENTRIES as u8, 28)
+}
+
+/// A long press on a stock row: the loader's sheet with "Hide" (as on the Watch Pro 2, stub 43)
+fn stock_long_press(obj: Obj, i: u8) {
+    if wp2_core::hidden::can_hide_m(i, ENTRIES as u8, 28) {
+        let user = (LAUNCH_STOCK_WP3 - 1 + i) as usize as *mut u8;
+        stock!(M.lv_obj_add_event_cb, fn(Obj, extern "C" fn(*mut u8), u32, *mut u8) -> *mut u8)(obj, open_sheet,
+                                                                                                LONG_PRESSED, user);
+    }
 }
 
 /// A row built like the stock rows (`applist_layout`), the last child of `cont`: the image shows `dsc` from `block`
@@ -388,11 +444,16 @@ unsafe fn add_icon(view: *mut u8) {
 /// The stock update of the Grid, then an icon per installed app, "Apps" and the stock icons in `keep` (a bit per entry).
 /// The others are deleted: the stock places as many objects as the container has children, from its array of 30.
 pub fn app_grid(view: *mut u8, keep: u32) {
-    stock!(GRID_UPDATE, fn(*mut u8) -> ())(view);
-    unsafe { icons(view, keep) };
+    app_grid_hide(view, keep, 0);
 }
 
-unsafe fn icons(view: *mut u8, keep: u32) {
+/// As `app_grid`, with the user's hidden mask: a hidden stock icon or installed app is left out.
+pub fn app_grid_hide(view: *mut u8, keep: u32, hide: u64) {
+    stock!(GRID_UPDATE, fn(*mut u8) -> ())(view);
+    unsafe { icons(view, keep, hide) };
+}
+
+unsafe fn icons(view: *mut u8, keep: u32, hide: u64) {
     let data = unsafe { *(view.add(VIEW_DATA) as *const *mut u8) };
     if data.is_null() || unsafe { *(data as *const Obj) }.is_null() {
         return;
@@ -404,26 +465,54 @@ unsafe fn icons(view: *mut u8, keep: u32) {
     let child = |i: u32| stock!(M.lv_obj_get_child, fn(Obj, i32) -> Obj)(cont, i as i32);
     let count = || stock!(M.lv_obj_get_child_cnt, fn(Obj) -> u32)(cont);
     let ours = |i: u32| user_data(child(i)) & 0xFF00_0000 == MARK;
-    let stays = |i: u32| !ours(i) && keep >> user_data(child(i)) & 1 != 0;
+    let stays = |i: u32| !ours(i) && stock_shown(keep, hide, user_data(child(i)));
     let had = count();
     let kept = (0..had).filter(|&i| stays(i)).count();
     let apps = installed();
-    let n = apps.n.min((ENTRIES as usize - 1).saturating_sub(kept));
-    let want = |k: usize| if k < n { apps.keys[k] } else { MARK | APPS_ROW << 16 };
+    // the shown apps: installed and not hidden by the user
+    let mut shown_slots = [0u8; SLOTS as usize];
+    let mut shown_keys = [0u32; SLOTS as usize];
+    let mut shown_n = 0usize;
+    for k in 0..apps.n {
+        if !wp2_core::hidden::is_hidden_m(hide, wp2_core::hidden::slot(apps.slots[k]), ENTRIES as u8, 28) {
+            shown_slots[shown_n] = apps.slots[k];
+            shown_keys[shown_n] = apps.keys[k];
+            shown_n += 1;
+        }
+    }
+    let n = shown_n.min((ENTRIES as usize - 1).saturating_sub(kept));
+    let want = |k: usize| if k < n { shown_keys[k] } else { MARK | APPS_ROW << 16 };
     // ours are the last children
     if had as usize == kept + n + 1 && (0..=n).all(|k| user_data(child((kept + k) as u32)) == want(k)) {
+        // a hide/show since the last layout: re-place what is shown now (the long-press callbacks are
+        // already on the kept stock icons from the rebuild that made them)
+        let total = count();
+        for (at, i) in (kept as u32..total).chain(0..kept as u32).enumerate() {
+            unsafe { *(data.add(GRID_OBJS + 4 * at) as *mut Obj) = child(i) };
+        }
+        unsafe {
+            let lowest = 480 - GRID_ICON as i32 * (total as i32 + 2).div_euclid(3);
+            *(data.add(GRID_LOWEST) as *mut i32) = lowest;
+            let at = data.add(GRID_SCROLL) as *mut i32;
+            *at = (*at).max(lowest);
+        }
+        stock!(GRID_PLACE, fn(*mut u8) -> ())(data);
         return;
     }
     for i in (0..had).rev().filter(|&i| !stays(i)) {
         stock!(M.lv_obj_del, fn(Obj) -> ())(child(i));
     }
     for k in 0..n {
-        let Some((block, dsc)) = big_icon(apps.slots[k]) else { continue };
-        let user = (u32::from(apps.slots[k]) + 1) as usize as *mut u8;
+        let Some((block, dsc)) = big_icon(shown_slots[k]) else { continue };
+        let user = (u32::from(shown_slots[k]) + 1) as usize as *mut u8;
         if let Some(img) = new_icon(cont, block, dsc, open_app, user, want(k)) {
             stock!(M.lv_obj_add_event_cb, fn(Obj, extern "C" fn(*mut u8), u32, *mut u8) -> *mut u8)(img, open_sheet,
                                                                                                 LONG_PRESSED, user);
         }
+    }
+    // a long press on a kept stock icon offers "Hide" too
+    for i in 0..kept as u32 {
+        stock_long_press(child(i), user_data(child(i)) as u8);
     }
     if let Some((block, dsc)) = icon_block(GRID_ICON) {
         new_icon(cont, block, dsc, clicked, null_mut(), want(n));

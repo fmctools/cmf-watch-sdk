@@ -51,18 +51,12 @@ res_e = { "L.pkg" = "target/loader.wp2app" }
 nand2 = true
 
 # The Watch 3 Pro: the same quick settings, scroll bar, page dots, slot frame, accent and fonts on the FMC stub, and the
-# same deleted apps (Exercise too), but the Recorder stays: an app has no files there. No nand2:
-# this watch has 31 MB for apps (docs/firmwares.md "Ember").
+# same deleted apps, but the Recorder stays: an app has no files there. Exercise, AI Coach and Exercise Records stay
+# too (stub 61; their .ajs videos stay out of res_e). No nand2: this watch has 31 MB for apps (docs/firmwares.md "Ember").
 [wp3]
 stub = "ember-wp3-stub"  # firmwares/ember/wp3-stub
 drop_views = [
-    # 0 Exercise, 2 Exercise records, their cards
-    "sportlist_view", "sport_prepartion_view", "sport_report_view", "sport_record_view", "sport_unrecorded",
-    "sport_setlist_object_view", "sport_setlist_roller_view", "sport_details_note_view", "card_workout_list_view",
-    # 1 AI Coach: its workouts and its stretching videos are Exercise's
-    "ai_coach_guide_view", "ai_coach_plan_details_view", "ai_coach_prepare_view", "ai_coach_report_help_view",
-    "ai_coach_report_preview_view", "ai_coach_restart_view", "ai_coach_sport_list_view", "ai_coach_week_plan_view",
-    "sport_stretch_view", "card_aicoach_view",
+    # 0 Exercise, 1 AI Coach, 2 Exercise Records stay (their .ajs videos stay out of res_e, below)
     # 9 Cycles
     "female_guide_view", "female_main_view", "card_female_view",
     # 10 News, 11 ChatGPT, 20 Voice Assistant
@@ -85,7 +79,8 @@ drop_views = [
 # 1 heart rate, 2 blood oxygen, 3 stress, 4 active score, 11 call records, 12 call contacts, 13 call dial,
 # 16 alarm, 17 timer; 0 and 20 have no tap action
 keep_widgets = [0, 1, 2, 3, 4, 11, 12, 13, 16, 17, 20]
-# res_e: the same fonts, in place of 19 stretching videos (47 MB, read only by the deleted Exercise and AI Coach)
+# res_e: the same fonts, in place of 19 stretching videos (47 MB). Exercise and AI Coach stay, but their videos stay
+# out: sport_prepartion_view reads "/NAND:E/%d.ajs" if present and carries on without (as on the Watch Pro 2)
 fonts = "fw/fonts"
 # the App Loader in app.bin, as FMC's: the stub installs it at boot
 loader = "target/loader-wp3.wp2app"

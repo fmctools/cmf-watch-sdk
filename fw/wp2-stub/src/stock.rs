@@ -173,6 +173,10 @@ pub const ON: [u32; 5] = [610, 1564, 336, 593, 612];
 pub const RING_ICONS: [u32; 3] = [537, 538, 539];
 /// the icons of the app list and the Grid, then of Settings, the same way, in the order of fw/icons
 pub const APPS: usize = 15;
+/// Grid-only icon places after the list's (the Watch 3 Pro decodes its Grid icons from their own 160 px
+/// pictures; here the Grid decodes the list's, so none). The baked icon of app `i` is `APP_ICON[i]`.
+pub const GRID: usize = 0;
+pub const APP_ICON: [i16; APPS] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 pub const GLYPH: u16 = 0xF79E; // the white of the stock's icons
 pub const ICONS: [u32; 28] = [
     544, 545, 546, 547, 568, 548, 549, 550, 551, 552, 557, 558, 559, 563, 564,
