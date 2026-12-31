@@ -19,7 +19,7 @@ const LAYERS: usize = 3;
 const CLOCK_VIEW: u16 = 0x10;
 
 const RGB565: u32 = 0x20;
-const USAGE: u32 = 0x1F; // as the stock's own graphic_buffer_create calls
+pub const USAGE: u32 = 0x1F; // as the stock's own graphic_buffer_create calls
 /// the block: two graphic buffers, their pixels, the mask
 const HEAD: usize = 2 * BUF_SIZE;
 const TICK_MS: u32 = 33;

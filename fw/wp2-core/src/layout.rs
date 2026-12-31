@@ -133,7 +133,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 60 = Ember on the Watch Pro 2: the app list and Grid icons picked in Settings > Icon type (fw/icons/mine
 //      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
 //      in accent.rs `load`; no file = figOS's, as before. No new hook
-pub const STUB_VERSION: u32 = 60;
+// 61 = Cinder, Ember: a sliding screen is cut to its circle once, into a copy with an alpha that the display engine
+//      blends (fx.rs `cut`), not in each frame; no new hook
+pub const STUB_VERSION: u32 = 61;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

@@ -3,7 +3,7 @@
 //! which is busy making the new screen meanwhile.
 //!
 //! Two sides: `a` lies underneath, moves a quarter of the width and is darker the more `b` covers it; `b` is on top at
-//! `x`, cut to its circle. A side is a live view or a copy of the panel. The button's way between the face and the app
+//! `x`, cut to its circle (`cut_row`). A side is a live view or a copy of the panel. The button's way between the face and the app
 //! list has no sides: the old screen shrinks into the dark and the new one comes out of it (`zoom`). Both look as on the
 //! stock Watch 3 Pro; they move on springs with the numbers of Wear OS (its MotionScheme), as figOS does.
 
@@ -86,9 +86,13 @@ pub struct Fx {
     /// copies of the screens under the top one
     pub kept: [Side; KEEP],
     /// blocks to free once the composer is done with them
-    pub junk: [u32; 3],
+    pub junk: [u32; 5],
+    /// b's picture with an alpha that leaves out all but its circle: a block as a copy's
+    pub cut: u32,
+    /// 1 = `cut` has the picture, 2 = there was none
+    pub cut_done: u32,
     /// free (the frames posted last, up to stub 56); all behind it stays at its place
-    pub _spare: [u32; 9],
+    pub _spare: [u32; 5],
     /// the UI thread
     pub ui: u32,
     /// what the heap had free on the face when it was left: about what it leaves when it is back
@@ -188,14 +192,6 @@ pub fn black(n: u32) -> u32 {
     (n * 255 / 32) << 24
 }
 
-/// Two RGB565 pixels with `n` 32nds of black over them, rounded as the display engine does: no seam at a cut corner.
-pub fn darken(px: u32, n: u32) -> u32 {
-    let k = 32 - n;
-    let half = |a: u32, b: u32| 16 | 16 << a | 16 << b;
-    ((((px & 0x07E0_F81F) * k + half(11, 21)) >> 5) & 0x07E0_F81F)
-        | (((px >> 5) & 0x07C0_F83F) * k + half(11, 22)) & 0xF81F_07E0
-}
-
 /// A zoom's frame at `t` ms: the new screen's turn, its scale (4096 = 1) and the 32nds of black over it. `back`:
 /// to the face, all the other way round.
 pub fn zoom(t: i32, back: bool) -> (bool, u32, u32) {
@@ -245,10 +241,35 @@ pub static LO: [u8; W as usize] = {
     t
 };
 
-/// Columns of b's row `y` left of its circle that the panel shows with b at `x`: they get a's pixels. Empty: from >= to.
-pub fn corner(y: i32, x: i32) -> (i32, i32) {
-    let lo = LO[y as usize] as i32;
-    ((lo - x).max(0), lo.min(W - lo - x))
+/// A row of `b` with alpha: the RGB565 pixels as they are, each with its alpha behind it (3 bytes), and 2 to spare.
+pub const CUT_PX: usize = 468;
+pub type CutRow = [u32; CUT_PX * 3 / 4];
+
+/// Row `y` of the top side with an alpha that leaves out what is left of its circle. Right of it nothing is to be left
+/// out: it only ever moves to the right, off the panel.
+pub fn cut_row(to: &mut CutRow, from: &[u32; W as usize / 2], y: i32) {
+    let first = |a: u32| a & 0xFFFF | 0xFF << 16 | (a >> 16) << 24;
+    let second = |a: u32| a >> 24 | 0xFF << 8;
+    for (to, two) in to.chunks_exact_mut(3).zip(from.chunks_exact(2)) {
+        let (a, b) = (two[0], two[1]);
+        (to[0], to[1], to[2]) = (first(a), second(a) | b << 16, 0xFF | (b >> 16) << 8 | 0xFF << 24);
+    }
+    let a = from[W as usize / 2 - 1];
+    (to[CUT_PX * 3 / 4 - 3], to[CUT_PX * 3 / 4 - 2]) = (first(a), second(a));
+    for c in 0..W / 2 {
+        let a = alpha(c, y);
+        if a == 255 {
+            break;
+        }
+        let at = c as usize * 3 + 2;
+        to[at / 4] = to[at / 4] & !(0xFF << (at % 4 * 8)) | a << (at % 4 * 8);
+    }
+}
+
+/// How much of the pixel is inside the panel's circle, of 255. Near the edge r² - d² is 2r(r - d); all in half pixels.
+fn alpha(c: i32, y: i32) -> u32 {
+    let (dx, dy) = (2 * c + 1 - W, 2 * y + 1 - W);
+    (((W * W - dx * dx - dy * dy) * 255 + 128 * 4 * W) / (4 * W)).clamp(0, 255) as u32
 }
 
 #[cfg(test)]
@@ -336,17 +357,6 @@ mod tests {
     #[test]
     fn darkens() {
         assert_eq!((dark(W), dark(0), black(0), black(32)), (0, 19, 0, 0xFF00_0000));
-        for px in [0xFFFF_FFFFu32, 0xF800_07E0, 0x001F_F81F, 0x1234_ABCD] {
-            assert_eq!((darken(px, 0), darken(px, 32)), (px, 0));
-            for n in 0..=32 {
-                let one = |p: u32| [(p >> 11, 31), ((p >> 5) & 63, 63), (p & 31, 31)].map(|(c, m)| ((c & m) * (32 - n) + 16) >> 5);
-                let d = darken(px, n);
-                for sh in [0, 16] {
-                    let got = (d >> sh) & 0xFFFF;
-                    assert_eq!([got >> 11, (got >> 5) & 63, got & 31], one((px >> sh) & 0xFFFF), "{px:x} {n}");
-                }
-            }
-        }
     }
 
     #[test]
@@ -384,17 +394,28 @@ mod tests {
     }
 
     #[test]
-    fn corners() {
+    fn cuts() {
+        let from: [u32; W as usize / 2] = core::array::from_fn(|i| 0x9E37_79B9u32.wrapping_mul(i as u32 + 1));
         for y in 0..W {
-            let (lo, hi) = crate::underlay::span(y, W);
-            assert_eq!((LO[y as usize] as i32, hi), (lo, W - lo));
-            for x in (0..=W).step_by(6) {
-                let (from, to) = corner(y, x);
-                for c in 0..W {
-                    // left of b's circle and inside the panel's
-                    assert_eq!((from..to).contains(&c), c < lo && (lo..hi).contains(&(c + x)), "{c},{y} at {x}");
+            let mut to = [0; CUT_PX * 3 / 4];
+            cut_row(&mut to, &from, y);
+            let bytes: Vec<u8> = to.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let (lo, _) = crate::underlay::span(y, W);
+            let mut last = 0;
+            for c in 0..W {
+                let [a, b, alpha] = bytes[c as usize * 3..][..3] else { unreachable!() };
+                assert_eq!(u32::from(u16::from_le_bytes([a, b])), from[c as usize / 2] >> (c % 2 * 16) & 0xFFFF, "{c},{y}");
+                if c < W / 2 {
+                    // the panel's own circle is where it is half there, and it only ever grows
+                    assert!((alpha >= 128) == (c >= lo) && alpha >= last, "{c},{y}: {alpha}");
+                    last = alpha;
+                } else {
+                    assert_eq!(alpha, 255);
                 }
             }
         }
+        // a soft edge of a pixel where it is upright
+        let edge: Vec<u32> = (0..3).map(|c| alpha(c, W / 2)).collect();
+        assert!(edge[0] > 128 && edge[1] == 255, "{edge:?}");
     }
 }
