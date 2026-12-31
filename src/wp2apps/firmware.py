@@ -237,9 +237,14 @@ WP3_STUB_HEADER_EMBER = struct.Struct("<4sI21I")
 WP3_STUB_HEADER_EMBER_11 = struct.Struct("<4sI22I")
 # version 0x12 adds the step to another color in the face editor
 WP3_STUB_HEADER_EMBER_12 = struct.Struct("<4sI23I")
+# version 0x13 adds setlist_view's layout with the "Hidden apps" row (stub 61)
+WP3_STUB_HEADER_EMBER_13 = struct.Struct("<4sI24I")
 WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
-               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12}
+               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12,
+               0x13: WP3_STUB_HEADER_EMBER_13}
 WP3_FACE_COLOR = (0x101CF1E0, 0x101CF0EC)  # as FACE_COLOR_CALL
+# setlist_view (0x44)'s presenter descriptor (0x1021E25C): its layout at +0xC (model.rs settings_desc/layout)
+WP3_SETTINGS_DESC, WP3_SETTINGS_LAYOUT_STOCK = 0x1021E25C, 0x100A67E5
 # Ember's sites (docs/recon.md "Watch 3 Pro: Ember"), as CTRL_*, POST_CALL, SCROLL_BAR and ACCENT_* on the Watch Pro 2
 WP3_CTRL_VIEW, WP3_CTRL_PRESENTER = 1, 0x1005A471
 WP3_MUSIC_PRESENTERS = {MUSIC_VIEW: 0x10060A81, 0x10A: 0x10060A9D}  # the screen, the card next to the face
@@ -1045,6 +1050,9 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
                 dropped.add(name)
         if unknown := set(drop_views) - dropped:
             raise ValueError(f"no stock view(s) {sorted(unknown)}")
+        if len(ember) > 11:  # header 0x13: setlist_view's layout gets the "Hidden apps" row
+            put(out, WP3_SETTINGS_DESC + 0xC, struct.pack("<I", WP3_SETTINGS_LAYOUT_STOCK),
+                struct.pack("<I", ember[11]))
         for (at, stock), hook in ((WP3_CARDS_READ, cards_read), (WP3_FONT_OPEN, font_open), (WP3_SLOT_FRAME, slot_frame)):
             put(out, at, thumb_bl(at, stock), thumb_bl(at, hook & ~1))
         for (at, stock), hook in zip((WP3_FACE_COLOR,), ember[10:]):

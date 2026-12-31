@@ -263,6 +263,12 @@ model! {
     /// side of the stub's entry icon in the list / the grid (stock icon size)
     applist_list_icon: u32 = Size,
     applist_grid_icon: Option<u32> = Size,
+    /// the stock app list's scene id and its {icon id, label id, target} table (the loader's `stock_apps`)
+    applist_scene: u32 = Val,
+    applist_table: u32 = Rom,
+    /// setlist_view's presenter descriptor: its layout at +0xC, the stock handler the stub replaces it with
+    settings_desc: Option<u32> = Rom,
+    settings_layout: Option<u32> = Func,
     /// (label, 0, -1, 0) after the text is set: the stock list rows' long-mode scroll setup
     label_scroll_setup: Option<u32> = Func,
     simple_img_create: u32 = Func,
@@ -640,6 +646,11 @@ pub const WP2: Model = Model {
     // mirrors wp2-stub applist.rs ICON
     applist_list_icon: 96,
     applist_grid_icon: None,
+    applist_scene: stock::APPLIST_SCENE,
+    applist_table: stock::APPLIST_TABLE,
+    // the WP2 settings hook is firmware.py's SETTINGS_LAYOUT patch, not a model field
+    settings_desc: None,
+    settings_layout: None,
     label_scroll_setup: None,
     simple_img_create: stock::SIMPLE_IMG_CREATE,
     simple_img_set_src: stock::SIMPLE_IMG_SET_SRC,
@@ -1056,6 +1067,14 @@ pub const WP3: Model = Model {
     // source: patch (96 px list icons, 160 px grid icons, three per 160 px row)
     applist_list_icon: 96,
     applist_grid_icon: Some(160),
+    // source: own + patch (the list view's descriptor 0x10215900 carries scene marker 0xC18487B4 at +8, the
+    // same value as on the Watch Pro 2's stock.rs APPLIST_SCENE; entries table at 0x10215788, 30 x 12 B)
+    applist_scene: 0xC184_87B4,
+    applist_table: 0x1021_5788,
+    // source: own (setlist_view 0x44's record at 0x10001024 has presenter 0x100A67C9, which hands descriptor
+    // 0x1021E25C to the common presenter; its layout is at +0xC. Disassembly of the stock app.bin)
+    settings_desc: Some(0x1021_E25C),
+    settings_layout: Some(0x100A_67E5),
     // source: patch (the stock list rows call it after the text)
     label_scroll_setup: Some(0x101E_CE0B),
     // source: map + patch

@@ -1,4 +1,4 @@
-# Firmwares
+﻿# Firmwares
 
 A firmware is the stock `app.bin` of one or more watch models patched with a stub, labelled on the About page.
 The core all firmwares share lives in `fw/` and `src/wp2apps/`; what makes a firmware itself lives in
@@ -111,7 +111,7 @@ from `/NAND:/wp2apps` to `/NAND2:/wp2apps`. From then on installs, data and widg
 `StubRam::volume`). A file is deleted only after its copy is whole, so a reset in the move costs nothing: the next boot
 goes on. The loader (`L.pkg`), shell and settings files stay on `/NAND:`.
 
-An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = … }`):
+An older App Loader would look for the apps on `/NAND:`, so such a firmware carries its own (`res_e = { "L.pkg" = â€¦ }`):
 the stub puts it in place of an installed one with a lower package version, or of none. That version is 11: 2 came with
 the volume, 3 with the hour format, 5 with hiding stock apps, 6 with stub 44's slides (4 was a draft of them), 7 with stub 45's alarms, 8 with ongoing activities, 9 with hiding installed apps, 10 with custom vibration, 11 with a chosen accent drawn as it is (`loader_version` in `scripts/build-fw`); raise it when the firmware needs a newer loader. One with the same or a
 higher version, from the store, stays.
@@ -177,8 +177,11 @@ The state is a u64 in `/NAND:/wp2apps/hide.cfg` (`wp2_core::hidden`): a bit per 
 list. An update of an app keeps it hidden; when it is deleted, or another app takes its slot, the bit goes (`ble.rs`
 `drop_data`, the loader's Delete). There is no new hook: `app_rows` and `grid_apps` leave the hidden ones out, and a firmware
 takes the Settings row with `settings_layout: Some(settings::wp2_settings_layout_hidden)`. The loader takes the stock icons
-and names (in the watch's language) from the stock list's own scene. FMC and the Watch 3 Pro do not have it. e2e:
-tests/test_hidden_apps_e2e.py.
+and names (in the watch's language) from the stock list's own scene. FMC does not have it. On the Watch 3 Pro (Ember and
+Flint from stub 61) the same file serves its 30 rows (Settings at 28), the stub reads it at every layout of the List and
+the Grid (`applist::app_rows_hide` / `app_grid_hide`), a long press on a stock row or icon offers "Hide", and the
+"Hidden apps" row is setlist_view's 16th (stub 61, header 0x13; `settings.rs` in the Ember WP3 stub). e2e:
+tests/test_hidden_apps_e2e.py (WP2), tests/test_ember_wp3_e2e.py (WP3).
 
 Watch 3 Pro (FMC, stub 21): the List style always shows a row per installed app first, with its package icon and its
 name as a title (`word-guess` as "Word Guess"), in the phone's order (`docs/app-order.md`), then the "Apps" row (the
@@ -253,17 +256,21 @@ and 25, two of 24:
   `icon_menu::wp2_icon_gone_view` here (it dispatches `0x8C` to "Icon type" and the rest to Activity's). One byte
   in `/NAND:/wp2apps/rings.cfg`: bit 0 arcs, bit 1 accent.
 
-On the Watch 3 Pro (`wp3-stub`, stub header 0x12) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
+On the Watch 3 Pro (`wp3-stub`, stub header 0x13) it is FMC's Watch 3 Pro stub plus the quick settings, the player, the accent, the
 scroll bar, the page dots, the slot frame and the text fonts, out of the same sources as on the Watch Pro 2:
 `fw/wp2-stub/src/{shade,music,accent,scrollbar,dots,frame,font}.rs` take everything that differs between the watches from the
 stub's own `stock.rs`. `[wp3]` in `firmware.toml` takes `drop_views`, `keep_widgets`, `res_e` and `fonts` as `[wp2]` does.
 What is different there:
 
 - The same stock apps are deleted, but the Recorder stays: on this watch the app API has no files (docs/abi-1.4.md
-  "Watch models"), so no app could take its place; Exercise is deleted here. Left are Heart Rate, Blood Oxygen, Active
-  Score, Activity, Sleep, Stress, Recorder, Phone Call, Music, Stopwatch, Timers, Alarms, Find My Phone and Settings, in
-  the List and in the Grid, where the installed apps have their icons too (`KEEP` in the stub, `applist::app_rows` and
-  `app_grid` in FMC's).
+  "Watch models"), so no app could take its place. Exercise, AI Coach and Exercise Records stay too (stub 61) â€”
+  their views leave `drop_views` and rows 0/1/2 join `KEEP` â€” without their `.ajs` videos, as on the Watch Pro 2:
+  `res_e` still carries only the fonts, and `sport_prepartion_view` carries on without `/NAND:E/<n>.ajs`.
+  Left are Exercise, AI Coach, Exercise Records, Heart Rate, Blood Oxygen, Active Score, Activity, Sleep, Stress,
+  Recorder, Phone Call, Music, Stopwatch, Timers, Alarms, Find My Phone and Settings, in the List and in the Grid,
+  where the installed apps have their icons too (`KEEP` in the stub, `applist::app_rows_hide` and
+  `app_grid_hide` in FMC's, with the hidden mask). There is no sport widget in this watch's registry (ids 0..23);
+  the cards of Exercise and AI Coach are views, kept by leaving them out of `drop_views`.
 - Messages are in `sans36` at 2 bits a pixel, made of `font36`'s letters.
 - No `/NAND2:`: this watch has 31 MB for apps already, and its stock has a `/NAND2:` of its own, the Recorder's. No
   loader in res_e: it is at the end of app.bin.

@@ -119,9 +119,7 @@ mod view {
     const ASK_WIDGET: u8 = 3;
     const ASK_PAGE: u8 = 4;
     const ASK_FACE: u8 = 5;
-    #[cfg(not(feature = "wp3"))]
     const ASK_HIDE: u8 = 6;
-    #[cfg(not(feature = "wp3"))]
     const ASK_SHOW: u8 = 7;
 
     // Lives in the loader block: zero again on every open of the view.
@@ -177,7 +175,7 @@ mod view {
                 m.scr = scr;
                 let launch = crate::plat::stub_ram().launch;
                 m.pick = launch == wp2_core::layout::LAUNCH_PICK;
-                m.hidden = !cfg!(feature = "wp3") && launch == wp2_core::layout::LAUNCH_HIDDEN;
+                m.hidden = launch == wp2_core::layout::LAUNCH_HIDDEN;
                 m.vibration = !cfg!(feature = "wp3") && launch == wp2_core::layout::LAUNCH_VIBRATION;
                 if m.vibration {
                     #[cfg(not(feature = "wp3"))]
@@ -261,17 +259,21 @@ mod view {
 
     // the list's rows: the hidden apps, the stock app whose sheet opens over it (stub 43), else the installed apps
     fn entries(launch: u8) -> [Option<menu::Entry>; menu::LIST] {
-        #[cfg(not(feature = "wp3"))]
         {
-            use wp2_core::{hidden, layout::{LAUNCH_BACK, LAUNCH_HIDDEN, LAUNCH_SHEET, LAUNCH_STOCK}};
+            use wp2_core::{hidden, layout::{LAUNCH_BACK, LAUNCH_HIDDEN, LAUNCH_SHEET}};
+            #[cfg(feature = "wp3")]
+            use wp2_core::layout::LAUNCH_STOCK_WP3 as STOCK_BASE;
+            #[cfg(not(feature = "wp3"))]
+            use wp2_core::layout::LAUNCH_STOCK as STOCK_BASE;
             if launch == LAUNCH_HIDDEN {
                 let hide = hidden::read();
                 let mut rows = menu::scan((hide >> hidden::slot(0)) as u32);
                 menu::lv::stock_apps(hide as u32, &mut rows);
                 return rows;
             }
-            let row = (launch & !(LAUNCH_BACK | LAUNCH_SHEET)).wrapping_sub(LAUNCH_STOCK);
-            if launch & LAUNCH_SHEET != 0 && row < hidden::ROWS && hidden::can_hide(row) {
+            let row = (launch & !(LAUNCH_BACK | LAUNCH_SHEET)).wrapping_sub(STOCK_BASE);
+            if launch & LAUNCH_SHEET != 0 && row < menu::STOCK_ROWS
+                && hidden::can_hide_m(row, menu::STOCK_ROWS, menu::SETTINGS_ROW) {
                 let mut rows = [None; menu::LIST];
                 menu::lv::stock_apps(1 << row, &mut rows);
                 return rows;
@@ -456,7 +458,6 @@ mod view {
         if app::running() || menu::lv::confirm_open() {
             return;
         }
-        #[cfg(not(feature = "wp3"))]
         if m.hidden {
             // done by the timer: it deletes the row this event is on
             (m.answer, m.asked) = (ASK_SHOW, row);
@@ -584,13 +585,11 @@ mod view {
         let r = |glyph, title, state, on, ask| SheetRow { glyph, title, state, on, data: at(ask) };
         let mut b = [r(Glyph::None, b"", b"", false, 0); 6];
         let mut n = 0;
-        #[cfg(not(feature = "wp3"))]
         let hide = if m.hidden {
             r(Glyph::Show, b"Show", b"Back to the app list", false, ASK_SHOW)
         } else {
             r(Glyph::Hide, b"Hide", b"Settings > Hidden apps", false, ASK_HIDE)
         };
-        #[cfg(not(feature = "wp3"))]
         if entry.stock_row().is_some() {
             b[0] = hide;
             b[1] = r(Glyph::None, b"Cancel", b"", false, ASK_CLOSE);
@@ -616,7 +615,6 @@ mod view {
             n += 1;
         }
         // only over the stock list (or from Settings): a firmware whose list has no app rows has nothing to hide them from
-        #[cfg(not(feature = "wp3"))]
         if (m.sheet_back || m.hidden) && crate::plat::stub_ram().version() >= wp2_core::layout::STUB_HIDE_APPS {
             b[n] = hide;
             n += 1;
@@ -706,8 +704,8 @@ mod view {
                 fs::unlink(crate::crash::guard::path(true));
                 return set_face((face_slot() != Some(entry.slot)).then_some(entry.slot));
             }
-            #[cfg(not(feature = "wp3"))] ASK_HIDE | ASK_SHOW => {
-                wp2_core::hidden::set(entry.hide_bit(), answer == ASK_HIDE);
+            ASK_HIDE | ASK_SHOW => {
+                wp2_core::hidden::set_m(entry.hide_bit(), answer == ASK_HIDE, menu::STOCK_ROWS, menu::SETTINGS_ROW);
                 if m.hidden {
                     rebuild(m, layout::LAUNCH_HIDDEN);
                 }
@@ -731,8 +729,7 @@ mod view {
         fs::unlink(&layout::blob_path(entry.slot));
         #[cfg(not(feature = "wp3"))]
         crate::alarm::set(entry.slot, 0);
-        #[cfg(not(feature = "wp3"))]
-        wp2_core::hidden::set(entry.hide_bit(), false);
+        wp2_core::hidden::set_m(entry.hide_bit(), false, menu::STOCK_ROWS, menu::SETTINGS_ROW);
         if face_slot() == Some(entry.slot) {
             set_face(None);
         }

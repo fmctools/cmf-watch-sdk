@@ -22,12 +22,14 @@ mod music;
 mod scrollbar;
 #[path = "../../../../fw/wp2-stub/src/shade.rs"]
 mod shade;
+mod settings;
 mod stock;
 
-/// The stock apps that stay in the list, a bit per entry of its table (docs/firmwares.md "Ember"): 3 Heart Rate, 4 Blood
-/// Oxygen, 5 Active Score, 6 Activity, 7 Sleep, 8 Stress, 12 Recorder, 15 Phone Call, 16 Music, 21 Stopwatch, 22 Timers,
-/// 23 Alarms, 27 Find My Phone, 28 Settings. An app has no files on this model, so nothing could take the place of 12.
-const KEEP: u32 = 0x1F8 | 1 << 12 | 3 << 15 | 7 << 21 | 3 << 27;
+/// The stock apps that stay in the list, a bit per entry of its table (docs/firmwares.md "Ember"): 0 Exercise,
+/// 1 AI Coach, 2 Exercise Records, 3 Heart Rate, 4 Blood Oxygen, 5 Active Score, 6 Activity, 7 Sleep, 8 Stress,
+/// 12 Recorder, 15 Phone Call, 16 Music, 21 Stopwatch, 22 Timers, 23 Alarms, 27 Find My Phone, 28 Settings.
+/// An app has no files on this model, so nothing could take the place of 12.
+const KEEP: u32 = 0x1FF | 1 << 12 | 3 << 15 | 7 << 21 | 3 << 27;
 
 /// In the order src/wp2apps/firmware.py reads them (WP3_STUB_HEADER_EMBER).
 #[repr(C)]
@@ -51,13 +53,15 @@ struct Ember {
     music: extern "C" fn(u32, u32, *mut c_void) -> i32,
     /// a step to another color in the face editor (header version 0x12)
     face_color: extern "C" fn(*mut u8, *mut u8, u32),
+    /// setlist_view's layout with the "Hidden apps" row (header version 0x13)
+    settings: extern "C" fn(*mut u8) -> i32,
 }
 unsafe impl Sync for Ember {}
 
 #[used]
 #[unsafe(link_section = ".header")]
 static HEADER: Ember = Ember {
-    header: Header { version: 0x12, applist_list: list, applist_grid: grid, view_proc: loader_view, ..fmc_wp3_stub::HEADER },
+    header: Header { version: 0x13, applist_list: list, applist_grid: grid, view_proc: loader_view, ..fmc_wp3_stub::HEADER },
     shade: view_1,
     post: dots::wp2_post,
     scroll,
@@ -69,14 +73,15 @@ static HEADER: Ember = Ember {
     accent: &accent::HOOKS,
     music: music::wp2_music,
     face_color: accent::wp2_face_color,
+    settings: settings::wp3_settings_layout,
 };
 
 extern "C" fn list(view: *mut u8) {
-    applist::app_rows(view, KEEP);
+    applist::app_rows_hide(view, KEEP, wp2_core::hidden::read());
 }
 
 extern "C" fn grid(view: *mut u8) {
-    applist::app_grid(view, KEEP);
+    applist::app_grid_hide(view, KEEP, wp2_core::hidden::read());
 }
 
 /// As wp2_cards_read (fw/wp2-stub/src/card.rs).
