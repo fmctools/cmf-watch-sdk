@@ -29,7 +29,11 @@ HR_CHECK = 0x101DA9E0  # the stock's look at it once a minute: at the fifth with
 RAN_TASK = 0x100E5CE5  # behind its call of a task: our request is a tail call
 RUN_TASKS = 0x100E5C58  # the period tasks' runner; the emulator never raises its alarm
 TASKS = 0x3800FC08  # their table, 20 * 0x28 B (docs/recon.md, "Period tasks")
-PULSE_TASK = 0x100E6495  # what heart_period_enable (0x100E6078) puts there
+PULSE_TASK, SPO2_TASK, STRESS_TASK = 0x100E6495, 0x100E71DD, 0x100E834D  # the stock's background checks there
+CHECKS = {PULSE_TASK: 300_000, SPO2_TASK: 1_800_000, STRESS_TASK: 1_800_000}
+SWITCHES = [0x380077F8 + at for at in (0x38, 0x39, 0x64)]  # u8 each, what a phone set
+STRESS_OFF, STRESS_PERIODIC = 0x100ED628, 0x3804C07D  # algo_stress_disable, refused while u8 a background test is on
+SPO2 = 0x3801B3D8  # u8 a check is on, u8 it has the sensor
 PPG_REC = harness.STUB_RAM + 0x1000 - 0x38 - 4  # layout.rs: the block, 0 = off
 TRACK = b"/NAND:/wp2apps/track.cfg"
 SETTINGS = 0x44
@@ -104,6 +108,20 @@ class PpgTest(unittest.TestCase):
         return [what for what, lr in re.findall(r"jx(en|dis)_algo_req id:5, lr:0x(\w+)", emu.uart().split("*** Booting Zephyr")[-1])
                 if stub <= int(lr, 16) < stub + 0x20000 or int(lr, 16) == RAN_TASK]
 
+    def tasks(self, emu):
+        """The stock's background checks among the period tasks: {process: (its entry, period)}."""
+        table = emu.peek(TASKS, 20 * 0x28)
+        rows = [(TASKS + at, *struct.unpack_from("<4xI8xI12xB", table, at)) for at in range(0, len(table), 0x28)]
+        return {process: (at, period) for at, process, period, flags in rows if process in CHECKS and flags & 1}
+
+    def no_checks(self, emu, switches):
+        """Takes them out, with the phone's switches all set to this: 1 = tracking leaves them alone."""
+        for at in SWITCHES:
+            emu.poke(at, bytes([switches]))
+        for at, _ in self.tasks(emu).values():
+            emu.poke(at + 0x20, bytes(4))
+        self.assertEqual(self.tasks(emu), {})
+
     def as_stock(self, emu, samples):
         """What the watch does with the sensor while the switch is off: its users, the stock's count to its 5 minute limit
         over frames, and our requests after a look of the period tasks."""
@@ -161,6 +179,57 @@ class PpgTest(unittest.TestCase):
     def test_row_cinder(self):
         self.row("cinder", 300)
 
+    def test_checks(self):
+        """Stub 64: tracking brings the stock's background checks with it, and SpO2 gets the sensor from it."""
+        emu, port, ppg = self.boot("ppg-checks", "ember")
+        harness.ready(emu)
+        self.no_checks(emu, 0)
+        ppg("hold")
+        harness.ready(emu)
+        self.assertEqual({process: period for process, (_, period) in self.tasks(emu).items()}, CHECKS)
+        self.assertEqual([emu.peek(at, 1) for at in SWITCHES], [b"\0"] * 3, "the phone's switches")
+        emu.sleep(2)
+        self.assertEqual((self.users(emu), self.asked(emu)), (1, ["en"]))
+
+        # SpO2 waits for the sensor, gets it from us at the next look, and we ask again after it
+        emu.call(SPO2_TASK, 0, 0, self.tasks(emu)[SPO2_TASK][0], thread=b"ui_s")
+        emu.sleep(3)
+        self.assertEqual(emu.peek(SPO2, 2), b"\1\0", "it did not wait")
+        emu.call(RUN_TASKS, thread=b"ui_s")
+        emu.sleep(3)
+        self.assertEqual((emu.peek(SPO2, 2), self.users(emu), self.asked(emu)), (b"\1\1", 0, ["en", "dis"]))
+        emu.call(RUN_TASKS, thread=b"ui_s")
+        self.assertEqual(self.asked(emu), ["en", "dis"], "asked for while SpO2 measures")
+        for _ in range(9):
+            emu.sleep(10)
+            if emu.peek(SPO2, 2) == b"\0\0":
+                break
+        emu.call(RUN_TASKS, thread=b"ui_s")
+        emu.sleep(1)
+        self.assertEqual((emu.peek(SPO2, 2), self.users(emu), self.asked(emu)), (b"\0\0", 1, ["en", "dis", "en"]))
+
+        # stress measures beside us
+        harness.ready(emu)
+        mark = len(emu.uart())
+        emu.call(STRESS_TASK, thread=b"ui_s")
+        emu.sleep(3)
+        self.assertIn("algo_stress_enable", emu.uart()[mark:])
+        self.assertEqual(self.users(emu), 2)
+        # its end, as its callback does it: the steps to it count by the pulse, which the emulator has not
+        emu.poke(STRESS_PERIODIC, b"\0")
+        emu.call(STRESS_OFF, thread=b"ui_s")
+        emu.sleep(1)
+        self.assertEqual(self.users(emu), 1, "the test of stress took our request with it")
+
+        harness.reboot(emu, port)
+        harness.ready(emu)
+        self.assertEqual(set(self.tasks(emu)), set(CHECKS), "on after a reboot")
+        self.assertFalse(ppg("release")["hold"])
+        harness.ready(emu)
+        on = {process for process, at in zip(CHECKS, SWITCHES) if emu.peek(at, 1) != b"\0"}
+        self.assertEqual(set(self.tasks(emu)), on, "off, only what the phone has on stays")
+        self.assertNotIn("ZEPHYR FATAL ERROR", emu.uart())
+
     def test_day_and_speed(self):
         """Stub 63: the stock's own sleep and stress, and a recording in windows of replies as in single ones."""
         emu, port, ppg = self.boot("ppg-day", "ember")
@@ -211,10 +280,7 @@ class PpgTest(unittest.TestCase):
         self.assertEqual(ppg("status"), idle)
         harness.ready(emu)
         # the stock's own look at the pulse every 5 minutes is a user of the sensor too: it comes at any point of the test
-        table = emu.peek(TASKS, 20 * 0x28)
-        pulse = [i for i in range(20) if struct.unpack_from("<I", table, i * 0x28 + 4)[0] == PULSE_TASK]
-        self.assertEqual(len(pulse), 1)
-        emu.poke(TASKS + pulse[0] * 0x28 + 0x20, bytes(4))
+        self.no_checks(emu, 1)
         stock = self.as_stock(emu, samples)
         self.assertEqual(ppg("status"), idle, "off, nothing is recorded")
         harness.ready(emu)
