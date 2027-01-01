@@ -17,6 +17,7 @@ const OBJ_ADD_FLAG: usize = 0x1012_8D39;
 const OBJ_ADD_EVENT_CB: usize = 0x1012_5A95;
 const OBJ_GET_CHILD: usize = 0x1012_C3DD;
 const OBJ_ALIGN_TO: usize = 0x1012_A87D;
+const EVENT_GET_CURRENT_TARGET: usize = 0x101C_4C97;
 const EVENT_GET_USER_DATA: usize = 0x101C_4CA7;
 // (row, icon, title, subtitle, view data): the stock row's icon, title and subtitle labels (0x101B429E)
 const ROW_FILL: usize = 0x101B_429F;
@@ -65,6 +66,8 @@ static ACTIVITY_SUBTITLE: TextRec = rec(b"View, colors\0");
 static ICON_TITLE: TextRec = rec(b"Icon type\0");
 // by the type's value (layout::ICONS_*); read fresh at every layout
 static ICON_SUBTITLES: [TextRec; 3] = [rec(b"FMC\0"), rec(b"Accent\0"), rec(b"Stock\0")];
+static TRACK_TITLE: TextRec = rec(b"Continuous tracking\0");
+static TRACK_SUBTITLES: [TextRec; 2] = [rec(b"Off\0"), rec(b"On\0")];
 static HAPTIC_SUBTITLE: TextRec = rec(b"Custom\0");
 static HIDDEN_TITLE: TextRec = rec(b"Hidden apps\0");
 // by their number
@@ -130,6 +133,12 @@ fn layout<const EMBER: bool>(view: *mut u8, hidden: bool) -> i32 {
         own_icon(row, 0);
         row = add_row(data, row, WORKOUT, &ACTIVITY_TITLE, &ACTIVITY_SUBTITLE, activity_clicked, 0);
         own_icon(row, 1);
+    }
+    if crate::has_ppg() {
+        row = add_row(data, row, WORKOUT, &TRACK_TITLE, &TRACK_SUBTITLES[crate::ppg::on() as usize], track_clicked, 0);
+        if EMBER {
+            own_icon(row, 4);
+        }
     }
     if hidden {
         let n = wp2_core::hidden::read().count_ones() as usize;
@@ -213,6 +222,17 @@ extern "C" fn clicked(e: *mut u8) {
 /// "Activity": its own screen.
 extern "C" fn activity_clicked(_: *mut u8) {
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(crate::activity_menu::VIEW, 0);
+}
+
+/// "Continuous tracking" (stub 62): a tap switches it.
+extern "C" fn track_clicked(e: *mut u8) {
+    crate::ppg::set(!crate::ppg::on());
+    // not the target: a tap on the title is the title's
+    let row = stock!(EVENT_GET_CURRENT_TARGET, fn(*mut u8) -> *mut u8)(e);
+    let subtitle = stock!(OBJ_GET_CHILD, fn(*mut u8, i32) -> *mut u8)(row, 2);
+    if !subtitle.is_null() {
+        stock!(TEXT_SET, fn(*mut u8, *const TextRec) -> ())(subtitle, &TRACK_SUBTITLES[crate::ppg::on() as usize]);
+    }
 }
 
 /// "Icon type": its own screen.

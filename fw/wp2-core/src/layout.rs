@@ -133,7 +133,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 60 = Ember on the Watch Pro 2: the app list and Grid icons picked in Settings > Icon type (fw/icons/mine
 //      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
 //      in accent.rs `load`; no file = figOS's, as before. No new hook
-pub const STUB_VERSION: u32 = 60;
+// 62 = Ember and Cinder on the Watch Pro 2: Settings > Continuous tracking keeps the heart rate sensor on and records
+//      its raw samples (ppg.rs, TRACK_PATH, INFO of PPG_SLOT, header version 29)
+pub const STUB_VERSION: u32 = 62;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -156,6 +158,8 @@ pub const SHELL_SIZE: u32 = 0x40_0000;
 pub const WASM_SLOT: u8 = 0xFB;
 // /NAND2:, a FAT volume in res_e (stub nand2.rs): INFO of this slot answers its state (StubRam::volume)
 pub const VOLUME_SLOT: u8 = 0xFA;
+// the pulse recorder (stub ppg.rs): INFO of this slot with an op (proto::PpgOp); BadRequest without it
+pub const PPG_SLOT: u8 = 0xF9;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
 /// StubRam.magic, "S2PW"
@@ -164,6 +168,8 @@ pub const STUB_MAGIC: u32 = 0x5750_3253;
 /// power state, the stack's struct _bt_gatt_ccc (bat.rs; zeroed at boot)
 pub const BAS_CCC_SIZE: u32 = 0x38;
 pub const BAS_CCC: u32 = STUB_RAM + STUB_RAM_SIZE - BAS_CCC_SIZE;
+/// stub 62: continuous tracking's block (fw/wp2-stub/src/ppg.rs), 0 = off; zeroed at boot
+pub const PPG_REC: u32 = BAS_CCC - 4;
 // stub 11: 128 KiB. A budget, not a reserve: the stub allocates exactly the image from ResFbHeap, and only while the
 // loader's view is open. Stubs up to 10 take 64 KiB and refuse a bigger loader (END Invalid).
 pub const LOADER_SIZE: u32 = 0x2_0000;
@@ -252,6 +258,9 @@ pub const ICONS_FMC: u8 = 0;
 pub const ICONS_ACCENT: u8 = 1;
 pub const ICONS_STOCK: u8 = 2;
 pub const ICONS_PATH: &[u8] = b"/NAND:/wp2apps/icons.cfg\0";
+
+// stub 62: continuous tracking (fw/wp2-stub/src/ppg.rs), one byte, 1 = on, no file = off
+pub const TRACK_PATH: &[u8] = b"/NAND:/wp2apps/track.cfg\0";
 
 /// The name Settings shows for an icon type; anything past ICONS_STOCK reads as the default (ICONS_FMC).
 pub fn icon_type_name(t: u8) -> &'static [u8] {

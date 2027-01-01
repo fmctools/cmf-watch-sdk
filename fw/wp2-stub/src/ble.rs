@@ -31,8 +31,8 @@ const SEND: u32 = 0x100CC2D5;
 // a tap, so it can install silently; same exposure as stock OTA, accepted by the owner (docs/recon.md).
 const EEXIST: i32 = -17;
 const HEADER_LEN: usize = 11;
-// longest reply: status + 64-byte header
-const MAX_REPLY: usize = 1 + HEADER_SIZE;
+// longest reply: status + a piece of the pulse recorder's file; INFO's: status + 64-byte header
+const MAX_REPLY: usize = 1 + MAX_DATA;
 
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
@@ -361,6 +361,8 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             out[1] = ram.volume;
             2
         }
+        Ok(Request::Ppg(op)) if crate::has_ppg() => crate::ppg::request(op, out),
+        Ok(Request::Ppg(_)) => status(out, Status::BadRequest),
     }
 }
 
@@ -483,9 +485,9 @@ fn info(slot: u8, out: &mut [u8; MAX_REPLY]) -> usize {
     if fs::open(&mut file, &slot_path(slot, false), fs::READ) < 0 {
         return 1;
     }
-    let ok = fs::read_exact(&mut file, &mut out[1..]);
+    let ok = fs::read_exact(&mut file, &mut out[1..1 + HEADER_SIZE]);
     fs::close(&mut file);
-    if ok { MAX_REPLY } else { 1 }
+    if ok { 1 + HEADER_SIZE } else { 1 }
 }
 
 fn abort(ram: &mut StubRam) {

@@ -14,7 +14,7 @@ import zlib
 
 from bleak.exc import BleakError
 
-from . import blegatt, build, channel, firmware, h4, icon, install, link, package, paths
+from . import blegatt, build, channel, firmware, h4, icon, install, link, package, paths, rri
 
 
 def cmd_pack(args):
@@ -308,6 +308,27 @@ def cmd_volume(args):
     print(json.dumps({"state": asyncio.run(with_watch(args, install.volume))}))
 
 
+def cmd_ppg(args):
+    if args.action == "report":
+        print(json.dumps(rri.report(args.file.read_bytes()), indent=2))
+        return
+    if not (args.address or args.hci_port):
+        raise ValueError("needs --address or --hci-port")
+    if args.action == "pull":
+        if not args.file:
+            raise ValueError("pull needs a FILE")
+        async def pull(s):
+            return await install.ppg(s, install.PPG_CUT), await install.ppg_file(s)
+        with args.file.open("xb") as out:
+            status, data = asyncio.run(with_watch(args, pull))
+            out.write(data)
+        print(json.dumps({"bytes": len(data), "clock_error": status["clock_error"]}))
+        return
+    op = {"status": install.PPG_STATUS, "hold": install.PPG_HOLD, "release": install.PPG_RELEASE,
+          "clear": install.PPG_CLEAR}[args.action]
+    print(json.dumps(asyncio.run(with_watch(args, lambda s: install.ppg(s, op)))))
+
+
 def cmd_list(args):
     async def both(s):
         stub = await install.stub(s)
@@ -587,6 +608,15 @@ def parser():
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
     where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
     sub.set_defaults(handler=cmd_widget)
+    ppg = commands.add_parser("ppg", help="Sensor recorder: raw heart rate sensor and accelerometer samples "
+                              "(docs/recon-health.md); the file is personal data")
+    ppg.add_argument("action", choices=("status", "pull", "clear", "report", "hold", "release"),
+                     help="clear deletes what pull got; hold keeps the sensor on until release")
+    ppg.add_argument("file", type=Path, nargs="?", help="pull writes it, report reads it")
+    where = ppg.add_mutually_exclusive_group()
+    where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
+    where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
+    ppg.set_defaults(handler=cmd_ppg)
     vol = commands.add_parser("volume", help="State of /NAND2:, the apps' volume in res_e (Ember, Cinder)")
     where = vol.add_mutually_exclusive_group(required=True)
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
