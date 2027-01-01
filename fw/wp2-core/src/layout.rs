@@ -139,7 +139,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      records (ppg.rs `read`, proto::DAY). No new hook
 // 64 = Ember and Cinder on the Watch Pro 2: Continuous tracking brings the stock's background checks of the heart rate,
 //      SpO2 and stress with it (ppg.rs `checks`). No new hook
-pub const STUB_VERSION: u32 = 64;
+// 65 = Ember and Cinder on the Watch Pro 2: today's activity, its goals and SpO2 after the sleep and stress (ppg.rs
+//      RECORDS), and a host sets the goals (proto::PpgOp::Goals). No new hook
+pub const STUB_VERSION: u32 = 65;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).

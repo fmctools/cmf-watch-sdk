@@ -193,7 +193,12 @@ the driver's step `0x101048A0` (last bpm, frame with u32 samples from `+0x1C`, t
   one, the file's end, or where the link had no room for a second, and the host asks again from the first offset it lacks. Stub 62
   answers BadRequest. In the emulator 25 KB came at 5 KB/s by one a request and 26 KB/s by 32; not measured on a watch.
 - The stock's records (stub 63): offsets from `0x80000000` on are not the file but the night (0x3C4 B) and then stress (0x80 B) of
-  today, see "Sleep". `wp2apps ppg day` prints them. Stub 62 has nothing there.
+  today, see "Sleep". `wp2apps ppg day` prints them. Stub 62 has nothing there. From stub 65 they go on with activity (0x1F4 B, brought
+  up to date first by `0x100C7204`, which asks `sensor_service` for the steps), goals (0x1C B) and SpO2 (0x70 B), see "Day records".
+- The goals (stub 65): `[0xF9, 5, steps u32, kcal u32, exercise minutes u8, stand hours u8]` sets them and answers like the ops above.
+  Within the stock's own limits (the handler of a phone's goals, `0x100CE544`), else BadRequest: 2,000–30,000 steps, 100–5,000 kcal,
+  30–90 minutes, 6–16 hours. The distance and the switches of the reminders stay. As there, `0x100C9B44` first lets a goal that went up
+  be reached again today. The stock has no save of its own there; the user block came through a reboot in the emulator.
 
   `wp2apps ppg status | pull FILE | clear | hold | release | report FILE`; the Stoke app (iOS, Android) does the same. The recording is heart data: keep it out of commits, logs and issues.
 

@@ -37,7 +37,9 @@ SPO2 = 0x3801B3D8  # u8 a check is on, u8 it has the sensor
 PPG_REC = harness.STUB_RAM + 0x1000 - 0x38 - 4  # layout.rs: the block, 0 = off
 TRACK = b"/NAND:/wp2apps/track.cfg"
 SETTINGS = 0x44
-SLEEP, STRESS = 0x3800AED0, 0x3800BC14  # ppg.rs RECORDS
+SLEEP, STRESS, ACTIVITY, SPO2_DAY = 0x3800AED0, 0x3800BC14, 0x3800ACDC, 0x3800B9C0  # ppg.rs RECORDS
+GOALS, REACHED = 0x38007904, 0x38048D0E  # the goals; u8 each, reached today: steps, distance, kcal, exercise, stand at +6
+STEPS_BEFORE = 0x380077F8 + 0x5324  # u32: of today, before the step counter last began anew
 N, FRAME = 25, 0x1C + 4 * 40
 SECONDS = 120
 
@@ -233,8 +235,9 @@ class PpgTest(unittest.TestCase):
     def test_day_and_speed(self):
         """Stub 63: the stock's own sleep and stress, and a recording in windows of replies as in single ones."""
         emu, port, ppg = self.boot("ppg-day", "ember")
-        self.assertEqual(ppg("day"), {"sleep": [], "naps": [], "stages": [], "score": 0,
-                                      "stress": {"last": 0, "half_hours": [0] * 48}})
+        none = ppg("day")
+        self.assertEqual({k: none[k] for k in ("sleep", "naps", "stages", "score", "stress")},
+                         {"sleep": [], "naps": [], "stages": [], "score": 0, "stress": {"last": 0, "half_hours": [0] * 48}})
         harness.ready(emu)
         start = int(time.time()) - 8 * 3600
         night = [(2, 180), (1, 360), (3, 120), (4, 30)] * 25
@@ -261,7 +264,7 @@ class PpgTest(unittest.TestCase):
             except TimeoutError:
                 if not left:
                     raise
-        self.assertEqual(day, raw)
+        self.assertEqual(day[:len(raw)], raw)
         self.assertEqual(install.day(day, status["clock_error"])["sleep"][0][0], start - status["clock_error"])
         self.assertEqual([len(x) for x in got], [status["ready"]], "the windows read something else")
         self.assertEqual(len(rri.frames(got.pop())), SECONDS)
@@ -272,6 +275,51 @@ class PpgTest(unittest.TestCase):
         self.assertGreater(free, 500)
         self.assertNotIn("ZEPHYR FATAL ERROR", emu.uart())
         self.assertEqual(emu.uart().count("*** Booting Zephyr"), 1, "guest rebooted")
+
+    def test_activity_and_goals(self):
+        """Stub 65: today's activity as the watch shows it, SpO2, and the goals, which a host sets as a phone does."""
+        emu, port, ppg = self.boot("ppg-goals", "ember")
+        harness.ready(emu)
+
+        def ask(what):
+            async def run(s):
+                return await what(s)
+            for left in range(4, -1, -1):  # as in `ppg`
+                try:
+                    return asyncio.run(cli.with_watch(types.SimpleNamespace(hci_port=port, address=None), run))
+                except TimeoutError:
+                    if not left:
+                        raise
+        before = ppg("day")
+        harness.ready(emu)
+        emu.poke(STEPS_BEFORE, struct.pack("<I", 4321))
+        emu.poke(ACTIVITY + 0x198, struct.pack("<I", 17))
+        emu.poke(ACTIVITY + 0x1B0, b"\5")
+        emu.poke(SPO2_DAY + 20, b"\x61")
+        emu.poke(REACHED, b"\1" * 7)
+        metres, other = struct.unpack("<4xI8xI8x", emu.peek(GOALS, 28))
+        day = ppg("day")
+        print("\nbefore", before["activity"], before["goals"], "after", day["activity"])
+        self.assertEqual(day["activity"]["steps"] - before["activity"]["steps"], 4321, "not asked of the step counter")
+        self.assertEqual((day["activity"]["exercise"], day["activity"]["stand"], day["oxygen"][20]), (17, 5, 97))
+
+        status = ask(lambda s: install.ppg(s, install.PPG_GOALS, 12000, 450, 45, 10))
+        self.assertFalse(status["hold"], "it is the status")
+        goals = {"steps": 12000, "kcal": 450, "exercise": 45, "stand": 10}
+        self.assertEqual(ppg("day")["goals"], goals)
+        raised = [goals[k] > before["goals"][k] for k in ("steps", "kcal", "exercise", "stand")]
+        reached = emu.peek(REACHED, 7)
+        self.assertEqual([reached[i] == 0 for i in (0, 2, 3)], raised[:3], "one that went up may be reached again")
+        self.assertEqual(struct.unpack("<4xI8xI8x", emu.peek(GOALS, 28)), (metres, other), "the phone's others")
+        with self.assertRaisesRegex(ValueError, "BAD_REQUEST"):
+            ask(lambda s: install.ppg(s, install.PPG_GOALS, 1000, 450, 45, 10))
+        free = harness.free_stack(emu, harness.thread(emu, b"wewear_r"))
+        print(f"the BLE thread never used {free} B")
+        self.assertGreater(free, 500)
+        harness.ready(emu)
+        harness.reboot(emu, port)
+        self.assertEqual(ppg("day")["goals"], goals, "gone with a reboot")
+        self.assertNotIn("ZEPHYR FATAL ERROR", emu.uart())
 
     def test_record_and_read(self):
         samples, truth = rri.synthetic(SECONDS, 58, 30, random.Random(3))

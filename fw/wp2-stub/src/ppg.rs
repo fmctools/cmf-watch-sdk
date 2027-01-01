@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use wp2_core::fs::{self, File};
 use wp2_core::layout::{apps_dir, stub_ram, DIR, PPG_REC, TRACK_PATH, VOLUME_MOUNTED};
 use wp2_core::ppg::{record, session, RECORD, SAMPLES, SESSION};
-use wp2_core::proto::{PpgOp, Status, DAY, MAX_DATA};
+use wp2_core::proto::{Goals, PpgOp, Status, DAY, MAX_DATA};
 use wp2_core::stock::{FS_SEEK, FS_TELL, HR_OWNER, HR_WEAR, OS_SLEEP, SYS_CLOCK_TICK_GET, UTC_NOW};
 use crate::stock::{alloc, free, read_file, write_file};
 
@@ -355,8 +355,14 @@ fn cut() -> bool {
 }
 
 /// The stock's records of today (address, length), one after the other from DAY on (docs/recon-health.md, "Sleep"): the night
-/// and naps, then stress.
-const RECORDS: [(usize, usize); 2] = [(0x3800_AED0, 0x3C4), (0x3800_BC14, 0x80)];
+/// and naps, then stress; from stub 65 activity, its goals and SpO2. A host knows the older ones by where they end.
+const RECORDS: [(usize, usize); 5] =
+    [(0x3800_AED0, 0x3C4), (0x3800_BC14, 0x80), (0x3800_ACDC, 0x1F4), (GOALS, 0x1C), (0x3800_B9C0, 0x70)];
+const GOALS: usize = USER + 0x10C;
+/// Brings the activity up to date: asks sensor_service and waits, as the stock's own replies to a phone do on this thread
+const ACTIVITY: usize = 0x100C_7205;
+/// (the new goals, by value): a goal that went up may be reached once more today
+const GOALS_RAISED: usize = 0x100C_9B45;
 
 // the stock may write a night while a host reads it: the host checks that it adds up
 fn day(at: usize, out: &mut [u8]) -> usize {
@@ -364,11 +370,25 @@ fn day(at: usize, out: &mut [u8]) -> usize {
     out.iter_mut().zip(bytes).map(|(to, from)| *to = unsafe { (from as *const u8).read_volatile() }).count()
 }
 
+/// As the stock's handler of a phone's goals (`0x100CE544`) leaves them, without the distance and the switches of its reminders.
+fn goals(g: Goals) {
+    let at = GOALS as *mut [u32; 7];
+    let mut all = unsafe { at.read_volatile() };
+    (all[0], all[2], all[3]) = (g.steps, g.kcal, g.exercise as u32);
+    all[6] = all[6] & !0xFF | g.stand as u32;
+    let raised: extern "C" fn(u32, u32, u32, u32, u32, u32, u32) = unsafe { transmute(GOALS_RAISED) };
+    raised(all[0], all[1], all[2], all[3], all[4], all[5], all[6]);
+    unsafe { at.write_volatile(all) };
+}
+
 /// Up to `count` replies of the same form: all but the last go out by `send`, which waits for room up to a second; where it
 /// gives up the host asks again. The last one is the caller's to send.
 fn read(mut at: u32, count: u8, out: &mut [u8], mut send: impl FnMut(&[u8]) -> bool) -> usize {
     let mut f: File = [0; 0x2C];
     let file = at < DAY;
+    if !file {
+        unsafe { transmute::<usize, extern "C" fn()>(ACTIVITY)() };
+    }
     if file && fs::open(&mut f, files().1, fs::READ) < 0 {
         out[0] = Status::Io as u8;
         return 1;
@@ -410,6 +430,7 @@ pub fn request(op: PpgOp, out: &mut [u8], send: impl FnMut(&[u8]) -> bool) -> us
         PpgOp::Release => 2,
         PpgOp::Clear => 3,
         PpgOp::Cut => 4,
+        PpgOp::Goals(_) => 5,
     };
     let Some(mut rec) = take_wait() else {
         out[0] = Status::Full as u8;
@@ -417,6 +438,7 @@ pub fn request(op: PpgOp, out: &mut [u8], send: impl FnMut(&[u8]) -> bool) -> us
     };
     match op {
         PpgOp::Hold | PpgOp::Release => rec = switch(rec, op == PpgOp::Hold),
+        PpgOp::Goals(g) => goals(g),
         PpgOp::Clear => {
             fs::unlink(files().1);
         }
