@@ -63,10 +63,23 @@ pub enum PpgOp {
     Cut,
     /// from this offset, that many replies at most; from DAY on the stock's own records instead
     Read(u32, u8),
+    /// stub 65: the goals of the day
+    Goals(Goals),
 }
 
-/// stub 63: where in Read's offsets the stock's records start, sleep and then stress (fw/wp2-stub/src/ppg.rs). An older stub
-/// has nothing there
+/// Within what the stock takes from a phone (`0x100CE544`); the distance stays as it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Goals {
+    pub steps: u32,
+    pub kcal: u32,
+    /// minutes of exercise
+    pub exercise: u8,
+    /// hours with some standing
+    pub stand: u8,
+}
+
+/// stub 63: where in Read's offsets the stock's records start (fw/wp2-stub/src/ppg.rs RECORDS). An older stub has nothing
+/// there
 pub const DAY: u32 = 1 << 31;
 /// a request keeps the BLE thread for so many replies
 pub const MAX_WINDOW: u8 = 32;
@@ -103,6 +116,15 @@ pub fn parse(c2: u16, payload: &[u8], slots: u8) -> Result<Request<'_>, Status> 
         // stub 63
         (INFO, 6) if payload[0] == PPG_SLOT => {
             Ok(Request::Ppg(PpgOp::Read(word(payload, 1), payload[5].clamp(1, MAX_WINDOW))))
+        }
+        (INFO, 12) if payload[0] == PPG_SLOT && payload[1] == 5 => {
+            let g = Goals { steps: word(payload, 2), kcal: word(payload, 6), exercise: payload[10], stand: payload[11] };
+            let fits = (2000..=30000).contains(&g.steps) && (100..=5000).contains(&g.kcal);
+            if fits && (30..=90).contains(&g.exercise) && (6..=16).contains(&g.stand) {
+                Ok(Request::Ppg(PpgOp::Goals(g)))
+            } else {
+                Err(Status::BadRequest)
+            }
         }
         (INFO, 1) if figos_slot(payload[0], true) => Ok(Request::Info(payload[0])),
         (BEGIN, 9) if figos_slot(payload[0], false) => Ok(Request::Begin { slot: payload[0], size: word(payload, 1), crc: word(payload, 5) }),
@@ -179,6 +201,16 @@ mod tests {
         assert_eq!(parse(INFO, &[PPG_SLOT, 0, 1, 0, 0]), Ok(Request::Ppg(PpgOp::Read(0x100, 1))));
         assert_eq!(parse(INFO, &[PPG_SLOT, 0, 1, 0, 0, 16]), Ok(Request::Ppg(PpgOp::Read(0x100, 16))));
         assert_eq!(parse(INFO, &[PPG_SLOT, 0, 1, 0, 0, 255]), Ok(Request::Ppg(PpgOp::Read(0x100, MAX_WINDOW))));
+        let goals = [PPG_SLOT, 5, 0x40, 0x1F, 0, 0, 0xF4, 1, 0, 0, 45, 12];
+        assert_eq!(parse(INFO, &goals), Ok(Request::Ppg(PpgOp::Goals(Goals { steps: 8000, kcal: 500, exercise: 45, stand: 12 }))));
+        for (at, v) in [(1, 6), (3, 0), (4, 1), (7, 0xFF), (6, 0), (10, 29), (10, 91), (11, 5), (11, 17)] {
+            let mut bad = goals;
+            bad[at] = v;
+            if at == 6 {
+                bad[7] = 0;
+            }
+            assert_eq!(parse(INFO, &bad), Err(Status::BadRequest), "{at}: {v}");
+        }
         for bad in [&[PPG_SLOT][..], &[PPG_SLOT, 5], &[PPG_SLOT, 1, 0], &[0, 1]] {
             assert_eq!(parse(INFO, bad), Err(Status::BadRequest));
         }

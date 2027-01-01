@@ -68,6 +68,18 @@ def records(start, stages, stress=()):
     return bytes(raw)
 
 
+def activity():
+    """What stub 65 has after them, with kcal and stand of the goals not set."""
+    raw = bytearray(install.ACTIVITY_SIZE + install.GOALS_SIZE + install.SPO2_SIZE)
+    struct.pack_into("<I", raw, 0, 4321)
+    struct.pack_into("<3I2B", raw, 0x18 + 16 * 9, 800, 30, 600, 7, 1)
+    struct.pack_into("<I", raw, 0x198, 17)
+    struct.pack_into("<3IB", raw, 0x1A4, 210, 3100, 0, 5)
+    struct.pack_into("<I", raw, install.ACTIVITY_SIZE, 8000)
+    raw[install.ACTIVITY_SIZE + install.GOALS_SIZE + 20] = 97
+    return bytes(raw)
+
+
 class Watch:
     """ble.rs's reads: `lost` replies do not come, `old`: stub 62."""
     def __init__(self, data, lost=(), old=False):
@@ -111,6 +123,14 @@ class ReadTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((day["score"], day["naps"], day["stress"]["last"], day["stress"]["half_hours"][20]), (81, [], 35, 35))
         self.assertEqual(install.day(bytes(len(raw)))["sleep"], [])
         self.assertIsNone(install.day(b""))
+        self.assertNotIn("goals", day)
+        more = install.day(raw + activity(), 20)
+        self.assertEqual({k: more[k] for k in day}, day)
+        hours = more["activity"].pop("hours")
+        self.assertEqual((more["activity"], hours[9], sum(hours)), ({"steps": 4321, "kcal": 210, "exercise": 17, "stand": 5}, 800, 800))
+        self.assertEqual(more["goals"], {"steps": 8000, "kcal": 0, "exercise": 30, "stand": 0})
+        self.assertEqual((more["oxygen"][20], len(more["oxygen"])), (97, 48))
+        self.assertIsNone(install.day(raw + activity()[:-1]))
         half = bytearray(raw)  # half of an older night
         struct.pack_into("<I", half, 0xA4 + 16, 1_800_001_020)
         self.assertIsNone(install.day(bytes(half)))

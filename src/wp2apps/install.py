@@ -22,9 +22,9 @@ VOLUME_SLOT = 0xFA  # /NAND2: in res_e: INFO answers its state (StubRam::volume,
 PPG_SLOT = 0xF9  # continuous tracking (stub 62, ppg.rs): INFO with an op, or with an offset to read and (stub 63) a count
 PPG_DATA = 124
 PPG_WINDOW = 32  # replies to a request, the stub's most
-PPG_DAY = 1 << 31  # stub 63: the offset where the stock's sleep and stress records start
-SLEEP_SIZE, STRESS_SIZE = 0x3C4, 0x80
-PPG_STATUS, PPG_HOLD, PPG_RELEASE, PPG_CLEAR, PPG_CUT = range(5)
+PPG_DAY = 1 << 31  # stub 63: the offset where the stock's records start: sleep, stress; from stub 65 activity, goals, SpO2
+SLEEP_SIZE, STRESS_SIZE, ACTIVITY_SIZE, GOALS_SIZE, SPO2_SIZE = 0x3C4, 0x80, 0x1F4, 0x1C, 0x70
+PPG_STATUS, PPG_HOLD, PPG_RELEASE, PPG_CLEAR, PPG_CUT, PPG_GOALS = range(6)
 # mounted: the app slots' files are on /NAND2:; pending: mounted, the apps still (partly) on /NAND:
 VOLUME_STATES = ("none", "blank", "mounted", "blocked", "pending")
 INFO, BEGIN, DATA, END, DELETE = 0x90A0, 0x90A1, 0x90A2, 0x90A3, 0x90A4
@@ -206,10 +206,12 @@ async def volume(s) -> str:
     return VOLUME_STATES[raw[0]]
 
 
-async def ppg(s, op: int) -> dict:
+async def ppg(s, op: int, *goals: int) -> dict:
     """The sensor recorder. ready: bytes of the file ppg_file reads and PPG_CLEAR deletes; more: recorded after it, for the
-    next PPG_CUT; clock_error: seconds the watch's UTC, and so the recording's, is ahead of this computer's."""
-    state, ready, more, utc = struct.unpack("<B3I", await _call(s, INFO, bytes([PPG_SLOT, op])))
+    next PPG_CUT; clock_error: seconds the watch's UTC, and so the recording's, is ahead of this computer's. PPG_GOALS
+    (stub 65) takes the goals of the day: steps, kcal, minutes of exercise, hours with standing."""
+    state, ready, more, utc = struct.unpack("<B3I", await _call(s, INFO, bytes([PPG_SLOT, op]) +
+                                                                 (struct.pack("<2I2B", *goals) if goals else b"")))
     if state >> 4 != op:
         raise ValueError("the reply is of another request")
     return {"hold": bool(state & 1), "failed": bool(state & 2), "ready": ready, "more": more,
@@ -255,7 +257,8 @@ STAGES = {0: "awake", 1: "deep", 2: "light", 3: "rem", 4: "awake"}
 def day(raw: bytes, clock_error: int = 0) -> dict | None:
     """The stock's own sleep and stress of today (docs/recon-health.md, "Sleep"); None from a stub that does not give them
     or when the night does not add up: the watch was writing it. Times are UTC seconds, put right by `clock_error`."""
-    if len(raw) != SLEEP_SIZE + STRESS_SIZE:
+    old = SLEEP_SIZE + STRESS_SIZE
+    if len(raw) not in (old, old + ACTIVITY_SIZE + GOALS_SIZE + SPO2_SIZE):
         return None
     nights, naps, count = raw[9], raw[10], raw[0xA0]
     if nights > 5 or naps > 5 or count > 100:
@@ -268,9 +271,18 @@ def day(raw: bytes, clock_error: int = 0) -> dict | None:
     if any(not 0 < b - a <= 86400 for a, b in sleep + rest) or any(kind is None for *_, kind in stages) or \
             any(a[0] + a[1] > b[0] for a, b in zip(stages, stages[1:])):
         return None
-    stress = raw[SLEEP_SIZE:]
-    return {"sleep": sleep, "naps": rest, "stages": stages, "score": raw[4],
-            "stress": {"last": stress[0x68], "half_hours": list(stress[1:49])}}
+    stress = raw[SLEEP_SIZE:old]
+    out = {"sleep": sleep, "naps": rest, "stages": stages, "score": raw[4],
+           "stress": {"last": stress[0x68], "half_hours": list(stress[1:49])}}
+    if len(raw) > old:
+        goals, oxygen = old + ACTIVITY_SIZE, raw[-SPO2_SIZE:]
+        out["activity"] = {"steps": word(old, 1)[0], "kcal": word(old + 0x1A4, 1)[0], "exercise": word(old + 0x198, 1)[0],
+                           "stand": raw[old + 0x1B0], "hours": [word(old + 0x18 + 16 * h, 1)[0] for h in range(24)]}
+        # what nobody set reads as the stock reads it
+        out["goals"] = {"steps": word(goals, 1)[0] or 10000, "kcal": word(goals + 8, 1)[0],
+                        "exercise": word(goals + 12, 1)[0] or 30, "stand": raw[goals + 0x18]}
+        out["oxygen"] = list(oxygen[:48])
+    return out
 
 
 async def remove(s, slot: int) -> None:
