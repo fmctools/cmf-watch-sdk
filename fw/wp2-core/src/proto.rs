@@ -61,8 +61,15 @@ pub enum PpgOp {
     Release,
     Clear,
     Cut,
-    Read(u32),
+    /// from this offset, that many replies at most; from DAY on the stock's own records instead
+    Read(u32, u8),
 }
+
+/// stub 63: where in Read's offsets the stock's records start, sleep and then stress (fw/wp2-stub/src/ppg.rs). An older stub
+/// has nothing there
+pub const DAY: u32 = 1 << 31;
+/// a request keeps the BLE thread for so many replies
+pub const MAX_WINDOW: u8 = 32;
 
 fn slot(raw: u8, slots: u8) -> Result<u8, Status> {
     if raw < slots || raw == LOADER_SLOT { Ok(raw) } else { Err(Status::BadRequest) }
@@ -92,7 +99,11 @@ pub fn parse(c2: u16, payload: &[u8], slots: u8) -> Result<Request<'_>, Status> 
             4 => Ok(Request::Ppg(PpgOp::Cut)),
             _ => Err(Status::BadRequest),
         },
-        (INFO, 5) if payload[0] == PPG_SLOT => Ok(Request::Ppg(PpgOp::Read(word(payload, 1)))),
+        (INFO, 5) if payload[0] == PPG_SLOT => Ok(Request::Ppg(PpgOp::Read(word(payload, 1), 1))),
+        // stub 63
+        (INFO, 6) if payload[0] == PPG_SLOT => {
+            Ok(Request::Ppg(PpgOp::Read(word(payload, 1), payload[5].clamp(1, MAX_WINDOW))))
+        }
         (INFO, 1) if figos_slot(payload[0], true) => Ok(Request::Info(payload[0])),
         (BEGIN, 9) if figos_slot(payload[0], false) => Ok(Request::Begin { slot: payload[0], size: word(payload, 1), crc: word(payload, 5) }),
         (DELETE, 1) if figos_slot(payload[0], false) => Ok(Request::Delete(payload[0])),
@@ -165,7 +176,9 @@ mod tests {
     #[test]
     fn ppg_requests() {
         assert_eq!(parse(INFO, &[PPG_SLOT, 1]), Ok(Request::Ppg(PpgOp::Hold)));
-        assert_eq!(parse(INFO, &[PPG_SLOT, 0, 1, 0, 0]), Ok(Request::Ppg(PpgOp::Read(0x100))));
+        assert_eq!(parse(INFO, &[PPG_SLOT, 0, 1, 0, 0]), Ok(Request::Ppg(PpgOp::Read(0x100, 1))));
+        assert_eq!(parse(INFO, &[PPG_SLOT, 0, 1, 0, 0, 16]), Ok(Request::Ppg(PpgOp::Read(0x100, 16))));
+        assert_eq!(parse(INFO, &[PPG_SLOT, 0, 1, 0, 0, 255]), Ok(Request::Ppg(PpgOp::Read(0x100, MAX_WINDOW))));
         for bad in [&[PPG_SLOT][..], &[PPG_SLOT, 5], &[PPG_SLOT, 1, 0], &[0, 1]] {
             assert_eq!(parse(INFO, bad), Err(Status::BadRequest));
         }

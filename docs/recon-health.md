@@ -182,7 +182,13 @@ the driver's step `0x101048A0` (last bpm, frame with u32 samples from `+0x1C`, t
   `ppg.out`); the reply is status, flags (1 = on, 2 = the last write failed, the high half the op), u32 bytes of `ppg.out`, u32 bytes after
   it, u32 the watch's UTC now. That is the RTC less the zone at `0x2FFB449C` (i8 hours, minutes), which reads +24 hours when
   nobody set it, so a host takes the difference from its own clock off the times (`clock_error`; the app does it by itself). `[0xF9, offset u32]` reads `ppg.out`; the reply is status, the offset again and up to 124 B (`proto::PpgOp`).
-  `wp2apps ppg status | pull FILE | clear | hold | release | report FILE`; the Hearth app (iOS, Android) does the same. The recording is heart data: keep it out of commits, logs and issues.
+  From stub 63 `[0xF9, offset u32, count u8]` gets up to `count` (32 at most) such replies to one request: they end early at a short
+  one, the file's end, or where the link had no room for a second, and the host asks again from the first offset it lacks. Stub 62
+  answers BadRequest. In the emulator 25 KB came at 5 KB/s by one a request and 26 KB/s by 32; not measured on a watch.
+- The stock's records (stub 63): offsets from `0x80000000` on are not the file but the night (0x3C4 B) and then stress (0x80 B) of
+  today, see "Sleep". `wp2apps ppg day` prints them. Stub 62 has nothing there.
+
+  `wp2apps ppg status | pull FILE | clear | hold | release | report FILE`; the Stoke app (iOS, Android) does the same. The recording is heart data: keep it out of commits, logs and issues.
 
 Tests: `tests/test_rri.py`, `tests/test_ppg_e2e.py` (both firmwares' row in Settings, the host, a reboot; frames go in with gdb, the emulator has no model of the sensor; 116 of
 116 beats, RMSSD 48.2 of 48.5, the stock's own 60.4). Only a night on a wrist can tell: whether the frames keep coming with
@@ -219,6 +225,30 @@ traced**; everything here is low, from its strings and configuration calls.
 - **Sleep**: movement plus heart rate (`HR STD`, `hr_invalid`, `reset hr feature`), with REM, deep and awake stages.
   Setup `0x100C7CC4`, enable `0x100CA858`.
 - The same library has PAI, VO2max, resting heart rate, training load and recovery.
+
+### Sleep
+
+What the watch makes of it lies at `0x3800AED0` (user block `+0x36D8`), 0x3C4 B; property `0x16` converts it for the UI
+(`0x100E278C`). Written by `0x100C9D40` ("sleep_total_update") through `0x100C9A2C`, after the library says the person is up. High:
+read in the code and carried to a host in the emulator with a made-up night; no real night was read yet.
+
+| Offset | What |
+|---|---|
+| `+0x04` u8 | score, 0–100 (`0x100C96E0`) |
+| `+0x08`, `+0x09`, `+0x0A` u8 | times awake, sleeps of the night, naps (5 at most of each) |
+| `+0x0C` u32 | all sleep, naps too, s |
+| `+0x10`, `+0x14`, `+0x18`, `+0x1C` u32 | deep, light, REM, awake, s |
+| `+0x20` u32 | the night's sleep without the time awake, s |
+| `+0x24`, `+0x38`, `+0x4C` u32[5] | the night's sleeps: seconds asleep, start, end |
+| `+0x60` u32; `+0x64`, `+0x78`, `+0x8C` u32[5] | the same of the naps: all of them, s; seconds, start, end |
+| `+0xA0` u8, `+0xA4` | number of stages (100 at most), each `u32 start, u16 seconds, u8 type, u8` |
+
+- Type: 0 between two sleeps, 1 deep, 2 light, 3 REM, 4 awake (the table from the library's events at `0x101E22C3`). Times are the watch's UTC.
+- A sleep that starts within two hours of the last one's end goes on with it, as time awake. 10 minutes to 3 hours outside the
+  night's hours are a nap.
+- Only one day is kept: a night whose middle is before today is dropped when the next is written, and `0x100C94F8` clears all. What the
+  stock keeps over a reboot was not traced, so a host reads it every day.
+- Stress of today: `0x3800BC14`, in "Day records".
 
 ## How others score stress
 

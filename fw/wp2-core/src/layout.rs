@@ -135,7 +135,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      in accent.rs `load`; no file = figOS's, as before. No new hook
 // 62 = Ember and Cinder on the Watch Pro 2: Settings > Continuous tracking keeps the heart rate sensor on and records
 //      its raw samples (ppg.rs, TRACK_PATH, INFO of PPG_SLOT, header version 29)
-pub const STUB_VERSION: u32 = 62;
+// 63 = Ember and Cinder on the Watch Pro 2: many pieces of the recording per request, and the stock's own sleep and stress
+//      records (ppg.rs `read`, proto::DAY). No new hook
+pub const STUB_VERSION: u32 = 63;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
