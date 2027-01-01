@@ -1,4 +1,4 @@
-//! Stub 66 (Watch 3 Pro): the app pages next to the face, kept by the stub apart from the stock card list. The stock
+//! Stub 70 (Watch 3 Pro): the app pages next to the face, kept by the stub apart from the stock card list. The stock
 //! list (`cards`, property 0x32) holds 8 cards and the watch's own take 6 of them, so pages kept there ran out at two.
 //! The stub keeps them here instead, one per app slot at most, in `Wp3Ram::pages` and `PATH`, and its card-list hook
 //! (firmwares/fmc/wp3-stub pager.rs) adds them after the stock entries when the pager is laid out, so they sit next to
@@ -139,7 +139,7 @@ pub fn strip_stock(f: &Fmt, c: &mut [u8]) -> bool {
     k > 0
 }
 
-/// The list in Wp3Ram, read from `PATH` the first time (stub 66). `ram` gives the app slots of the running stub.
+/// The list in Wp3Ram, read from `PATH` the first time (stub 70). `ram` gives the app slots of the running stub.
 #[cfg(target_os = "none")]
 pub fn get(m: &crate::model::Model, ram: &crate::layout::StubRam) -> &'static mut List {
     let pages = crate::layout::wp3_ram(m.stub_ram);

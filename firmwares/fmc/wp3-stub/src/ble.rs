@@ -32,7 +32,7 @@ pub const MODEL_ID: u8 = M.model_id as u8;
 const EEXIST: i32 = -17;
 const HEADER_LEN: usize = 11;
 // longest reply: status + 64-byte header
-// INFO with the declarations (stub 65) is the longest: status, header, record
+// INFO with the declarations (stub 69) is the longest: status, header, record
 const MAX_REPLY: usize = 1 + HEADER_SIZE + wp2_core::pkg::FEATURES;
 const APP_SECRET: &[u8] = b"APP_SECRET\0";
 
@@ -261,7 +261,7 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             7
         }
         Ok(Request::Begin { slot, size, crc }) => status(out, begin(ram, slot, size, crc)),
-        // stub 63: no pack is no icon pack, so removing a missing one is fine (notice.rs)
+        // stub 67: no pack is no icon pack, so removing a missing one is fine (notice.rs)
         Ok(Request::Delete(ICON_SLOT)) => {
             fs::unlink(&slot_path(ICON_SLOT, false));
             status(out, Status::Ok)
@@ -373,7 +373,7 @@ fn info(slot: u8, out: &mut [u8; MAX_REPLY]) -> usize {
     if ok { 1 + HEADER_SIZE } else { 1 }
 }
 
-// stub 65: INFO, then the declarations record (pkg::FEATURES), read where the loader's menu reads it: after the icon,
+// stub 69: INFO, then the declarations record (pkg::FEATURES), read where the loader's menu reads it: after the icon,
 // else at the image's start. Zeros without one; an empty slot answers the status alone, as INFO does
 fn features(slot: u8, out: &mut [u8; MAX_REPLY]) -> usize {
     use wp2_core::pkg::{features_at, FEATURES, ICON_DESC};
@@ -403,7 +403,7 @@ fn features(slot: u8, out: &mut [u8; MAX_REPLY]) -> usize {
     MAX_REPLY
 }
 
-// stub 66: the app pages (wp2-core pagelist.rs); a set replaces them, and both answer the list as it is now
+// stub 70: the app pages (wp2-core pagelist.rs); a set replaces them, and both answer the list as it is now
 fn pages(ram: &mut StubRam, set: Option<&[u8]>, out: &mut [u8; MAX_REPLY]) -> usize {
     use wp2_core::pagelist::{self, List};
     if let Some(slots) = set {
@@ -511,7 +511,7 @@ fn end(ram: &mut StubRam) -> Status {
     s
 }
 
-// Stub 63: the icon pack the popup will trust (notice.rs): the CRC of the whole file, then its header and index.
+// Stub 67: the icon pack the popup will trust (notice.rs): the CRC of the whole file, then its header and index.
 fn verify_icons(ram: &mut StubRam, tmp: &[u8]) -> Status {
     if fs::open(&mut ram.file, tmp, fs::READ) < 0 {
         return Status::Io;

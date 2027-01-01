@@ -925,16 +925,16 @@ committed):
 | Weather's own record | Weather writes its own text record ("Weather", or "Open the app" with no data) each time it runs: from the card, the list or its page. A page next to the face is created at boot and runs its app, so with Weather on a page the card shows Weather's record after a reboot until the phone pushes again. PUSH takes one new write per record per 60 s (the same bytes again cost nothing) and answers LATER with the ms left before that | high (emulator) |
 | rustc 1.100.1 | written inline in `degree_label`, the build read `lv_obj_create`'s and `label`'s results from r11 and r1 instead of r0, so the ring went to `lv_obj_set_size(NULL)` and the watch faulted at every boot with a columns record. `ring_after` is its own `#[inline(never)]` function now; check the disassembly after changes there | high (disassembly + gdb) |
 
-### Several pages (stub 65, loader 13, Watch 3 Pro)
+### Several pages (stub 69, loader 13, Watch 3 Pro)
 
 The stub keeps one loader (one RES block, `StubRam.loader_view`) and hands it to whichever page view gets `FOCUS`
 (`firmwares/fmc/wp3-stub/src/menu.rs`, `page_msg`). The old holder's instance gets `DELETE` (its app stops), the new
 view's `PRELOAD` loads the loader again, and its `LAYOUT` starts the app, the path the install-under-a-page reload
 already used. A page that does not hold the loader shows the last frame its app drew, written into its view's buffer
 (rows below), or black when there is none. At the face's layout the page nearest the face keeps the
-loader (`takes`, by `pagelist::order` from stub 66).
+loader (`takes`, by `pagelist::order` from stub 70).
 
-Emulator runs (2026-12-23, stock 1.0.1.77 + stub 65 + loader 13; apps calendar 0, hello 1, herdr-agents 2, weather 3;
+Emulator runs (2026-12-23, stock 1.0.1.77 + stub 69 + loader 13; apps calendar 0, hello 1, herdr-agents 2, weather 3;
 the card list written by 0x906D as `M25 M26 M27 M28 W(12 11 13 21) V340 V339 V338`, one stock screen dropped to fit
 8; frames not committed):
 
@@ -950,10 +950,10 @@ the card list written by 0x906D as `M25 M26 M27 M28 W(12 11 13 21) V340 V339 V33
 | Phone order | `pages 3,1` over 0x906D with no reboot: the next swipes give 340 then 338, then the widget card 0xD0 | high (emulator) |
 | Install under a page | an install while a page shows (`install markets`, slot 4) leaves the pages and their order as they were | high (emulator) |
 | Reboot | after `AT REBOOT` the list read back is the one written, and the swipes give the same pages | high (emulator) |
-| Card ceiling | 8 entries: property `0x32` is 8 x 36 B plus wrap (290 B, saved as is), the 0x906D set refuses a count over 8, and the layout walks at most 8. On stub 65 pages, widget cards and the stock screens share them. Stub 66 keeps the pages out of it ("Page list" below) | high (disassembly above, 0x906D) |
+| Card ceiling | 8 entries: property `0x32` is 8 x 36 B plus wrap (290 B, saved as is), the 0x906D set refuses a count over 8, and the layout walks at most 8. On stub 69 pages, widget cards and the stock screens share them. Stub 70 keeps the pages out of it ("Page list" below) | high (disassembly above, 0x906D) |
 | Stock bind in the emulator | after `AT SETSECRET` on a running watch the stock's 0x8047 check fails ("check random fail") until a reboot: it keeps the secret it read at boot. The e2e driver reboots once before its first stock command | high (UART) |
 
-### Page list (stub 66, loader 14, Watch 3 Pro)
+### Page list (stub 70, loader 14, Watch 3 Pro)
 
 The pages leave the card list: the stub keeps its own list (`wp2_core::pagelist`, `/NAND:/wp2apps/pages`) and adds the
 pages to the pager's ids when the face lays out its neighbours (`firmwares/fmc/wp3-stub/src/pager.rs`). The stored

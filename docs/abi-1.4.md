@@ -478,11 +478,11 @@ can't be read back. So the stub answers its own release:
   set it. Order: any; with an older loader or stub the drag is the loader's own as before.
 - Stub 46 (no ABI bump, no header change): ongoing activities, the chip on the watch face ("Ongoing activity" below).
   `StubRam.ongoing` is its function for the loader (package version 8), 0 on the Watch 3 Pro.
-- Stub 62 (no ABI bump; 61 is taken by an open change): on the Watch 3 Pro, stub header version 6 adds the crown
+- Stub 66 (no ABI bump; 61 is taken by an open change): on the Watch 3 Pro, stub header version 6 adds the crown
   hook: a crown click back the other way right after a finger scroll is no longer lost (`docs/recon.md`, "Crown
   reversal after a finger scroll"). Nothing for the loader to gate; the number tells the stubs apart. The Watch Pro 2
   stub is unchanged.
-- Stub 64 (no ABI bump): face and accent together on the Watch 3 Pro (`docs/accent-color.md`, "Face and accent
+- Stub 68 (no ABI bump): face and accent together on the Watch 3 Pro (`docs/accent-color.md`, "Face and accent
   together"). Stub header version 8 adds field 25, the face editor's color hook (FMC's stub only). `StubRam` and
   `Wp3Ram` are unchanged. Ops 1 to 4 keep their records; op 2 and op 4 also set the face's color on a Watch 3 Pro, on
   any stub. The Watch Pro 2 stub is unchanged.
@@ -1039,7 +1039,7 @@ A standalone `lv_submit` record `[0x27, 0, 0, 0]` reads the current preference. 
 all other responses to `None`. The time structure and the API table are unchanged.
 See [Native hour format](hour-format.md) for examples and compatibility.
 
-## Several pages and declarations over INFO (stub 65, loader 13, no ABI bump)
+## Several pages and declarations over INFO (stub 69, loader 13, no ABI bump)
 
 Watch 3 Pro only; the Watch Pro 2 stub is unchanged.
 
@@ -1052,10 +1052,10 @@ Watch 3 Pro only; the Watch Pro 2 stub is unchanged.
   frame (a RES block, at most 3, while 1.5 MiB stays free) and writes it into the page view's surface buffer, so the
   page slides in with it; the loader copies it into its framebuffer at the page's `LAYOUT` and frees it.
 - **Loader 13 on an older stub** keeps the one-page behaviour (`Add page` replaces): it reads the stub version
-  (`StubRam.version >= 65`) before it keeps several.
+  (`StubRam.version >= 69`) before it keeps several.
 - **Declarations over INFO.** `INFO` (`0x90A0`) with two bytes `[slot, 1]` answers `status ‖ header (64) ‖ record (8)`:
   the app's `"WP2F"` record from `.wp2info` (zeros when the package has none). An empty slot answers the status alone.
-  Older stubs and the Watch Pro 2 stub answer `BadRequest` (1), so a host tries it only from stub 65 on a Watch 3 Pro.
+  Older stubs and the Watch Pro 2 stub answer `BadRequest` (1), so a host tries it only from stub 69 on a Watch 3 Pro.
   `wp2apps.install.declared(session, slot)` reads it.
 - **Wp3Ram** (`layout::Wp3Ram`, StubRam + `0xE00` = `0x3871FAC0` on the Watch 3 Pro) gets
   `page_focus_at` (+0x20, ms at the page's `FOCUS`), `page_frame_at` (+0x24, ms at the app's first frame there,
@@ -1063,7 +1063,7 @@ Watch 3 Pro only; the Watch Pro 2 stub is unchanged.
   `page_drawn` (+0x2C, set once a page app drew), `page_snap` (+0x30, 3 blocks, newest first) and `page_snap_slot`
   (+0x3C, their slots). StubRam itself is unchanged. A kept block is one 466 x 466 RGB565 frame.
 
-## The page list (stub 66, loader 14, stub header v9, no ABI bump)
+## The page list (stub 70, loader 14, stub header v9, no ABI bump)
 
 Watch 3 Pro only; the Watch Pro 2 stub answers `PAGES` with `BadRequest` (1).
 
@@ -1078,12 +1078,12 @@ Watch 3 Pro only; the Watch Pro 2 stub answers `PAGES` with `BadRequest` (1).
   fills its part, then the pages follow, farthest first, so the first one sits next to the face. The flags matter: the
   stock's per-index flags array (`0x1023AA0E`) has 9 bytes, and the bytes after it are a version string whose `*`
   sets the floating bit, so a 10th entry and on would not open.
-- **Older stubs' pages.** Pages that stub 65 left in the stock list still show (once). The first change to the list
+- **Older stubs' pages.** Pages that stub 69 left in the stock list still show (once). The first change to the list
   moves them into the stub's list and takes them out of the stock list.
 - **`PAGES` (`0x90AB`).** `[0]` reads; `[1, n, slots…]` sets the whole list (n ≤ 24, no repeats, each slot < 24),
   refused with `BadRequest` otherwise. Both reply `status ‖ n ‖ slots…`, the pages the watch shows now, nearest the
   face first, including any an older stub left in the stock list. `wp2apps.cards.stub_pages(session, slots=None)`;
-  `wp2apps cards pages` uses it from stub 66.
+  `wp2apps cards pages` uses it from stub 70.
 - **Loader 14** uses the stub's list for the long-press sheet's Page row, its "Add page" and app deletion when the stub
-  is 66 or later (`layout::STUB_WP3_PAGE_LIST`), and the card list before that.
+  is 70 or later (`layout::STUB_WP3_PAGE_LIST`), and the card list before that.
 - **Wp3Ram** also gets `pages_loaded` (+0x59).

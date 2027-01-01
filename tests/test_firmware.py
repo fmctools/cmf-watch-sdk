@@ -206,7 +206,7 @@ WP3_NOTICE_LIST_CLOSE_HOOK = 0x102BD311
 
 
 def wp3_stub_v7(crown=0x102BD2E9):
-    """v5's fields and entry plus the crown hook (v6) and the nine notification hooks (stub 63, notice.rs); the
+    """v5's fields and entry plus the crown hook (v6) and the nine notification hooks (stub 67, notice.rs); the
     header now reaches past 0x60, so the entry sits at 0x80."""
     widget = 0x102BD280 + 0x80
     hook = 0x102BD2E5
@@ -223,7 +223,7 @@ def wp3_stub_v8(editor=0x102BD2ED):
 
 
 def wp3_stub_v9(card_ids=0x102BD2F1):
-    """wp3_stub_v8 with the card-list hook (stub 66, pager.rs) after the editor hook, in the header's padding."""
+    """wp3_stub_v8 with the card-list hook (stub 70, pager.rs) after the editor hook, in the header's padding."""
     v8 = wp3_stub_v8()
     return b"WP3S" + struct.pack("<I", 9) + v8[8:0x70] + struct.pack("<I", card_ids) + v8[0x74:]
 

@@ -15,14 +15,14 @@ pub const ANY_SLOT: u8 = 0xFF;
 pub const PING: u16 = 0x90A7;
 // stub 8, host -> stub: an app's widget record or start blob while it does not run (docs/widget-push.md)
 pub const PUSH: u16 = 0x90A8;
-// stub 63, host -> stub: [index]; reply [status, count, length, app id] (notice::seen_reply). 0x90A9 is the Watch 3
+// stub 67, host -> stub: [index]; reply [status, count, length, app id] (notice::seen_reply). 0x90A9 is the Watch 3
 // Pro's DATA
 pub const SEEN: u16 = 0x90AA;
-// stub 65 (Watch 3 Pro): INFO [slot, INFO_FEATURES] answers the header and then the package's 8-byte declarations
+// stub 69 (Watch 3 Pro): INFO [slot, INFO_FEATURES] answers the header and then the package's 8-byte declarations
 // record (`pkg::FEATURES`, zeros without one), so a host sees which apps have a widget or a page. An older stub, and the
 // Watch Pro 2's, answer BadRequest
 pub const INFO_FEATURES: u8 = 1;
-// stub 66 (Watch 3 Pro), host -> stub: the app pages next to the face (pagelist.rs). [PAGES_GET] reads them, [PAGES_SET,
+// stub 70 (Watch 3 Pro), host -> stub: the app pages next to the face (pagelist.rs). [PAGES_GET] reads them, [PAGES_SET,
 // n, n slots] sets them, nearest the face first; both answer [status, n, n slots]. An older stub answers BadRequest
 pub const PAGES: u16 = 0x90AB;
 pub const PAGES_GET: u8 = 0;
@@ -104,7 +104,7 @@ fn slot(raw: u8, slots: u8) -> Result<u8, Status> {
     if raw < slots || raw == LOADER_SLOT { Ok(raw) } else { Err(Status::BadRequest) }
 }
 
-// stub 63: BEGIN and DELETE also take the notification icon pack's slot; INFO does not (it has no package header)
+// stub 67: BEGIN and DELETE also take the notification icon pack's slot; INFO does not (it has no package header)
 fn install_slot(raw: u8, slots: u8) -> Result<u8, Status> {
     if raw == ICON_SLOT { Ok(raw) } else { slot(raw, slots) }
 }
@@ -261,7 +261,9 @@ mod tests {
             }
             assert_eq!(parse(INFO, &bad), Err(Status::BadRequest), "{at}: {v}");
         }
-        for bad in [&[PPG_SLOT][..], &[PPG_SLOT, 5], &[PPG_SLOT, 1, 0], &[0, 1]] {
+        // [slot, INFO_FEATURES] is an app's declarations (stub 69), not an op
+        assert_eq!(parse(INFO, &[0, INFO_FEATURES]), Ok(Request::Features(0)));
+        for bad in [&[PPG_SLOT][..], &[PPG_SLOT, 5], &[PPG_SLOT, 1, 0], &[0, 2]] {
             assert_eq!(parse(INFO, bad), Err(Status::BadRequest));
         }
     }

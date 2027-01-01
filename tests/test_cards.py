@@ -95,7 +95,7 @@ class CardsTest(unittest.TestCase):
             cards.with_pages(Cards(False, (View(1),) * 7), [0, 1], cards.WP3)
 
     def test_stub_pages(self):
-        # stub 66: the pages through PAGES, apart from the 8 cards; six of them and every slot fit
+        # stub 70: the pages through PAGES, apart from the 8 cards; six of them and every slot fit
         s = FakeSession(bytes([0, 6, 1, 2, 3, 4, 5, 6]))
         self.assertEqual(asyncio.run(cards.stub_pages(s, [1, 2, 3, 4, 5, 6])), [1, 2, 3, 4, 5, 6])
         self.assertEqual(s.calls, [(cards.PAGES, bytes([1, 6, 1, 2, 3, 4, 5, 6]), cards.PAGES | 0xA000)])

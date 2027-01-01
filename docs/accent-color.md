@@ -1,4 +1,4 @@
-# Accent color (loader of 2026-12-13; the user's setting from the loader of 2026-12-18, no ABI bump; face and accent together on the Watch 3 Pro from stub 64)
+# Accent color (loader of 2026-12-13; the user's setting from the loader of 2026-12-18, no ABI bump; face and accent together on the Watch 3 Pro from stub 68)
 
 An app can read the active watch face and the accent color the user picked for it in the face editor
 (long press the face -> its gear -> **Colour**). Stock side: `docs/recon.md`, "Watch face boot guard" (the
@@ -196,7 +196,7 @@ accent::on_accent(s.rgb);                   // stock::BLACK or stock::WHITE for 
 The Watch Pro 2's Apps menu title ("Apps") draws in the effective accent. Its red Delete button stays red: it means
 danger, not the accent. On the Watch 3 Pro a pick also sets the face's color (next section).
 
-## Face and accent together (Watch 3 Pro, stub 64, stub header version 8)
+## Face and accent together (Watch 3 Pro, stub 68, stub header version 8)
 
 On the Watch 3 Pro the accent setting and the face's color follow each other:
 

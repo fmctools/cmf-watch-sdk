@@ -1,4 +1,4 @@
-// iPhone notifications closer to the phone's own (stub 63, header version 7; docs/notifications.md). Four hooks:
+// iPhone notifications closer to the phone's own (stub 67, header version 7; docs/notifications.md). Four hooks:
 // - `wp3_notice_request` replaces the stock GetNotificationAttributes: the same command plus the action labels and a
 //   1000-byte message (notice::attributes_request);
 // - `wp3_notice_ds` sits in front of the stock Data Source parser: it reassembles a reply, keeps the subtitle, the

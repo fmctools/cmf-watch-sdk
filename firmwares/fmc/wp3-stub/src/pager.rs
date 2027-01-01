@@ -1,4 +1,4 @@
-// Stub 66: the app pages after the stock cards (wp2-core pagelist.rs). The pager left of the face is a stock view group
+// Stub 70: the app pages after the stock cards (wp2-core pagelist.rs). The pager left of the face is a stock view group
 // with two records (`GROUPS`, the face's layout builds one while the other shows): {u8, u8, u8 count, u8, u16 *ids, ...}.
 // Both builders (0x10044CE0 and 0x10044F4C, docs/recon.md "Several pages") write the face's id 0x10 into ids[0] and call
 // the stock CardList (`CARD_LIST`) for up to 8 ids after it, from the stored list (property 0x32), then store its

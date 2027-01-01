@@ -276,7 +276,7 @@ pub fn toggle_widget(f: &Fmt, c: &mut [u8], slot: u8) -> Result<bool, Full> {
 }
 
 /// Adds the app's page or removes it. Ok(true) = now shown. With no page yet it goes next to the face (the first card,
-/// on the Watch 3 Pro the last). `several`: the stub runs several pages, one app at a time (Watch 3 Pro from stub 65,
+/// on the Watch 3 Pro the last). `several`: the stub runs several pages, one app at a time (Watch 3 Pro from stub 69,
 /// `layout::STUB_WP3_PAGES`); a new one goes after the pages already there, farthest from the face, and the others stay
 /// in their order (the phone reorders them). Else it replaces the page there (one loader view, one app).
 pub fn toggle_page(f: &Fmt, c: &mut [u8], slot: u8, several: bool) -> Result<bool, Full> {
@@ -298,7 +298,7 @@ pub fn toggle_page(f: &Fmt, c: &mut [u8], slot: u8, several: bool) -> Result<boo
     Ok(true)
 }
 
-/// Takes the app's page out of the list (stub 66 keeps pages apart, `pagelist`). True if it was there.
+/// Takes the app's page out of the list (stub 70 keeps pages apart, `pagelist`). True if it was there.
 pub fn forget_page(f: &Fmt, c: &mut [u8], slot: u8) -> bool {
     let Some(i) = page_of(f, c, slot) else { return false };
     remove(f, c, i);
@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(toggle_page(f, &mut c, 0, SEVERAL), Err(Full));
     }
 
-    // stub 65: several pages on the Watch 3 Pro, the first one added next to the face, the next ones farther out
+    // stub 69: several pages on the Watch 3 Pro, the first one added next to the face, the next ones farther out
     #[test]
     fn wp3_several_pages() {
         let f = &WP3;

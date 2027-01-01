@@ -142,23 +142,23 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      SpO2 and stress with it (ppg.rs `checks`). No new hook
 // 65 = Ember and Cinder on the Watch Pro 2: today's activity, its goals and SpO2 after the sleep and stress (ppg.rs
 //      RECORDS), and a host sets the goals (proto::PpgOp::Goals). No new hook
-// 62 = Watch 3 Pro: a crown click back the other way right after a finger scroll is no longer lost (crown.rs);
+// 66 = Watch 3 Pro: a crown click back the other way right after a finger scroll is no longer lost (crown.rs);
 //      stub header version 6
-// 63 = iPhone notifications closer to the phone's own (docs/notifications.md, wp2-core notice.rs): the icon pack in
+// 67 = iPhone notifications closer to the phone's own (docs/notifications.md, wp2-core notice.rs): the icon pack in
 //      ICON_SLOT, the seen list (/NAND:/wp2apps/apps.seen, proto SEEN), the popup's app line, subtitle, whole message
 //      and action buttons; Watch 3 Pro only, stub header version 7
-// 64 = Watch 3 Pro: face and accent together (docs/accent-color.md, "Face and accent together"): a color picked in the
+// 68 = Watch 3 Pro: face and accent together (docs/accent-color.md, "Face and accent together"): a color picked in the
 //      stock face editor makes the accent setting follow the face (firmwares/fmc/wp3-stub accent.rs); stub header
 //      version 8. The loader sets the face's color when the user picks an accent. The Watch Pro 2 stub is unchanged
-// 65 = Watch 3 Pro: several app pages next to the face, one app at a time (docs/app-guide.md "Page"). The page in view
+// 69 = Watch 3 Pro: several app pages next to the face, one app at a time (docs/app-guide.md "Page"). The page in view
 //      takes the loader at its FOCUS (firmwares/fmc/wp3-stub menu.rs), the others show the app's name until then;
 //      the loader's "Add page" keeps the pages already there (cards::toggle_page `several`). No stub header change;
 //      the Watch Pro 2 stub is unchanged
-// 66 = Watch 3 Pro: the app pages apart from the stock card list (wp2-core pagelist.rs, /NAND:/wp2apps/pages), one per
+// 70 = Watch 3 Pro: the app pages apart from the stock card list (wp2-core pagelist.rs, /NAND:/wp2apps/pages), one per
 //      app slot at most, so six stock cards, a widget card and every page fit. The stub's card-list hook adds them
 //      after the stock entries at the pager's layout (firmwares/fmc/wp3-stub pager.rs); proto PAGES gets and sets them.
 //      Stub header version 9; the Watch Pro 2 stub is unchanged
-pub const STUB_VERSION: u32 = 66;
+pub const STUB_VERSION: u32 = 70;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -170,9 +170,9 @@ const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSI
 /// the Watch 3 Pro's first stub with widget cards and app pages (the loader's sheet offers them from this one on)
 pub const STUB_WP3_CARDS: u32 = 32;
 /// the Watch 3 Pro's first stub with several app pages (the loader's "Add page" keeps the others from this one on)
-pub const STUB_WP3_PAGES: u32 = 65;
+pub const STUB_WP3_PAGES: u32 = 69;
 /// the Watch 3 Pro's first stub that keeps the pages apart from the stock card list (`pagelist`, proto PAGES)
-pub const STUB_WP3_PAGE_LIST: u32 = 66;
+pub const STUB_WP3_PAGE_LIST: u32 = 70;
 // INFO for this slot answers the stub's version instead of a package header; an older stub answers BadRequest
 pub const STUB_SLOT: u8 = 0xFE;
 // the emoji pack of stubs 15..32, /NAND:/wp2apps/M.pkg: refused now, and the file deleted at boot. Not to be reused: an
@@ -185,11 +185,11 @@ pub const SHELL_SIZE: u32 = 0x40_0000;
 pub const WASM_SLOT: u8 = 0xFB;
 // /NAND2:, a FAT volume in res_e (stub nand2.rs): INFO of this slot answers its state (StubRam::volume)
 pub const VOLUME_SLOT: u8 = 0xFA;
-// stub 63: BEGIN/DELETE for this slot install or remove the notification icon pack, /NAND:/wp2apps/T.pkg (notice.rs)
-pub const ICON_SLOT: u8 = 0xF9;
-// stub 63: the ANCS app ids the watch has seen (notice::Seen), read by the phone with proto SEEN
+// stub 67: BEGIN/DELETE for this slot install or remove the notification icon pack, /NAND:/wp2apps/T.pkg (notice.rs)
+pub const ICON_SLOT: u8 = 0xF8;
+// stub 67: the ANCS app ids the watch has seen (notice::Seen), read by the phone with proto SEEN
 pub const SEEN_PATH: &[u8] = b"/NAND:/wp2apps/apps.seen\0";
-/// stub 63: who decides which apps notify. Absent: every app (the stub opens the stock per-app mask for each
+/// stub 67: who decides which apps notify. Absent: every app (the stub opens the stock per-app mask for each
 /// notification, so no phone app is needed). A first byte `p`: the mask a phone app wrote, as stock.
 pub const NOTIFY_PATH: &[u8] = b"/NAND:/wp2apps/notify.cfg\0";
 // the pulse recorder (stub ppg.rs): INFO of this slot with an op (proto::PpgOp); BadRequest without it
@@ -546,14 +546,14 @@ pub struct Wp3Ram {
     pub goal_timer: u32,
     pub goal_start: u32,
     pub goal_sent: u8,
-    // notifications (stub 63, notice.rs): their state block in ResFbHeap, 0 until the first ANCS request
+    // notifications (stub 67, notice.rs): their state block in ResFbHeap, 0 until the first ANCS request
     pub notice: u32,
-    // several app pages (stub 65, menu.rs). `page_focus_at` is the tick (ms) of the last FOCUS of a page
+    // several app pages (stub 69, menu.rs). `page_focus_at` is the tick (ms) of the last FOCUS of a page
     // view, `page_frame_at` that of the loader's first app frame on a page after it, 0 until then: the time from
     // a swipe to the app's screen, kept for measuring it on a watch (RAM reads in the emulator)
     pub page_focus_at: u32,
     pub page_frame_at: u32,
-    // loader 13 on stub 65: the framebuffer of the page app the loader runs (0 = none) and 1 once that app drew into it.
+    // loader 13 on stub 69: the framebuffer of the page app the loader runs (0 = none) and 1 once that app drew into it.
     // The stub copies that frame into `page_snap` when another page takes the loader and writes it into that page
     // view's surface buffer, so the page slides in showing it; the loader puts it back in its framebuffer when the page
     // takes the loader again. `page_snap`: RES blocks of one 466 x 466 RGB565 frame, newest first, 0 = none;
@@ -562,7 +562,7 @@ pub struct Wp3Ram {
     pub page_drawn: u32,
     pub page_snap: [u32; PAGE_SNAPS],
     pub page_snap_slot: [u8; 4],
-    // the page list (stub 66, pagelist.rs): the app pages, read from /NAND:/wp2apps/pages once `pages_loaded` is 1, and
+    // the page list (stub 70, pagelist.rs): the app pages, read from /NAND:/wp2apps/pages once `pages_loaded` is 1, and
     // `pager_ids` the RES block the card-list hook fills for the pager (two id arrays, one per stock pager record;
     // pager.rs), 0 until the first layout
     pub pages: crate::pagelist::List,

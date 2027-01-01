@@ -244,7 +244,7 @@ mod view {
                 0
             }
             DELETE => {
-                // stub 65 copied the page's frame before this DELETE (when another page took the loader)
+                // stub 69 copied the page's frame before this DELETE (when another page took the loader)
                 #[cfg(feature = "wp3")]
                 if crate::plat::stub_ram().version() >= wp2_core::layout::STUB_WP3_PAGES {
                     crate::plat::wp3_ram().page_fb = 0;
@@ -288,7 +288,7 @@ mod view {
         menu::scan(u32::MAX)
     }
 
-    // Stub 65: tells the stub where a page app draws, so it can keep the frame when another page takes the loader, and
+    // Stub 69: tells the stub where a page app draws, so it can keep the frame when another page takes the loader, and
     // puts a frame it kept for this page back first: the swipe back shows the page as it was until its app draws.
     #[cfg(feature = "wp3")]
     fn page_frame(page: Option<u8>) {
@@ -708,7 +708,7 @@ mod view {
 
     // The stub draws app widgets and has page views: every Watch Pro 2 stub the loader runs on; on the Watch 3 Pro
     // from stub 32 (an older one has no widget 0x18 and no views 0x151.., so a card for them would show nothing)
-    /// stub 66 keeps the app pages apart from the stock card list (wp2_core::pagelist)
+    /// stub 70 keeps the app pages apart from the stock card list (wp2_core::pagelist)
     fn page_list() -> bool {
         cfg!(feature = "wp3") && crate::plat::stub_ram().version() >= wp2_core::layout::STUB_WP3_PAGE_LIST
     }
@@ -913,7 +913,7 @@ mod view {
                 ram.open_ready = 1;
             }
         }
-        // stub 65: the tick of the page app's first frame since the page's FOCUS (stub menu.rs), for measuring a swipe
+        // stub 69: the tick of the page app's first frame since the page's FOCUS (stub menu.rs), for measuring a swipe
         #[cfg(feature = "wp3")]
         {
             if m.page.is_some() && up && app::running()

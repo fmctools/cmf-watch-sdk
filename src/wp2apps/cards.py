@@ -132,7 +132,7 @@ def pages(cards: Cards, wire: Wire = WP2) -> list[int]:
 
 def with_pages(cards: Cards, slots: list[int], wire: Wire = WP2) -> Cards:
     """The list with these app pages, nearest the face first, together next to the face; the other cards keep their
-    order. Several pages run from stub 65 on a Watch 3 Pro (docs/app-guide.md, "Page")."""
+    order. Several pages run from stub 69 on a Watch 3 Pro (docs/app-guide.md, "Page")."""
     if any(not 0 <= s < APP_SLOTS for s in slots) or len(set(slots)) != len(slots):
         raise ValueError(f"app slots 0..{APP_SLOTS - 1}, each once")
     rest = tuple(c for c in cards.cards if page_slot(c, wire) is None)
@@ -176,12 +176,12 @@ async def put(s, cards: Cards, wire: Wire = WP2) -> None:
         raise ValueError(f"cards set refused: {reply.hex()}")
 
 
-# Stub 66 on a Watch 3 Pro keeps the app pages apart from the stock list (wp2-core pagelist.rs), one per app slot, so
+# Stub 70 on a Watch 3 Pro keeps the app pages apart from the stock list (wp2-core pagelist.rs), one per app slot, so
 # they don't take any of its 8 cards. PAGES [0] gets them, [1, n, n slots] sets them, nearest the face first; both
 # answer [status, n, n slots]. An older stub answers BAD_REQUEST (`with_pages` then puts them in the stock list).
 PAGES = 0x90AB
 PAGES_GET, PAGES_SET = 0, 1
-PAGE_LIST_STUB = 66
+PAGE_LIST_STUB = 70
 
 
 def encode_pages(slots: list[int]) -> bytes:
@@ -198,7 +198,7 @@ def decode_pages(reply: bytes) -> list[int]:
 
 
 async def stub_pages(s, slots: list[int] | None = None) -> list[int]:
-    """The app pages the stub keeps (stub 66), nearest the face first; with `slots`, sets them first."""
+    """The app pages the stub keeps (stub 70), nearest the face first; with `slots`, sets them first."""
     from . import install
     payload = bytes([PAGES_GET]) if slots is None else encode_pages(slots)
     return decode_pages(await install._call(s, PAGES, payload))

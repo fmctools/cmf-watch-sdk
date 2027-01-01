@@ -9,7 +9,7 @@
 // record) does: back (right swipe, 0xFFFF0071) pops the view stack to the app list, a crown press goes to the watch
 // face, crown turns (0x1E next, 0x1F previous) have nothing to scroll here.
 //
-// Several pages (stub 65): one loader, one app. The page view that holds the loader runs its app; every other page view
+// Several pages (stub 69): one loader, one app. The page view that holds the loader runs its app; every other page view
 // shows the last frame its app drew (`snap`), or black, until its FOCUS takes the loader over: the old view's instance
 // gets DELETE (its app stops, its blocks go), the new one is loaded as a PRELOAD would, and its LAYOUT starts the app. So only the page in
 // view runs and memory stays one app's. At the face's layout the pager lays out every card: the page nearest the face
@@ -121,7 +121,7 @@ fn view_msg(ram: &mut StubRam, view_id: u32, msg: u32, data: *mut u8) -> i32 {
         ram.reload = 0;
         let held = core::mem::replace(&mut ram.loader_view, view_id as u16);
         if ram.loader_state == LOADED {
-            // another page had it (stub 65): its last frame is kept, and that page shows it now
+            // another page had it (stub 69): its last frame is kept, and that page shows it now
             let old = wp2_core::cards::page_slot(&wp2_core::cards::WP3, u32::from(held)).filter(|_| u32::from(held) != view_id);
             if let Some(old) = old {
                 snap::keep(crate::ble::wp3_ram(), old);
@@ -202,7 +202,7 @@ fn takes(ram: &StubRam, view_id: u32) -> bool {
     if ram.loader_focus != 0 {
         return false;
     }
-    // stub 66: the stub's pages, then any an older stub left in the stock list (pagelist::order); the pager's layout
+    // stub 70: the stub's pages, then any an older stub left in the stock list (pagelist::order); the pager's layout
     // read the stub's from NAND before any page view was made (pager.rs)
     let c = stored(&wp2_core::model::WP3);
     let (n, order) = wp2_core::pagelist::order(&WP3, &crate::ble::wp3_ram().pages, &c[..WP3.bytes]);
@@ -334,7 +334,7 @@ fn label(parent: Obj, x: i32, y: i32, w: i32, h: i32, text: &'static [u8]) -> Ob
     place(l, x, y, w, h)
 }
 
-// Stub 65 with loader 13: the last frame of a page that gave the loader up, kept so its page shows it and the loader puts
+// Stub 69 with loader 13: the last frame of a page that gave the loader up, kept so its page shows it and the loader puts
 // it back when the page takes it again (`Wp3Ram.page_snap`). Each is a 434 KB ResFbHeap block, so at most `PAGE_SNAPS`,
 // and only while 1.5 MiB of the heap stays free after it: the oldest go first. A page shown on its stand-in drops the
 // picture before its block is freed.
