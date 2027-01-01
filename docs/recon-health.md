@@ -13,7 +13,9 @@ Nothing here was checked on a watch. Health values are personal data: never log,
 |---|---|---|---|---|
 | Heart rate | 5 min (300,000 ms) | `0x100E6078` `heart_period_enable` | tick `0x100E61BC` | user block `+0x38` |
 | SpO2 | 30 min (`0x1B7740` ms) | `0x100E6E48` `spo2_period_enable` | `0x100E71DC` | user block `+0x39` |
-| Stress | 30 min (`0x1B7740` ms) | string `stress_health_flag` | `0x100E834C` `_stressTask_proess`, test through property `0x82` | not located |
+| Stress | 30 min (`0x1B7740` ms) | `0x100E82B0` `stress_period_enable` | `0x100E834C` `_stressTask_proess`, test through property `0x82` | user block `+0x64` |
+
+A phone writes the settings (handler `0x100D514C`: type 1 heart rate, 2 SpO2, 4 stress; then 0 or 1).
 
 All medium. The heart-rate task takes a wake lock and ticks once a second. Off the wrist for about 10 ticks: it gives up.
 It waits up to 60 ticks for a reading, up to 120 when another algorithm holds the sensor, and every tenth measurement
@@ -167,6 +169,11 @@ the driver's step `0x101048A0` (last bpm, frame with u32 samples from `+0x1C`, t
   `0x3801A5D4` gets to 5; each recorded frame puts it back to 0. Off the wrist (`0x3804B30C` = 0) no frame is recorded, so
   the stock turns the sensor off after 5 minutes. An entry in the period tasks (`docs/recon.md`) looks once a minute whether
   the watch is worn and nobody has the sensor, and asks again; after a reboot the sensor comes on the same way.
+- With it, from stub 64, come the three checks of "Background measurements" (`ppg.rs`, `checks`): registered as the stock does it
+  (`0x101B9F36(process, priv, ms)`) without touching the phone's settings, so off is as before; one that a phone has on is left
+  alone. Stress and the heart rate measure beside the recorder. SpO2 waits, 2 minutes at most, while the heart rate is on (mode 0 in
+  `0x38002364`): the look once a minute lets the sensor go for it and asks again after it, so up to about 3 minutes of every 30
+  are missing in the recording. High in the emulator, not measured on a watch.
 - The files, in `/NAND2:/wp2apps/` (`/NAND:` without the volume): `ppg.rec` grows, 8 KB at a time. At 6 MB (1.5 MB on
   `/NAND:`), or when a host cuts it, it becomes `ppg.out`, in place of an older one: so 12 MB at most, and the newest data
   always has room.

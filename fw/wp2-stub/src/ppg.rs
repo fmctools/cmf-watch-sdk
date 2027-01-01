@@ -30,6 +30,55 @@ const BLOCK: usize = 8192;
 /// a longer pause of the sensor starts a new session, with the clock read again
 const GAP_MS: u32 = 10_000;
 
+/// The stock's own background checks: each has its switch in the user block, which only a phone sets.
+struct Check {
+    /// u8: the phone's switch
+    flag: usize,
+    /// sets the check's timer up once; puts it in the period tasks only by the flag
+    enable: usize,
+    /// takes it out, and ends one that runs
+    disable: usize,
+    /// what `enable` registers
+    process: usize,
+    of: usize,
+    period: u32,
+}
+const CHECKS: [Check; 3] = [
+    // the heart rate: fills the stock's day
+    Check { flag: USER + 0x38, enable: 0x100E_6079, disable: 0x100E_644D, process: 0x100E_6495, of: 0x3801_B1B8, period: 300_000 },
+    Check { flag: USER + 0x39, enable: 0x100E_6E49, disable: 0x100E_70B1, process: 0x100E_71DD, of: SPO2, period: 1_800_000 },
+    Check { flag: USER + 0x64, enable: 0x100E_82B1, disable: 0x100E_8275, process: 0x100E_834D, of: 0, period: 1_800_000 },
+];
+const USER: usize = 0x3800_77F8;
+/// u8 a check of SpO2 is on, u8 it has the sensor
+const SPO2: usize = 0x3801_B3D8;
+const PERIODIC: usize = 0x101B_9F37;
+
+/// With tracking come all of them, and with it they go. The phone's switches stay as they are, and a check that one of them
+/// has on is the stock's business.
+// ponytail: a phone that switches one on and off again meanwhile ends it, until tracking or the watch starts anew
+fn checks(on: bool) {
+    for c in &CHECKS {
+        if unsafe { (c.flag as *const u8).read_volatile() } != 0 {
+            continue;
+        }
+        let call = |at: usize| unsafe { transmute::<usize, extern "C" fn() -> i32>(at)() };
+        if on {
+            call(c.enable);
+            let register: extern "C" fn(usize, usize, u32) -> i32 = unsafe { transmute(PERIODIC) };
+            register(c.process, c.of, c.period);
+        } else {
+            call(c.disable);
+        }
+    }
+}
+
+/// A check of SpO2 waits for the sensor, 2 minutes at most: it does not start while the heart rate is on.
+fn spo2_waits() -> bool {
+    let [on, has] = unsafe { (SPO2 as *const [u8; 2]).read_volatile() };
+    on != 0 && has == 0
+}
+
 struct Rec {
     /// the last frame's ms
     last: u32,
@@ -111,7 +160,9 @@ fn switch(rec: *mut Rec, on: bool) -> *mut Rec {
         }
         algo(ALGO_ON);
         watch();
+        checks(true);
     } else {
+        checks(false);
         // the stock may have dropped us (check_hb_is_exceptional), then there is nothing to take back
         if users() > 0 {
             algo(ALGO_OFF);
@@ -141,6 +192,7 @@ pub fn boot() {
     if crate::has_ppg() && read_file(TRACK_PATH, &mut on) == 1 && on[0] == 1 {
         put(block());
         watch();
+        checks(true);
     }
 }
 
@@ -153,7 +205,8 @@ struct Ops {
 
 /// An entry of the stock's period_task table (docs/recon.md, "Period tasks"). The stock drops every user of the heart rate
 /// after 5 minutes without a reading (off the wrist): a look every minute whether the watch is worn again and we have to ask.
-static OPS: Ops = Ops { process: ask, check: dropped, timeout: next };
+/// And whether SpO2 waits: then we let go, and a later look asks again.
+static OPS: Ops = Ops { process: ask, check: due, timeout: next };
 const LOOK_MS: i32 = 60_000;
 const REGISTER: usize = 0x101B_9F09;
 
@@ -163,14 +216,29 @@ fn watch() {
 }
 
 // also called once by `watch`: `switch` still has the block then and has asked itself
-extern "C" fn ask(now: u32, high: u32, entry: *mut c_void) {
-    if dropped(now, high, entry) {
+extern "C" fn ask(_: u32, _: u32, _: *mut c_void) {
+    if dropped() {
         algo(ALGO_ON);
+    } else if lends() {
+        algo(ALGO_OFF);
     }
 }
 
-extern "C" fn dropped(_: u32, _: u32, _: *mut c_void) -> bool {
-    cell().load(Ordering::Acquire) > BUSY && worn() && users() == 0
+extern "C" fn due(_: u32, _: u32, _: *mut c_void) -> bool {
+    dropped() || lends()
+}
+
+fn tracks() -> bool {
+    cell().load(Ordering::Acquire) > BUSY && worn()
+}
+
+fn dropped() -> bool {
+    tracks() && users() == 0 && unsafe { (SPO2 as *const u8).read_volatile() } == 0
+}
+
+/// Nobody else has the heart rate, a workout for one.
+fn lends() -> bool {
+    tracks() && users() == 1 && spo2_waits()
 }
 
 extern "C" fn next(_: u32, _: u32, _: *mut c_void) -> i32 {
