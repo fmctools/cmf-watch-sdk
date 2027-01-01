@@ -35,6 +35,7 @@ pub mod pagelist;
 pub mod load;
 pub mod pkg;
 pub mod port;
+pub mod ppg;
 pub mod proto;
 pub mod pwm;
 pub mod rings;

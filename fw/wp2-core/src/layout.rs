@@ -134,6 +134,14 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
 //      in accent.rs `load`; no file = figOS's, as before. No new hook
 // 61 is left to an open change (the code widget)
+// 62 = Ember and Cinder on the Watch Pro 2: Settings > Continuous tracking keeps the heart rate sensor on and records
+//      its raw samples (ppg.rs, TRACK_PATH, INFO of PPG_SLOT, header version 29)
+// 63 = Ember and Cinder on the Watch Pro 2: many pieces of the recording per request, and the stock's own sleep and stress
+//      records (ppg.rs `read`, proto::DAY). No new hook
+// 64 = Ember and Cinder on the Watch Pro 2: Continuous tracking brings the stock's background checks of the heart rate,
+//      SpO2 and stress with it (ppg.rs `checks`). No new hook
+// 65 = Ember and Cinder on the Watch Pro 2: today's activity, its goals and SpO2 after the sleep and stress (ppg.rs
+//      RECORDS), and a host sets the goals (proto::PpgOp::Goals). No new hook
 // 62 = Watch 3 Pro: a crown click back the other way right after a finger scroll is no longer lost (crown.rs);
 //      stub header version 6
 // 63 = iPhone notifications closer to the phone's own (docs/notifications.md, wp2-core notice.rs): the icon pack in
@@ -184,6 +192,8 @@ pub const SEEN_PATH: &[u8] = b"/NAND:/wp2apps/apps.seen\0";
 /// stub 63: who decides which apps notify. Absent: every app (the stub opens the stock per-app mask for each
 /// notification, so no phone app is needed). A first byte `p`: the mask a phone app wrote, as stock.
 pub const NOTIFY_PATH: &[u8] = b"/NAND:/wp2apps/notify.cfg\0";
+// the pulse recorder (stub ppg.rs): INFO of this slot with an op (proto::PpgOp); BadRequest without it
+pub const PPG_SLOT: u8 = 0xF9;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
 pub const STUB_RAM_SIZE: u32 = 0x1000;
 /// StubRam.magic, "S2PW"
@@ -192,6 +202,8 @@ pub const STUB_MAGIC: u32 = 0x5750_3253;
 /// power state, the stack's struct _bt_gatt_ccc (bat.rs; zeroed at boot)
 pub const BAS_CCC_SIZE: u32 = 0x38;
 pub const BAS_CCC: u32 = STUB_RAM + STUB_RAM_SIZE - BAS_CCC_SIZE;
+/// stub 62: continuous tracking's block (fw/wp2-stub/src/ppg.rs), 0 = off; zeroed at boot
+pub const PPG_REC: u32 = BAS_CCC - 4;
 // stub 11: 128 KiB. A budget, not a reserve: the stub allocates exactly the image from ResFbHeap, and only while the
 // loader's view is open. Stubs up to 10 take 64 KiB and refuse a bigger loader (END Invalid).
 pub const LOADER_SIZE: u32 = 0x2_0000;
@@ -280,6 +292,9 @@ pub const ICONS_FMC: u8 = 0;
 pub const ICONS_ACCENT: u8 = 1;
 pub const ICONS_STOCK: u8 = 2;
 pub const ICONS_PATH: &[u8] = b"/NAND:/wp2apps/icons.cfg\0";
+
+// stub 62: continuous tracking (fw/wp2-stub/src/ppg.rs), one byte, 1 = on, no file = off
+pub const TRACK_PATH: &[u8] = b"/NAND:/wp2apps/track.cfg\0";
 
 /// The name Settings shows for an icon type; anything past ICONS_STOCK reads as the default (ICONS_FMC).
 pub fn icon_type_name(t: u8) -> &'static [u8] {
