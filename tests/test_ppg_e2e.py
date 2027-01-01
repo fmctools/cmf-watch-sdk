@@ -27,8 +27,9 @@ REQUESTS, HR_CHECKS = 0x38048D16 + 5, 0x3801A5D4  # tests/test_hr_e2e.py
 HR_OWNER, HR_WEAR = 0x3804B30F, 0x3804B30C
 HR_CHECK = 0x101DA9E0  # the stock's look at it once a minute: at the fifth without a reading it drops every user
 RAN_TASK = 0x100E5CE5  # behind its call of a task: our request is a tail call
-CHECK_ON, CHECK_OFF = "100e6243", "100e6131"  # the stock's own look at the pulse every 5 minutes (_heartTask_proess)
 RUN_TASKS = 0x100E5C58  # the period tasks' runner; the emulator never raises its alarm
+TASKS = 0x3800FC08  # their table, 20 * 0x28 B (docs/recon.md, "Period tasks")
+PULSE_TASK = 0x100E6495  # what heart_period_enable (0x100E6078) puts there
 PPG_REC = harness.STUB_RAM + 0x1000 - 0x38 - 4  # layout.rs: the block, 0 = off
 TRACK = b"/NAND:/wp2apps/track.cfg"
 SETTINGS = 0x44
@@ -110,9 +111,7 @@ class PpgTest(unittest.TestCase):
         emu.poke(HR_CHECKS, struct.pack("<I", 4))
         self.feed(emu, samples[:100])
         emu.sleep(1)
-        # a slow host gets into the stock's background check, which has the sensor for a while
-        check = [lr for lr in re.findall(r"algo_req id:5, lr:0x(\w+)", emu.uart()) if lr in (CHECK_ON, CHECK_OFF)][-1:] == [CHECK_ON]
-        return self.users(emu) - check, harness.u32(emu, HR_CHECKS), harness.u32(emu, PPG_REC)
+        return self.users(emu), harness.u32(emu, HR_CHECKS), harness.u32(emu, PPG_REC)
 
     def row(self, image, y):
         emu, port, ppg = self.boot(f"track-{image}", image)
@@ -211,6 +210,11 @@ class PpgTest(unittest.TestCase):
         idle = {"hold": False, "failed": False, "ready": 0, "more": 0}
         self.assertEqual(ppg("status"), idle)
         harness.ready(emu)
+        # the stock's own look at the pulse every 5 minutes is a user of the sensor too: it comes at any point of the test
+        table = emu.peek(TASKS, 20 * 0x28)
+        pulse = [i for i in range(20) if struct.unpack_from("<I", table, i * 0x28 + 4)[0] == PULSE_TASK]
+        self.assertEqual(len(pulse), 1)
+        emu.poke(TASKS + pulse[0] * 0x28 + 0x20, bytes(4))
         stock = self.as_stock(emu, samples)
         self.assertEqual(ppg("status"), idle, "off, nothing is recorded")
         harness.ready(emu)
