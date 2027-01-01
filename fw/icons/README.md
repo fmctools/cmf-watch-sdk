@@ -6,7 +6,7 @@ In the order of `ICONS` (`fw/wp2-stub/src/stock.rs`).
 `scripts/icon-bake` turns them into `fw/wp2-stub/src/icons/`; the picture hook (`accent.rs`) puts them over the stock's.
 
 The last three of `settings` are our own rows', which have no picture of the stock's to go over (`settings.rs`); the
-fourth, `icon-type`, is the Icon type row's.
+fourth, `icon-type`, is the Icon type row's, the fifth, `continuous-tracking`, that row's.
 
 - `apps`: draw on 96 x 96. The first element is a full `<rect>` in the disc's color; the watch cuts the circle.
 - Their fills and strokes: flat `#RRGGBB` only, up to three besides the disc (16 colors an icon, with the soft edges).

@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 import enum
 import struct
+import time
 import zlib
 
 from . import package
@@ -18,6 +19,9 @@ STUB_SLOT = 0xFE  # INFO for it: the stub's version (docs/abi-1.4.md, "Stub vers
 SHELL_SLOT = 0xFC  # figOS, S.pkg: INFO of it says whether the watch runs figOS
 WASM_SLOT = 0xFB  # a figOS app on its way in (package.KIND_WASM, docs/figos-apps.md)
 VOLUME_SLOT = 0xFA  # /NAND2: in res_e: INFO answers its state (StubRam::volume, stub nand2.rs)
+PPG_SLOT = 0xF9  # continuous tracking (stub 62, ppg.rs): INFO with an op, or with an offset to read
+PPG_DATA = 124
+PPG_STATUS, PPG_HOLD, PPG_RELEASE, PPG_CLEAR, PPG_CUT = range(5)
 # mounted: the app slots' files are on /NAND2:; pending: mounted, the apps still (partly) on /NAND:
 VOLUME_STATES = ("none", "blank", "mounted", "blocked", "pending")
 INFO, BEGIN, DATA, END, DELETE = 0x90A0, 0x90A1, 0x90A2, 0x90A3, 0x90A4
@@ -197,6 +201,38 @@ async def volume(s) -> str:
     if len(raw) != 1 or raw[0] >= len(VOLUME_STATES):
         raise ValueError(f"unexpected volume reply {raw.hex()}")
     return VOLUME_STATES[raw[0]]
+
+
+async def ppg(s, op: int) -> dict:
+    """The sensor recorder. ready: bytes of the file ppg_file reads and PPG_CLEAR deletes; more: recorded after it, for the
+    next PPG_CUT; clock_error: seconds the watch's UTC, and so the recording's, is ahead of this computer's."""
+    state, ready, more, utc = struct.unpack("<B3I", await _call(s, INFO, bytes([PPG_SLOT, op])))
+    if state >> 4 != op:
+        raise ValueError("the reply is of another request")
+    return {"hold": bool(state & 1), "failed": bool(state & 2), "ready": ready, "more": more,
+            "clock_error": utc - round(time.time())}
+
+
+async def ppg_read(s, offset: int) -> bytes:
+    """Up to PPG_DATA bytes of the recording, fewer at its end; b"" without one."""
+    try:
+        raw = await _call(s, INFO, struct.pack("<BI", PPG_SLOT, offset))
+    except ValueError as error:
+        if str(error).endswith(": IO"):
+            return b""
+        raise
+    if struct.unpack_from("<I", raw)[0] != offset:
+        raise ValueError("the reply is of another offset")
+    return raw[4:]
+
+
+async def ppg_file(s) -> bytes:
+    out = bytearray()
+    while part := await ppg_read(s, len(out)):
+        out += part
+        if len(part) < PPG_DATA:
+            break
+    return bytes(out)
 
 
 async def remove(s, slot: int) -> None:

@@ -1,5 +1,5 @@
 use crate::chan::MSG_MAX;
-use crate::layout::{LOADER_SLOT, SHELL_SLOT, STUB_SLOT, VOLUME_SLOT, WASM_SLOT};
+use crate::layout::{LOADER_SLOT, PPG_SLOT, SHELL_SLOT, STUB_SLOT, VOLUME_SLOT, WASM_SLOT};
 
 pub const MAX_DATA: usize = 128;
 pub const INFO: u16 = 0x90A0;
@@ -49,6 +49,19 @@ pub enum Request<'a> {
     Ping,
     Push { slot: u8, kind: u8, data: &'a [u8] },
     Volume,
+    Ppg(PpgOp),
+}
+
+/// Continuous tracking (stub 62): Hold and Release are its switch, as the row in Settings; Cut makes what is recorded so far
+/// the file that Read reads and Clear deletes
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PpgOp {
+    Status,
+    Hold,
+    Release,
+    Clear,
+    Cut,
+    Read(u32),
 }
 
 fn slot(raw: u8, slots: u8) -> Result<u8, Status> {
@@ -71,6 +84,15 @@ pub fn parse(c2: u16, payload: &[u8], slots: u8) -> Result<Request<'_>, Status> 
     match (c2, payload.len()) {
         (INFO, 1) if payload[0] == STUB_SLOT => Ok(Request::StubVersion),
         (INFO, 1) if payload[0] == VOLUME_SLOT => Ok(Request::Volume),
+        (INFO, 2) if payload[0] == PPG_SLOT => match payload[1] {
+            0 => Ok(Request::Ppg(PpgOp::Status)),
+            1 => Ok(Request::Ppg(PpgOp::Hold)),
+            2 => Ok(Request::Ppg(PpgOp::Release)),
+            3 => Ok(Request::Ppg(PpgOp::Clear)),
+            4 => Ok(Request::Ppg(PpgOp::Cut)),
+            _ => Err(Status::BadRequest),
+        },
+        (INFO, 5) if payload[0] == PPG_SLOT => Ok(Request::Ppg(PpgOp::Read(word(payload, 1)))),
         (INFO, 1) if figos_slot(payload[0], true) => Ok(Request::Info(payload[0])),
         (BEGIN, 9) if figos_slot(payload[0], false) => Ok(Request::Begin { slot: payload[0], size: word(payload, 1), crc: word(payload, 5) }),
         (DELETE, 1) if figos_slot(payload[0], false) => Ok(Request::Delete(payload[0])),
@@ -138,6 +160,15 @@ mod tests {
         assert_eq!(parse(0x90A3, &[0]), Ok(Request::End));
         assert_eq!(parse(0x90A6, &[]), Err(Status::BadRequest));
         assert_eq!(parse(0x90A4, &[16]), Err(Status::BadRequest));
+    }
+
+    #[test]
+    fn ppg_requests() {
+        assert_eq!(parse(INFO, &[PPG_SLOT, 1]), Ok(Request::Ppg(PpgOp::Hold)));
+        assert_eq!(parse(INFO, &[PPG_SLOT, 0, 1, 0, 0]), Ok(Request::Ppg(PpgOp::Read(0x100))));
+        for bad in [&[PPG_SLOT][..], &[PPG_SLOT, 5], &[PPG_SLOT, 1, 0], &[0, 1]] {
+            assert_eq!(parse(INFO, bad), Err(Status::BadRequest));
+        }
     }
 
     #[test]

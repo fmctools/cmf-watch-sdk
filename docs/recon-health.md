@@ -75,8 +75,9 @@ routine `0x100ECE54` in Unicorn against a model of the table below (2,000 synthe
 
 ### Path
 
-1. The VC9202 optical driver (near `0x101048C0`, algorithm `0x101A759C`) gives intervals between beats (RRI). It also
-   computes an SDNN and a stress value of its own, but those only go to the log (`[HRV_RRI RRI-SDNN-STRESS=…]`).
+1. The VC9202 optical driver (near `0x101048C0`, algorithm `0x101A759C`) gives intervals between beats (RRI), in steps
+   of 40 ms plus noise (see "Beat intervals"). It also computes an SDNN and a stress value of its own, but those only
+   go to the log (`[HRV_RRI RRI-SDNN-STRESS=…]`).
 2. `hr_hrv_handler` `0x101973B0` passes each RRI on while a test runs (`0x100ED61C`), into a ring of the last **16** at
    `0x3801D2F8` (`+0x20` write index, `+0x21` count).
 3. The step `0x100ECE54` runs at most once a second. It takes the deviation of the acceleration's magnitude over the
@@ -134,6 +135,59 @@ above becomes 32 and 52. A copy of the whole struct could still fill it; to sett
   every term near its minimum, so it is rare.
 - Age 86 and over: 1 to 1,000 steps always give +8 (a negative number divided as unsigned).
 
+## Beat intervals
+
+The stock's RRI cannot give heart rate variability. The detector `0x101A759C` counts whole samples at 25 a second (40 ms
+each) from 11 to 33, so 440 to 1320 ms: below about 45 bpm it finds no beats. Then it adds `raw sample % 40` (constant at
+`0x101A77F0`), which looks like precision and is noise. `scripts/recon/rri_check.py` runs that code in Unicorn on a
+synthetic pulse; RMSSD in ms:
+
+| bpm | true | stock | from the raw samples |
+|---|---|---|---|
+| 42 | 20.5 | none (no beats) | 21.4 |
+| 50 | 20.6 | 39.0 | 21.8 |
+| 60 | 20.5 | 40.8 | 21.4 |
+| 75 | 20.5 | 37.4 | 21.6 |
+| 60 | 0 | 40.4 | 6.6 |
+| 60 | 54.8 | 68.2 | 55.2 |
+
+So "Continuous tracking" (stub 62, header 29, field `ppg`; Ember and Cinder on the Watch Pro 2) keeps the raw samples and
+the accelerometer, and the host finds the beats: the steepest rise of each pulse, placed between the samples by a parabola
+(`src/wp2apps/rri.py`).
+
+Path, all on `sensor_service` (stack 0x1B9C): message loop `0x10196A45` → `0x1004D4B8` → `0x101050DC` → `0x10104B8C` →
+the driver's step `0x101048A0` (last bpm, frame with u32 samples from `+0x1C`, their count, accelerometer x, y, z from
+`+4` and 0x140 apart, mode on the stack) → the detector → `0x101973B0`. The hook (`fw/wp2-stub/src/ppg.rs`) replaces both
+`bl 0x101048A0` (`0x10104C2E`, `0x10104D96`), writes the frame down and calls the stock's step.
+
+- The switch, off by default: a row in Settings (`settings.rs`) or a host's hold and release, kept in
+  `/NAND:/wp2apps/track.cfg` (one byte, 1 = on). Off, nothing is recorded, workouts included, and there is no block in RAM.
+- On, the sensor stays on: one more user of the heart rate, `0x101964C8(5, 0)`, and `0x10196510(5, 0)` to let go (counts: i8
+  `0x38048D16 + algorithm`). `check_hb_is_exceptional` (`0x100CB470`, once a minute) drops every user when its counter
+  `0x3801A5D4` gets to 5; each recorded frame puts it back to 0. Off the wrist (`0x3804B30C` = 0) no frame is recorded, so
+  the stock turns the sensor off after 5 minutes. An entry in the period tasks (`docs/recon.md`) looks once a minute whether
+  the watch is worn and nobody has the sensor, and asks again; after a reboot the sensor comes on the same way.
+- The files, in `/NAND2:/wp2apps/` (`/NAND:` without the volume): `ppg.rec` grows, 8 KB at a time. At 6 MB (1.5 MB on
+  `/NAND:`), or when a host cuts it, it becomes `ppg.out`, in place of an older one: so 12 MB at most, and the newest data
+  always has room.
+- The format (`wp2_core::ppg`): a session is `"PPG2", u32 ms, u32 UTC`, then its frames `u32 ms, u8 mode, u8 n, u8 the
+  stock's bpm, u8 kind` and by the kind
+  - 0, while a workout or an app has the sensor (`HR_OWNER`): `n × {u16 pulse, i16 x, y, z}`, 208 B a second, 750 KB an hour;
+  - 1, at rest: `{u16 motion, i16 mean x, y, z}`, the first pulse u16, then `n − 1` steps i8. As exact for the pulse, 42 B a
+    second, 3.6 MB a day, so the room is for three days. Motion: the accelerometer's way from sample to sample, summed;
+  - 2, the same with `n × u16 pulse`, 66 B, where a step does not fit an i8.
+
+  A pause of the sensor over 10 s starts a new session.
+- Host: INFO with `[0xF9, op]`: 0 status, 1 hold (on), 2 release (off), 3 clear (deletes `ppg.out`), 4 cut (nothing while there is a
+  `ppg.out`); the reply is status, flags (1 = on, 2 = the last write failed, the high half the op), u32 bytes of `ppg.out`, u32 bytes after
+  it, u32 the watch's UTC now. That is the RTC less the zone at `0x2FFB449C` (i8 hours, minutes), which reads +24 hours when
+  nobody set it, so a host takes the difference from its own clock off the times (`clock_error`; the app does it by itself). `[0xF9, offset u32]` reads `ppg.out`; the reply is status, the offset again and up to 124 B (`proto::PpgOp`).
+  `wp2apps ppg status | pull FILE | clear | hold | release | report FILE`; the Hearth app (iOS, Android) does the same. The recording is heart data: keep it out of commits, logs and issues.
+
+Tests: `tests/test_rri.py`, `tests/test_ppg_e2e.py` (both firmwares' row in Settings, the host, a reboot; frames go in with gdb, the emulator has no model of the sensor; 116 of
+116 beats, RMSSD 48.2 of 48.5, the stock's own 60.4). Only a night on a wrist can tell: whether the frames keep coming with
+the panel off, whether the watch knows it is worn at once, the sensor's real rate and frame size, how clean the signal is, and what it costs the battery.
+
 ## SpO2
 
 The value comes ready from the VC9202 driver (`VC9202-spo2_val`) through `spo2_callback`; the watch only keeps each
@@ -189,11 +243,12 @@ Open reimplementations on a WHOOP strap's data (their own arithmetic, not WHOOP'
 The first two repositories state no licence and the third a non-standard one: take the idea, not the code.
 
 What they share and the stock lacks: a personal baseline, and no sleep or step counts in a momentary score. For a figOS
-score of our own, openvitals' shape fits. It needs RRI: the stock keeps only 16, and only while its own test runs.
+score of our own, openvitals' shape fits. It needs RRI: the stock keeps only 16, only while its own test runs, and they
+are too coarse for RMSSD; ours come from the raw samples ("Beat intervals").
 Whether figOS can read `0x3801D2F8` on a running watch is not checked.
 
 ## Not known
 
 - Who writes the pulse input (`+0x47B0`), and the unit of strength time.
-- The VC9202's SpO2 and RRI maths; all of CyweeMotion's.
+- The VC9202's SpO2 maths; all of CyweeMotion's.
 - How often a background stress test succeeds on a real wrist.
