@@ -324,6 +324,12 @@ def cmd_ppg(args):
             out.write(data)
         print(json.dumps({"bytes": len(data), "clock_error": status["clock_error"]}))
         return
+    if args.action == "day":
+        async def day(s):
+            status = await install.ppg(s, install.PPG_STATUS)
+            return install.day(await install.ppg_read(s, install.PPG_DAY), status["clock_error"])
+        print(json.dumps(asyncio.run(with_watch(args, day))))
+        return
     op = {"status": install.PPG_STATUS, "hold": install.PPG_HOLD, "release": install.PPG_RELEASE,
           "clear": install.PPG_CLEAR}[args.action]
     print(json.dumps(asyncio.run(with_watch(args, lambda s: install.ppg(s, op)))))
@@ -610,8 +616,9 @@ def parser():
     sub.set_defaults(handler=cmd_widget)
     ppg = commands.add_parser("ppg", help="Sensor recorder: raw heart rate sensor and accelerometer samples "
                               "(docs/recon-health.md); the file is personal data")
-    ppg.add_argument("action", choices=("status", "pull", "clear", "report", "hold", "release"),
-                     help="clear deletes what pull got; hold keeps the sensor on until release")
+    ppg.add_argument("action", choices=("status", "pull", "clear", "report", "hold", "release", "day"),
+                     help="clear deletes what pull got; hold keeps the sensor on until release; day: the "
+                     "watch's own sleep and stress of today")
     ppg.add_argument("file", type=Path, nargs="?", help="pull writes it, report reads it")
     where = ppg.add_mutually_exclusive_group()
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")

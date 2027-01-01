@@ -361,7 +361,7 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             out[1] = ram.volume;
             2
         }
-        Ok(Request::Ppg(op)) if crate::has_ppg() => crate::ppg::request(op, out),
+        Ok(Request::Ppg(op)) if crate::has_ppg() => crate::ppg::request(op, out, |piece| reply(ram, c2, piece)),
         Ok(Request::Ppg(_)) => status(out, Status::BadRequest),
     }
 }

@@ -3,18 +3,21 @@ over a reboot too; on, the sensor stays on and is asked for again after the stoc
 pulse go through the driver's own call on the sensor's thread, the host reads the file back and the beats come out of
 it. The emulator has no model of the VC9202, so the frames are written with gdb. Needs target/{ember,cinder}/app-wp2.bin
 (scripts/build-fw)."""
+import asyncio
 import json
 import random
 import re
 import struct
 import time
+import types
 import unittest
 from unittest import skipUnless
 
 from tests.e2e import harness
 from tests.e2e.netsim import netsim, paired_nor
 from tests.test_demo_e2e import save_png
-from wp2apps import firmware, paths, rri
+from tests.test_rri import records
+from wp2apps import cli, firmware, install, paths, rri
 
 GOT_MESSAGE = 0x10196A8A  # sensor_service's loop, a message just taken
 REQUEST, RELEASE = 0x101964C8, 0x10196510  # (algorithm, 0): a message to sensor_service; 5 = heart rate
@@ -24,10 +27,12 @@ REQUESTS, HR_CHECKS = 0x38048D16 + 5, 0x3801A5D4  # tests/test_hr_e2e.py
 HR_OWNER, HR_WEAR = 0x3804B30F, 0x3804B30C
 HR_CHECK = 0x101DA9E0  # the stock's look at it once a minute: at the fifth without a reading it drops every user
 RAN_TASK = 0x100E5CE5  # behind its call of a task: our request is a tail call
+CHECK_ON, CHECK_OFF = "100e6243", "100e6131"  # the stock's own look at the pulse every 5 minutes (_heartTask_proess)
 RUN_TASKS = 0x100E5C58  # the period tasks' runner; the emulator never raises its alarm
 PPG_REC = harness.STUB_RAM + 0x1000 - 0x38 - 4  # layout.rs: the block, 0 = off
 TRACK = b"/NAND:/wp2apps/track.cfg"
 SETTINGS = 0x44
+SLEEP, STRESS = 0x3800AED0, 0x3800BC14  # ppg.rs RECORDS
 N, FRAME = 25, 0x1C + 4 * 40
 SECONDS = 120
 
@@ -83,7 +88,7 @@ class PpgTest(unittest.TestCase):
                         raise
                     for file in args[1:]:
                         file.unlink(missing_ok=True)
-            self.clock.append(got.pop("clock_error"))
+            self.clock.append(got.pop("clock_error", None))
             return got
         return emu, port, ppg
 
@@ -105,7 +110,9 @@ class PpgTest(unittest.TestCase):
         emu.poke(HR_CHECKS, struct.pack("<I", 4))
         self.feed(emu, samples[:100])
         emu.sleep(1)
-        return self.users(emu), harness.u32(emu, HR_CHECKS), harness.u32(emu, PPG_REC)
+        # a slow host gets into the stock's background check, which has the sensor for a while
+        check = [lr for lr in re.findall(r"algo_req id:5, lr:0x(\w+)", emu.uart()) if lr in (CHECK_ON, CHECK_OFF)][-1:] == [CHECK_ON]
+        return self.users(emu) - check, harness.u32(emu, HR_CHECKS), harness.u32(emu, PPG_REC)
 
     def row(self, image, y):
         emu, port, ppg = self.boot(f"track-{image}", image)
@@ -154,6 +161,49 @@ class PpgTest(unittest.TestCase):
 
     def test_row_cinder(self):
         self.row("cinder", 300)
+
+    def test_day_and_speed(self):
+        """Stub 63: the stock's own sleep and stress, and a recording in windows of replies as in single ones."""
+        emu, port, ppg = self.boot("ppg-day", "ember")
+        self.assertEqual(ppg("day"), {"sleep": [], "naps": [], "stages": [], "score": 0,
+                                      "stress": {"last": 0, "half_hours": [0] * 48}})
+        harness.ready(emu)
+        start = int(time.time()) - 8 * 3600
+        night = [(2, 180), (1, 360), (3, 120), (4, 30)] * 25
+        raw = records(start, night, [(20, 35), (21, 52)])
+        emu.poke(SLEEP, raw[:install.SLEEP_SIZE])
+        emu.poke(STRESS, raw[install.SLEEP_SIZE:])
+        ppg("hold")
+        harness.ready(emu)
+        emu.poke(HR_OWNER, b"\2")  # with the accelerometer, 208 B a second
+        self.feed(emu, rri.synthetic(SECONDS, 58, 30, random.Random(3))[0])
+        emu.poke(HR_OWNER, b"\0")
+
+        async def reads(s):
+            status, took, got = await install.ppg(s, install.PPG_CUT), {}, set()
+            for window in (1, 8, 32):
+                t = time.monotonic()
+                got.add(await install.ppg_read(s, 0, window=window))
+                took[window] = time.monotonic() - t
+            return status, took, got, await install.ppg_read(s, install.PPG_DAY)
+        for left in range(4, -1, -1):  # as in `ppg`
+            try:
+                status, took, got, day = asyncio.run(cli.with_watch(types.SimpleNamespace(hci_port=port, address=None), reads))
+                break
+            except TimeoutError:
+                if not left:
+                    raise
+        self.assertEqual(day, raw)
+        self.assertEqual(install.day(day, status["clock_error"])["sleep"][0][0], start - status["clock_error"])
+        self.assertEqual([len(x) for x in got], [status["ready"]], "the windows read something else")
+        self.assertEqual(len(rri.frames(got.pop())), SECONDS)
+        free = harness.free_stack(emu, harness.thread(emu, b"wewear_r"))
+        print("\n" + "; ".join(f"{n} a request: {status['ready'] / t / 1000:.1f} KB/s" for n, t in took.items())
+              + f"; the BLE thread never used {free} B")
+        self.assertLess(took[32], took[1] / 2)
+        self.assertGreater(free, 500)
+        self.assertNotIn("ZEPHYR FATAL ERROR", emu.uart())
+        self.assertEqual(emu.uart().count("*** Booting Zephyr"), 1, "guest rebooted")
 
     def test_record_and_read(self):
         samples, truth = rri.synthetic(SECONDS, 58, 30, random.Random(3))

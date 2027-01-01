@@ -2,7 +2,7 @@ import random
 import struct
 import unittest
 
-from wp2apps import rri
+from wp2apps import install, rri
 
 
 def recording(samples, utc=1_800_000_000, n=25, ms=1000):
@@ -52,6 +52,68 @@ class RriTest(unittest.TestCase):
             (2001, 0, 62, (2000, 2127, 1999), [(9, -6, 500)], 1509), (2002, 0, 62, (2000, 2128), [(-32768,) * 3], 65535)])
         self.assertEqual(len(rri.frames(data[:-1])), 1)
         self.assertEqual(rri.frames(data[:19] + b"\x03" + data[20:]), [])
+
+
+def records(start, stages, stress=()):
+    """The stock's sleep and stress records of one night: stages (type, seconds)."""
+    raw, at, end = bytearray(install.SLEEP_SIZE + install.STRESS_SIZE), start, start + sum(n for _, n in stages)
+    raw[4], raw[9], raw[0xA0] = 81, 1, len(stages)
+    struct.pack_into("<I", raw, 0x38, start)
+    struct.pack_into("<I", raw, 0x4C, end)
+    for i, (kind, seconds) in enumerate(stages):
+        struct.pack_into("<IHBB", raw, 0xA4 + 8 * i, at, seconds, kind, 0)
+        at += seconds
+    for half, value in stress:
+        raw[install.SLEEP_SIZE + 1 + half] = raw[install.SLEEP_SIZE + 0x68] = value
+    return bytes(raw)
+
+
+class Watch:
+    """ble.rs's reads: `lost` replies do not come, `old`: stub 62."""
+    def __init__(self, data, lost=(), old=False):
+        self.data, self.lost, self.old, self.asked, self.out, self.sent = data, lost, old, 0, [], 0
+
+    async def request(self, c1, c2, ask, expect, timeout=6.0):
+        self.asked += 1
+        at = struct.unpack_from("<I", ask, 1)[0]
+        if len(ask) == 6 and self.old:
+            return b"\1"
+        for _ in range(ask[5] if len(ask) == 6 else 1):
+            part = self.data[at:at + 124]
+            self.sent += 1
+            if self.sent not in self.lost:
+                self.out.append(struct.pack("<BI", 0, at) + part)
+            at += 124
+            if len(part) < 124:
+                break
+        return await self.reply(expect)
+
+    async def reply(self, expect, timeout=6.0):
+        if not self.out:
+            raise TimeoutError
+        return self.out.pop(0)
+
+
+class ReadTest(unittest.IsolatedAsyncioTestCase):
+    async def test_windows(self):
+        data = random.Random(1).randbytes(124 * 100)  # a whole number of replies: the last one is empty
+        for lost, old, asked in (((), False, 4), ((5, 40), False, 5), ((), True, 102)):
+            watch = Watch(data, lost, old)
+            self.assertEqual(await install.ppg_read(watch, 0), data)
+            self.assertEqual(watch.asked, asked)
+        self.assertEqual(await install.ppg_read(Watch(data), 0, 1000), data[:1000])
+
+    def test_day(self):
+        raw = records(1_800_001_020, [(2, 1800), (1, 3600), (0, 60), (3, 1200)], [(20, 35)])
+        day = install.day(raw, 20)
+        self.assertEqual(day["sleep"], [(1_800_001_000, 1_800_007_660)])
+        self.assertEqual([k for *_, k in day["stages"]], ["light", "deep", "awake", "rem"])
+        self.assertEqual((day["score"], day["naps"], day["stress"]["last"], day["stress"]["half_hours"][20]), (81, [], 35, 35))
+        self.assertEqual(install.day(bytes(len(raw)))["sleep"], [])
+        self.assertIsNone(install.day(b""))
+        half = bytearray(raw)  # half of an older night
+        struct.pack_into("<I", half, 0xA4 + 16, 1_800_001_020)
+        self.assertIsNone(install.day(bytes(half)))
 
 
 if __name__ == "__main__":

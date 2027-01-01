@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use wp2_core::fs::{self, File};
 use wp2_core::layout::{apps_dir, stub_ram, DIR, PPG_REC, TRACK_PATH, VOLUME_MOUNTED};
 use wp2_core::ppg::{record, session, RECORD, SAMPLES, SESSION};
-use wp2_core::proto::{PpgOp, Status, MAX_DATA};
+use wp2_core::proto::{PpgOp, Status, DAY, MAX_DATA};
 use wp2_core::stock::{FS_SEEK, FS_TELL, HR_OWNER, HR_WEAR, OS_SLEEP, SYS_CLOCK_TICK_GET, UTC_NOW};
 use crate::stock::{alloc, free, read_file, write_file};
 
@@ -286,23 +286,58 @@ fn cut() -> bool {
     fs::rename(path, out) >= 0
 }
 
-/// A host's request (ble.rs); the reply's length in `out`.
-pub fn request(op: PpgOp, out: &mut [u8]) -> usize {
-    if let PpgOp::Read(at) = op {
-        let mut f: File = [0; 0x2C];
-        if fs::open(&mut f, files().1, fs::READ) < 0 {
-            out[0] = Status::Io as u8;
-            return 1;
-        }
+/// The stock's records of today (address, length), one after the other from DAY on (docs/recon-health.md, "Sleep"): the night
+/// and naps, then stress.
+const RECORDS: [(usize, usize); 2] = [(0x3800_AED0, 0x3C4), (0x3800_BC14, 0x80)];
+
+// the stock may write a night while a host reads it: the host checks that it adds up
+fn day(at: usize, out: &mut [u8]) -> usize {
+    let bytes = RECORDS.iter().flat_map(|&(base, len)| base..base + len).skip(at);
+    out.iter_mut().zip(bytes).map(|(to, from)| *to = unsafe { (from as *const u8).read_volatile() }).count()
+}
+
+/// Up to `count` replies of the same form: all but the last go out by `send`, which waits for room up to a second; where it
+/// gives up the host asks again. The last one is the caller's to send.
+fn read(mut at: u32, count: u8, out: &mut [u8], mut send: impl FnMut(&[u8]) -> bool) -> usize {
+    let mut f: File = [0; 0x2C];
+    let file = at < DAY;
+    if file && fs::open(&mut f, files().1, fs::READ) < 0 {
+        out[0] = Status::Io as u8;
+        return 1;
+    }
+    let there = file && fs::seek(&mut f, at) >= 0;
+    let mut left = count;
+    let size = loop {
+        let data = &mut out[5..1 + MAX_DATA];
+        let n = if !file {
+            day((at - DAY) as usize, data)
+        } else if there {
+            fs::read(&mut f, data).max(0) as usize
+        } else {
+            0
+        };
         // the offset again, then the data: a host that gave up on a reply must not take it for the next one's
         out[1..5].copy_from_slice(&at.to_le_bytes());
-        let n = if fs::seek(&mut f, at) < 0 { 0 } else { fs::read(&mut f, &mut out[5..1 + MAX_DATA]).max(0) };
-        fs::close(&mut f);
         out[0] = Status::Ok as u8;
-        return 5 + n as usize;
+        left = left.saturating_sub(1);
+        if left == 0 || n < MAX_DATA - 4 || !send(&out[..5 + n]) {
+            break 5 + n;
+        }
+        at += n as u32;
+    };
+    if file {
+        fs::close(&mut f);
+    }
+    size
+}
+
+/// A host's request (ble.rs); the reply's length in `out`. `send`: a reply before it.
+pub fn request(op: PpgOp, out: &mut [u8], send: impl FnMut(&[u8]) -> bool) -> usize {
+    if let PpgOp::Read(at, count) = op {
+        return read(at, count, out, send);
     }
     let number = match op {
-        PpgOp::Status | PpgOp::Read(_) => 0,
+        PpgOp::Status | PpgOp::Read(..) => 0,
         PpgOp::Hold => 1,
         PpgOp::Release => 2,
         PpgOp::Clear => 3,
