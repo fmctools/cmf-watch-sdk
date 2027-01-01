@@ -370,6 +370,16 @@ the loader package's `WP2ORDER` table, docs/app-order.md) and replaces our rows 
 remove, an update or a new order shows at the next open of the list. A child after the stock rows without our mark
 leaves the list stock.
 
+Stub 71 (up to 128 apps): a row per app no longer means an object per app. The hook makes at most 8 app rows
+(`applist::POOL`) and the "Apps" row, places "Apps" and the stock rows below where the last app's row would be, and
+moves each app row to the row the list scrolls to, with that app's icon read into the row's own image block, its title
+and its mark (`applist::bind`, from a callback on the container's event 11; after a move it sends event 11 once more so
+the fisheye sizes the moved row). The "Apps" row owns the state (the apps in list order, the rows, a RES block freed
+with the row); its image's user data holds the block's address. A tap reads the app from the row's mark at the time
+of the tap. With a row per app, 128 apps filled the 128 KiB LVGL heap: the list opened, but scrolling it to the end
+failed an LVGL draw buffer (`UI-GUI realloc 466 failed (caller lv_mem_buf_get)`, then an LVGL assert and a reset), and
+the icons (27.7 KiB of RES each) ran RES down to 1.34 MiB.
+
 A tap on an app row sets `StubRam.launch = (slot + 1) | LAUNCH_BACK` and opens view `0x147`; the loader starts the
 app at LAYOUT and, when it ends with code 0, pops the view stack through `model.view_pop` from a one-shot LVGL timer
 (as on WP2), so the list comes back where it was. An app that ends with an error leaves the loader's menu on screen
@@ -424,6 +434,72 @@ Emulator hazard (not FMC code): after ~550..800 guest s with no BLE link the sto
 Netsim's rootcanal decodes it as Intel "DDC Config Write", fails its length check (`len >= 2 && offset + len + 1 <=
 parameters.size()`) and netsimd aborts; the guest then logs `opcode 0xfc8b err: -11`, resets BT and asserts in
 `zephyr/kernel/work.c:545` (kernel panic in `main`). Long UI-only runs keep a BLE query at least once a host minute.
+
+### Watch 3 Pro (1.0.1.77): 128 app slots (stub 71, loader 15)
+
+From stub 71 the Watch 3 Pro takes app slots `0..127` (`layout::SLOTS_MAX`, `docs/abi-1.4.md` "128 app slots on the
+Watch 3 Pro"). The Watch Pro 2 stays at 24.
+
+What sets 128: the slot masks. `menu::scan` and `owner::sweep` in the loader keep one bit per slot in a `u128`. 128 is
+also where the file names stop fitting: `/NAND2:/wp2apps/127.pkg` is 23 bytes plus the NUL, the size of the 24-byte
+path buffers. A fourth digit would need longer buffers and a wider mask.
+
+What broke first at 128 was the LVGL heap. LVGL objects come from `ui_mem` type 1 ("UI-GUI"), a Zephyr `sys_heap` of
+128 KiB on this watch (init `0x1019C7D4`: `sys_heap_init(0x380BF180, 0x3809F180, 0x20000)`; the Watch Pro 2's is
+0x18000 B). It is separate from the RES heap that `HEAP_FREE` reports. When it runs out, LVGL gets NULL and stock code
+faults or asserts, and the watch resets. Two lists made one object set per app:
+
+- The loader's Apps menu (as first built) made every row at each start, even to launch one app from the
+  stock list, so with 128 apps every tap on a stock-list row reset the watch (`UI-GUI alloc 108 failed (caller
+  lv_obj_class_create_obj)`, then an MPU fault in `ui_service`). It also read every icon into RES at each start.
+  Now it keeps 7 row objects (`menu::POOL`) and binds them to the rows in view as the list scrolls (`menu::window`,
+  `menu::lv::scroll` from the loader's tick); a spacer at the last row's place keeps the scroll height. Icons are read
+  from the package (`Ui.icon_at`) only for rows in view and freed when the row leaves. The test
+  `window_holds_every_row_on_the_screen` checks that 7 rows cover every scroll position for 0 to 128 apps.
+- The stub's rows in the stock list ("Watch 3 Pro (1.0.1.77): a row per app") made three objects and a 27.7 KiB icon
+  per app. The list opened, but scrolling it to the end failed an LVGL draw buffer (`UI-GUI realloc 466 failed (caller
+  lv_mem_buf_get)`, an LVGL assert, a reset), and the icons ran RES down to 1.34 MiB. Now it keeps 8 app rows
+  (`applist::POOL`) and moves them the same way.
+
+The Recorder: FMC hides the stock voice recorder (`FMC_KEEP = !(1 << 12)`), its row in the List and its icon in the
+Grid. It holds RAM only while it records, so hiding it frees no heap at rest, and its `/NAND2:` voice volume (`res_f`)
+was already unused. Its Grid place is what lets "Apps" stay the 30th icon with all three optional stock entries shown.
+
+| Budget | 24 slots (stub 70) | 128 slots (stub 71) | Limit | Confidence |
+|---|---|---|---|---|
+| WP3 loader image (`loader-wp3.wp2app`) | | 97 528 B (7 pooled menu rows, 128-name order table, `ORDEREND`) | `LOADER_SIZE` 128 KiB | high (build) |
+| WP3 stub (`wp3-stub.bin`) | | 43 940 B (8 pooled list rows) | `WP3_STUB_MAX` `0x20000` | high (build) |
+| Order table | 24 fields, 576 B | 128 fields, 3 072 B, then `ORDEREND`; a 24-field table is still read whole | | high (tests) |
+| Page views | `0x151..0x168` | `0x151..0x1D0` (`wp2apps firmware` adds 129 entries, 20 B each) | `WP3_STUB_AREA` (the stub and its copied tables); Ember's larger stub went 0x3C0 past `0x20000` | high (build) |
+| `StubRam` | full | unchanged: `PUSH` clocks for slots 24..127 sit in a RES block (`Wp3Ram::push_top`, `PUSH_TOP_BYTES`) | `0x1000` | high (layout tests) |
+| Files per slot | one character for 0..23 | two digits for 24..99, three for 100..127 (`layout::slot_name`) | 24-byte paths | high (tests) |
+| Stock-list app rows | one per app | 8, whatever the number of apps | LVGL heap | high (emulator) |
+| Apps-menu rows | one per app | 7, whatever the number of apps | LVGL heap | high (emulator, host test) |
+
+Free memory, emulator, stock 1.0.1.77 with stub 71 and loader 15 (RES: `HEAP_FREE` at `0x3805CCE8`; LVGL: a walk of
+the `sys_heap` chunks at `0x380BF180`, free bytes):
+
+| Screen | 4 small apps (run 218): RES / LVGL | 128 small apps (run 219): RES / LVGL |
+|---|---|---|
+| Watch face | 2 473 148 / 90 828 | 2 472 836 / 90 868 |
+| Stock list open | 4 850 628 / 104 324 | 4 739 124 / 101 152 |
+| Stock list at its end | 4 850 628 / 104 288 | 4 739 124 / 101 252 |
+| Apps menu open | 4 814 340 / 122 328 | 4 814 340 / 118 332 |
+| Stock list after reboot 2 | 4 878 520 / 105 092 | 4 739 140 / 101 144 |
+| Watch face at the end | 2 473 028 / 90 872 | 2 473 060 / 90 872 |
+
+Small apps are `hello` packages (1 988 B, no icon; the list draws one). Before the pooled stock list, 128 apps left
+1 402 524 B of RES with the list open (runs 183 and 184, small and real apps alike: the stub fell back to its small
+drawn icon once RES ran short). The LVGL heap does not grow with the number of apps any more: its free space on the
+stock list is within 3.2 KiB of the 4-app figure at 128. A 128-app run with real icons on stub 71 was not finished
+(the emulator box was shared and slow); with the pooled rows only the 8 rows in view hold an icon, whatever the apps.
+
+Emulator proof, 128 apps (run 219, `slots64.py`, 20 of 20 checks): the stub reports 71, the Watch 3 Pro and 128 slots; all 128 apps
+install to slots 0..127, all distinct; rows 1, 65 and 128 of the stock list open their apps and come back; the Apps
+row opens the loader menu; Apps-menu rows 1, 65 and 128 open their apps; slot 40 is removed and row 41 then opens slot 41; a reorder written into
+the loader's order table (last slot first) puts slot 127 first and row 31 on name 31; two reboots keep the 127 apps and
+their order; no fault in the UART log. The 4-app run (218) passes the same checks. The Apps menu's last row rests
+under the title at the end of the crown (`PAD_BOTTOM`), where the driver taps it.
 
 ## Plan 2, task 7: app thread, time, crown and touch
 

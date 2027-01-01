@@ -7,8 +7,10 @@
 //! moves them over (`strip_stock`). The phone reads and sets the list with proto PAGES.
 
 use crate::cards::{self, Fmt};
+use crate::layout::SLOTS_MAX;
 
-/// One page per app slot at most (`cards::WP3.slots`).
+/// Pages at most: one per app slot of stub 70's 24 (`cards::WP3.slots` is 128 from stub 71). The size of `List` and the
+/// file, which the loader reads in Wp3Ram as the stub does, so it stays; a page's slot may be any app slot.
 pub const MAX: usize = 24;
 pub const PATH: &[u8] = b"/NAND:/wp2apps/pages\0";
 /// the file: `n`, then MAX slots (the first `n` used), always this size
@@ -42,7 +44,7 @@ impl List {
     pub fn from_slots(wanted: &[u8], slots: u8) -> List {
         let mut l = List::EMPTY;
         for &s in wanted {
-            if s < slots && usize::from(s) < MAX && !l.has(s) && usize::from(l.n) < MAX {
+            if s < slots && s < SLOTS_MAX && !l.has(s) && usize::from(l.n) < MAX {
                 l.slots[usize::from(l.n)] = s;
                 l.n += 1;
             }
@@ -66,7 +68,7 @@ impl List {
         if self.remove(slot) {
             return false;
         }
-        if usize::from(self.n) < MAX && usize::from(slot) < MAX {
+        if usize::from(self.n) < MAX && slot < SLOTS_MAX {
             self.slots[usize::from(self.n)] = slot;
             self.n += 1;
         }
@@ -210,7 +212,7 @@ mod tests {
         assert_eq!((l.rank(3), l.rank(7), l.rank(2)), (Some(0), Some(2), None));
         assert!(!l.toggle(1));
         assert_eq!(l.as_slice(), &[3, 7]);
-        assert!(!l.toggle(24), "no slot 24");
+        assert!(!l.toggle(SLOTS_MAX), "no slot past the last");
         assert_eq!(l.as_slice(), &[3, 7]);
     }
 

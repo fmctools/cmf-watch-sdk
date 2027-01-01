@@ -28,11 +28,12 @@ class Wire:
     app_widget: int
     page_view: int = 0xF8
     near_face_last: bool = False
+    slots: int = 24  # app slots with a page view (wp2-core cards.rs `slots`)
 
 
 WP2 = Wire(1, 0x40)
-WP3 = Wire(2, 0x18, 0x151, True)
-APP_SLOTS = 24
+WP3 = Wire(2, 0x18, 0x151, True, 128)
+APP_SLOTS = 128  # the most of any model (install.SLOTS_MAX); a Wire's own is `slots`
 WIRES = {1: WP2, 2: WP3}  # install.MODEL_WP2, MODEL_WP3
 APPS_WIDGET = WP2.app_widget
 
@@ -119,7 +120,7 @@ def with_apps(cards: Cards, wire: Wire = WP2) -> Cards:
 
 def page_slot(card: Card, wire: Wire = WP2) -> int | None:
     """The app slot whose page this card is."""
-    if isinstance(card, View) and wire.page_view <= card.view < wire.page_view + APP_SLOTS:
+    if isinstance(card, View) and wire.page_view <= card.view < wire.page_view + wire.slots:
         return card.view - wire.page_view
     return None
 
@@ -133,8 +134,8 @@ def pages(cards: Cards, wire: Wire = WP2) -> list[int]:
 def with_pages(cards: Cards, slots: list[int], wire: Wire = WP2) -> Cards:
     """The list with these app pages, nearest the face first, together next to the face; the other cards keep their
     order. Several pages run from stub 69 on a Watch 3 Pro (docs/app-guide.md, "Page")."""
-    if any(not 0 <= s < APP_SLOTS for s in slots) or len(set(slots)) != len(slots):
-        raise ValueError(f"app slots 0..{APP_SLOTS - 1}, each once")
+    if any(not 0 <= s < wire.slots for s in slots) or len(set(slots)) != len(slots):
+        raise ValueError(f"app slots 0..{wire.slots - 1}, each once")
     rest = tuple(c for c in cards.cards if page_slot(c, wire) is None)
     views = tuple(View(wire.page_view + s) for s in slots)
     new = Cards(cards.wrap, rest + views[::-1] if wire.near_face_last else views + rest)
@@ -176,17 +177,20 @@ async def put(s, cards: Cards, wire: Wire = WP2) -> None:
         raise ValueError(f"cards set refused: {reply.hex()}")
 
 
-# Stub 70 on a Watch 3 Pro keeps the app pages apart from the stock list (wp2-core pagelist.rs), one per app slot, so
-# they don't take any of its 8 cards. PAGES [0] gets them, [1, n, n slots] sets them, nearest the face first; both
+# Stub 70 on a Watch 3 Pro keeps the app pages apart from the stock list (wp2-core pagelist.rs), one per app slot and
+# PAGES_MAX at most, so they don't take any of its 8 cards. PAGES [0] gets them, [1, n, n slots] sets them, nearest the face first; both
 # answer [status, n, n slots]. An older stub answers BAD_REQUEST (`with_pages` then puts them in the stock list).
 PAGES = 0x90AB
 PAGES_GET, PAGES_SET = 0, 1
 PAGE_LIST_STUB = 70
+PAGES_MAX = 24  # wp2-core pagelist.rs MAX
 
 
 def encode_pages(slots: list[int]) -> bytes:
     if any(not 0 <= s < APP_SLOTS for s in slots) or len(set(slots)) != len(slots):
         raise ValueError(f"app slots 0..{APP_SLOTS - 1}, each once")
+    if len(slots) > PAGES_MAX:
+        raise ValueError(f"at most {PAGES_MAX} pages")
     return bytes([PAGES_SET, len(slots), *slots])
 
 

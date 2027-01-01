@@ -1298,11 +1298,11 @@ class FirmwareTest(unittest.TestCase):
         self.assertEqual(table[:24], tuple(0x10200000 + 0x40 * i for i in range(24)))
         self.assertEqual(table[24], 0x102BD280 + 0x40)
         self.assertEqual(len(out), lit - 0x10000000 + 25 * 4)
-        # the view table ends after the menu and the 24 page records, before the registry
+        # the view table ends after the menu and the 128 page records (stub 71), before the registry
         end = struct.unpack_from("<I", out, firmware.WP3_VIEW_END_LITERALS[0] - 0x10000000)[0]
         size = firmware.WP3_VIEW_RECORD.size
-        ids = [firmware.WP3_VIEW_RECORD.unpack_from(out, end - 0x10000000 - size * (25 - i))[3] for i in range(25)]
-        self.assertEqual(ids, [0x147, *range(0x151, 0x169)])
+        ids = [firmware.WP3_VIEW_RECORD.unpack_from(out, end - 0x10000000 - size * (129 - i))[3] for i in range(129)]
+        self.assertEqual(ids, [0x147, *range(0x151, 0x1D1)])
         self.assertLessEqual(end, lit)
         for bad in (wp3_stub_v4(wid=0x17), wp3_stub_v4(size_class=5), wp3_stub_v4(tap=0x1025A0C1)):
             with self.assertRaisesRegex(ValueError, "stub"):
@@ -1457,7 +1457,7 @@ class FirmwareTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stub"):
                 firmware.add_stub_wp3(bytearray(app), bad)
         with self.assertRaisesRegex(ValueError, "limit"):
-            firmware.add_stub_wp3(bytearray(app), wp3_stub_v2(size=firmware.WP3_STUB_MAX - 0x800))
+            firmware.add_stub_wp3(bytearray(app), wp3_stub_v2(size=firmware.WP3_STUB_MAX))
         stale = bytearray(app)
         struct.pack_into("<I", stale, firmware.WP3_APPLIST[1][0] - 0x10000000, 0)
         with self.assertRaisesRegex(ValueError, "unexpected bytes"):

@@ -183,7 +183,7 @@ mod view {
                     #[cfg(not(feature = "wp3"))]
                     crate::vibration::build(scr);
                 } else {
-                    m.entries = entries(launch);
+                    entries(launch, &mut m.entries);
                     menu::lv::build(scr, &m.entries, row_cb, long_cb, m.pick.then(double_slot), m.hidden);
                 }
                 m.page = crate::plat::view::page_slot(view_id);
@@ -267,25 +267,26 @@ mod view {
     }
 
     // the list's rows: the hidden apps, the stock app whose sheet opens over it (stub 43), else the installed apps
-    fn entries(launch: u8) -> [Option<menu::Entry>; menu::LIST] {
+    // in place in `rows` (m.entries): a copy of the table would not fit the UI stack
+    fn entries(launch: u8, rows: &mut [Option<menu::Entry>; menu::LIST]) {
         #[cfg(not(feature = "wp3"))]
         {
             use wp2_core::{hidden, layout::{LAUNCH_BACK, LAUNCH_HIDDEN, LAUNCH_SHEET, LAUNCH_STOCK}};
             if launch == LAUNCH_HIDDEN {
                 let hide = hidden::read();
-                let mut rows = menu::scan((hide >> hidden::slot(0)) as u32);
-                menu::lv::stock_apps(hide as u32, &mut rows);
-                return rows;
+                menu::scan(u128::from(hide >> hidden::slot(0)), rows);
+                menu::lv::stock_apps(hide as u32, rows);
+                return;
             }
             let row = (launch & !(LAUNCH_BACK | LAUNCH_SHEET)).wrapping_sub(LAUNCH_STOCK);
             if launch & LAUNCH_SHEET != 0 && row < hidden::ROWS && hidden::can_hide(row) {
-                let mut rows = [None; menu::LIST];
-                menu::lv::stock_apps(1 << row, &mut rows);
-                return rows;
+                rows.fill(None);
+                menu::lv::stock_apps(1 << row, rows);
+                return;
             }
         }
         let _ = launch;
-        menu::scan(u32::MAX)
+        menu::scan(u128::MAX, rows);
     }
 
     // Stub 69: tells the stub where a page app draws, so it can keep the frame when another page takes the loader, and
@@ -535,6 +536,8 @@ mod view {
         // the bytes are the stub's from 36 on
         let shortcut = crate::plat::stub_ram().version() >= 36 && core::mem::take(&mut crate::plat::stub_ram().shortcut) == 1;
         let want = raw & !(LAUNCH_BACK | LAUNCH_SHEET);
+        // stub 71: a Watch 3 Pro app past slot 30 is in Wp3Ram::launch_app
+        let want = if cfg!(feature = "wp3") { crate::plat::stub_ram().launch_want(want) } else { want };
         m.back = raw & LAUNCH_BACK != 0;
         if want == wp2_core::layout::LAUNCH_SHELL {
             // ponytail: a shell that fails to load leaves the menu
@@ -794,7 +797,7 @@ mod view {
 
     fn rebuild(m: &mut Menu, launch: u8) {
         menu::lv::delete();
-        m.entries = entries(launch);
+        entries(launch, &mut m.entries);
         menu::lv::build(m.scr, &m.entries, row_cb, long_cb, None, m.hidden);
     }
 
@@ -831,6 +834,9 @@ mod view {
         #[cfg(not(feature = "wp3"))]
         crate::crash::guard::tick();
         let m = st();
+        if !app::running() {
+            menu::lv::scroll();
+        }
         let root = crate::lv::root();
         let frame = if root.is_null() { ui::image() } else { root };
         let back = if !app::running() || m.back { swipe::Back::Pop } else { swipe::Back::Menu };

@@ -187,7 +187,8 @@ def cmd_nor(args):
         out.write(data)
 
 
-SLOT_RANGE = "slot must be 0..23 (8..15 from stub 8; 16..23 from stub 26 on a Watch 3 Pro, 29 on a Watch Pro 2)"
+SLOT_RANGE = ("slot must be 0..127 (8..15 from stub 8; 16..23 from stub 26 on a Watch 3 Pro, 29 on a Watch Pro 2; "
+              "24..127 from stub 71 on a Watch 3 Pro)")
 
 
 def slot_arg(text):

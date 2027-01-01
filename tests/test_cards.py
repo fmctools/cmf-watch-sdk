@@ -88,9 +88,15 @@ class CardsTest(unittest.TestCase):
         got = cards.with_pages(Cards(False, (View(0xB2),)), [3, 0], cards.WP2)
         self.assertEqual(got.cards, (View(0xFB), View(0xF8), View(0xB2)))
         self.assertEqual(cards.pages(got, cards.WP2), [3, 0])
-        for bad in ([1, 1], [24], [-1]):
+        # stub 71: slots 24..127 have pages on the Watch 3 Pro (0x169..0x1D0), the Watch Pro 2 stays at 24
+        self.assertEqual(cards.with_pages(stock, [127], cards.WP3).cards[-1], View(0x1D0))
+        self.assertEqual(cards.pages(Cards(False, (View(0x1D0),)), cards.WP3), [127])
+        self.assertEqual(cards.pages(Cards(False, (View(0x1D1),)), cards.WP3), [])
+        for bad in ([1, 1], [128], [-1]):
             with self.assertRaises(ValueError):
                 cards.with_pages(stock, bad, cards.WP3)
+        with self.assertRaises(ValueError):
+            cards.with_pages(stock, [24], cards.WP2)
         with self.assertRaises(ValueError):
             cards.with_pages(Cards(False, (View(1),) * 7), [0, 1], cards.WP3)
 
@@ -103,7 +109,8 @@ class CardsTest(unittest.TestCase):
         self.assertEqual(asyncio.run(cards.stub_pages(s)), [7, 3])
         self.assertEqual(s.calls, [(cards.PAGES, bytes([0]), cards.PAGES | 0xA000)])
         self.assertEqual(cards.encode_pages(list(range(24)))[:2], bytes([1, 24]))
-        for bad in ([1, 1], [24], [-1]):
+        self.assertEqual(cards.encode_pages([127, 24]), bytes([1, 2, 127, 24]))  # stub 71's slots
+        for bad in ([1, 1], [128], [-1], list(range(25))):
             with self.assertRaises(ValueError):
                 cards.encode_pages(bad)
         with self.assertRaises(ValueError):

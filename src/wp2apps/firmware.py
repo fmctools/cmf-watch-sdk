@@ -224,6 +224,11 @@ WP3_STUB_OFFSET = 0x2BD280
 # partition is 0x34B000 bytes as on the Watch Pro 2 (cmf.arnv.dev's NOR table: 0x24000..0x36F000, then a reserved
 # 0x64000), so 0x8DD80 bytes follow the stock app.bin; check_acth checks the whole image against NOR_APP_SIZE
 WP3_STUB_MAX = 0x20000
+# the stub and the copies add_stub_wp3 puts after it: the stock view table (0xE60 bytes), the stub's view and its 128
+# page views (20 bytes each, stub 71) and the widget registry. They are data the stock reads through its repointed
+# literals, so they may run past the stub's link region; the loader and the label follow, and check_acth bounds the
+# whole image by the partition
+WP3_STUB_AREA = WP3_STUB_MAX + 0x2000
 WP3_STUB_HEADER = struct.Struct("<4sI5I")
 # header version 2 (firmwares/fmc/wp3-stub): the guard's hooks, the app list's List and Grid update handlers, the view proc
 # and the view name of the stub's view WP3_VIEW_ID
@@ -305,7 +310,7 @@ WP3_WGT_REG, WP3_WGT_COUNT = 0x1021BEA0, 24
 WP3_WGT_ID = WP3_WGT_COUNT
 WP3_WGT_LITERAL, WP3_WGT_BOUND = 0x1009499C, 0x1009498C
 # model.rs page_view_base, app_slots (cards.rs WP3)
-WP3_PAGE_VIEWS = range(0x151, 0x151 + 24)
+WP3_PAGE_VIEWS = range(0x151, 0x151 + 128)
 # ResFbHeap size in three literal slots (model.rs heap_literals); the stub's StubRam takes its top 4 KiB
 WP3_HEAP_LITERALS = (0x1019C654, 0x1019C700, 0x1019C76C)
 WP3_HEAP_OLD = 0x636B00
@@ -1078,9 +1083,9 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         out += stock + struct.pack("<I", widget)
         put(out, WP3_WGT_LITERAL, struct.pack("<I", WP3_WGT_REG), struct.pack("<I", registry))
         put(out, WP3_WGT_BOUND, struct.pack("<H", 0x2800 | WP3_WGT_COUNT - 1), struct.pack("<H", 0x2800 | WP3_WGT_ID))
-    if len(out) - WP3_STUB_OFFSET > WP3_STUB_MAX:
+    if len(out) - WP3_STUB_OFFSET > WP3_STUB_AREA:
         raise ValueError(f"stub and view table take {len(out) - WP3_STUB_OFFSET:#x} bytes; "
-                         f"the limit is {WP3_STUB_MAX:#x}")
+                         f"the limit is {WP3_STUB_AREA:#x}")
     for lit in WP3_VIEW_START_LITERALS:
         put(out, lit, struct.pack("<I", WP3_VIEW_TABLE), struct.pack("<I", table))
     for lit in WP3_VIEW_END_LITERALS:

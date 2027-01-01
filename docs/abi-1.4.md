@@ -545,6 +545,32 @@ can't be read back. So the stub answers its own release:
 - **Order of updates.** The loader first (it runs on stub 25 with 16 slots), then the OTA (stub 26). Until the OTA the
   phone sees 16 slots. Downgrading the stub leaves `G.pkg`..`P.pkg` on NAND unseen: remove them first.
 
+## 128 app slots on the Watch 3 Pro (stub 71, loader 15, no ABI bump)
+
+- **Which stub takes which slots.** From stub 71 the Watch 3 Pro stub accepts app slots `0..127` (`Model::app_slots` =
+  `layout::SLOTS_MAX`); host rule (`install.slots`): stub `>= 71` on model 2 → 128, stub 26..70 → 24. The Watch Pro 2
+  stays at 24. `0xFD`, `0xFE`, `0xFF` keep their meaning.
+- **Files.** Slots `0..23` keep their one-character names; `24..127` are decimal: `24.pkg`, `99.dat`, `100.pkg`, `127_d_on`
+  (`layout::slot_name`). The longest path, `/NAND2:/wp2apps/127.pkg`, is 23 bytes and the NUL: it fits the 24-byte path buffers.
+- **Launch.** `StubRam.launch` holds slot + 1 only below `LAUNCH_STOCK` (`0x20`), i.e. for slots `0..30`. For slots
+  `31..127` the stub writes `LAUNCH_WIDE` (`0x3B`, with `LAUNCH_BACK` / `LAUNCH_SHEET` as before) and slot + 1 in
+  `Wp3Ram::launch_app` (`StubRam::launch_app`); the loader resolves it with `StubRam::launch_want`. An older loader
+  sees `0x3B` as no app and shows its menu.
+- **`PUSH` clocks.** Slots `24..127` keep their two timestamps in a RES block the stub takes at the first `PUSH` of such
+  a slot (`Wp3Ram::push_top`, `layout::PUSH_TOP_BYTES`); `StubRam` is full and does not change. No slot count is bound
+  by the `0x200` bytes after `StubRam` any more.
+- **Pages.** View `0x151 + slot`, now `0x151..0x1D0` (`wp2apps firmware` adds 129 entries: the menu and 128 pages; the stock views end at `0x117`, msgbox and wake ids at `0x146`). The page
+  list file still holds 24 pages; any slot may be one of them.
+- **Masks.** The loader's slot masks (listed, present, the named-file sweep) are `u128`, which is what bounds the count at 128. The hidden-apps mask stays the
+  Watch Pro 2's 24 slots; the Watch 3 Pro hides no apps.
+- **App order.** The Watch 3 Pro loader's table has 128 fields and `ORDEREND`; the stub still reads a 24-field table
+  (`docs/app-order.md`). The stub keeps its installed-apps table and the order in RES blocks, not on the UI stack.
+- **Memory.** The stock list and the loader's Apps menu each keep a few row objects (8 and 7) and move them as the
+  list scrolls, with icons read for the rows in view only: a row object per app filled the LVGL heap at 128. The budget
+  and the emulator proof are in docs/recon.md, "Watch 3 Pro (1.0.1.77): 128 app slots".
+- **Order of updates.** Loader 15 first (on stub 70 it lists 24 and reads the old launch codes), then the OTA (stub 71).
+  Downgrading the stub leaves `24.pkg`..`127.pkg` unseen: remove them first.
+
 ## 24 app slots on the Watch Pro 2 (stub 29, no ABI bump)
 
 - **Which stub takes which slots.** Each model has its first 24-slot stub (`Model::slots_stub`): 26 on the Watch 3

@@ -320,7 +320,17 @@ fn push(ram: &mut StubRam, slot: u8, kind: u8, data: &[u8], out: &mut [u8; MAX_R
     }
     let tick: extern "C" fn() -> u64 = unsafe { transmute(M.sys_clock_tick_get as usize) };
     let now = tick() as u32;
-    let at = &mut ram.push_at(slot)[usize::from(kind)];
+    if ram.push_at(slot).is_none() {
+        // slots 24..: their clocks live in a RES block, taken at the first PUSH of one and kept for the boot
+        let block = crate::alloc(wp2_core::layout::PUSH_TOP_BYTES);
+        if block.is_null() {
+            return status(out, Status::Busy);
+        }
+        unsafe { core::ptr::write_bytes(block, 0, wp2_core::layout::PUSH_TOP_BYTES as usize) };
+        ram.set_push_top(block as u32);
+    }
+    let Some(clocks) = ram.push_at(slot) else { return status(out, Status::BadRequest) };
+    let at = &mut clocks[usize::from(kind)];
     let wait = push_wait(*at, now);
     if wait > 0 {
         out[0] = Status::Later as u8;

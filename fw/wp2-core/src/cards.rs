@@ -58,7 +58,8 @@ pub const WP3: Fmt = Fmt {
     param_u16: true,
     app_widget: 0x18,
     page_view: 0x151,
-    slots: 24,
+    // stub 71: layout::SLOTS_MAX, views 0x151 + slot (stub 26..70: 24, 0x151..0x168)
+    slots: crate::layout::SLOTS_MAX,
     mapped: true,
     near_face_last: true,
 };
@@ -484,7 +485,10 @@ mod tests {
         assert_eq!(page_slot(&WP3, 0x147), None, "the menu view is no page");
         assert_eq!(page_slot(&WP3, 0x151), Some(0));
         assert_eq!(page_slot(&WP3, 0x168), Some(23));
-        assert_eq!(page_slot(&WP3, 0x169), None);
+        assert_eq!(page_slot(&WP3, 0x169), Some(24), "stub 71");
+        let last = 0x151 + u32::from(crate::layout::SLOTS_MAX) - 1;
+        assert_eq!(page_slot(&WP3, last), Some(crate::layout::SLOTS_MAX - 1));
+        assert_eq!(page_slot(&WP3, last + 1), None);
     }
 
     #[test]

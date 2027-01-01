@@ -398,7 +398,11 @@ extern "C" fn delete(ctx: *mut Ctx) -> i32 {
 // r0 = the container (the stock click handler tail-calls an action of 0x118 and up with the current target): the
 // loader takes `launch` at LAYOUT and starts that slot instead of showing its menu
 extern "C" fn tap(obj: Obj) {
-    crate::ble::ram().launch = param(obj) as u8;
+    let ram = crate::ble::ram();
+    match param(obj) {
+        0 => ram.launch = 0,
+        p => ram.launch_app((p - 1) as u8, 0),
+    }
     stock!(M.view_open, fn(u32, u32) -> i32)(M.menu_view, 0);
 }
 

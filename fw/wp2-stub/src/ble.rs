@@ -420,7 +420,8 @@ fn push(ram: &mut StubRam, slot: u8, kind: u8, data: &[u8], out: &mut [u8; MAX_R
     }
     let tick: extern "C" fn() -> u64 = unsafe { transmute(SYS_CLOCK_TICK_GET as usize) };
     let now = tick() as u32;
-    let at = &mut ram.push_at(slot)[usize::from(kind)];
+    let Some(clocks) = ram.push_at(slot) else { return status(out, Status::BadRequest) };
+    let at = &mut clocks[usize::from(kind)];
     let wait = push_wait(*at, now);
     if wait > 0 {
         out[0] = Status::Later as u8;
