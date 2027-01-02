@@ -1,5 +1,5 @@
 """Notification icon pack (docs/notifications.md, wp2_core::notice): one 48x48 icon and a display name per app id,
-installed over BLE into the stub's icon slot (stub 63, Watch 3 Pro). The phone companion apps build the same pack
+installed over BLE into the stub's icon slot (stub 67, Watch 3 Pro). The phone companion apps build the same pack
 from the watch's seen list; this module is the developer and emulator path.
 
     header  "WPIC", u16 version 1, u16 count, u16 side 48, u16 format 1 (RGB565 opaque), 4 zero bytes
@@ -17,9 +17,9 @@ SIDE = 48
 ICON = SIDE * SIDE * 2
 MAX_ICONS = 128  # wp2_core::notice::MAX_ICONS
 NAME_MAX = 31
-ICON_SLOT = 0xF9
+ICON_SLOT = 0xF8
 SEEN = 0x90AA
-STUB_ICONS = 63
+STUB_ICONS = 67
 SAMPLES = 4
 
 

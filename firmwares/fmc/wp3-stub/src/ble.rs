@@ -259,7 +259,7 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
             7
         }
         Ok(Request::Begin { slot, size, crc }) => status(out, begin(ram, slot, size, crc)),
-        // stub 63: no pack is no icon pack, so removing a missing one is fine (notice.rs)
+        // stub 67: no pack is no icon pack, so removing a missing one is fine (notice.rs)
         Ok(Request::Delete(ICON_SLOT)) => {
             fs::unlink(&slot_path(ICON_SLOT, false));
             status(out, Status::Ok)
@@ -292,7 +292,7 @@ fn handle(ram: &mut StubRam, c2: u16, payload: &[u8], out: &mut [u8; MAX_REPLY])
         }
         Ok(Request::Push { slot, kind, data }) => push(ram, slot, kind, data, out),
         // no /NAND2: for apps on this model
-        Ok(Request::Volume) => status(out, Status::BadRequest),
+        Ok(Request::Volume | Request::Ppg(_)) => status(out, Status::BadRequest),
     }
 }
 
@@ -456,7 +456,7 @@ fn end(ram: &mut StubRam) -> Status {
     s
 }
 
-// Stub 63: the icon pack the popup will trust (notice.rs): the CRC of the whole file, then its header and index.
+// Stub 67: the icon pack the popup will trust (notice.rs): the CRC of the whole file, then its header and index.
 fn verify_icons(ram: &mut StubRam, tmp: &[u8]) -> Status {
     if fs::open(&mut ram.file, tmp, fs::READ) < 0 {
         return Status::Io;

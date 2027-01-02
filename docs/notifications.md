@@ -1,6 +1,6 @@
 # iPhone notifications on the Watch 3 Pro
 
-Stub 63 (Watch 3 Pro, header v7) makes the stock notification popup look closer to the iPhone's own, with no phone
+Stub 67 (Watch 3 Pro, header v7) makes the stock notification popup look closer to the iPhone's own, with no phone
 app needed for the notifications themselves. The watch still talks to iOS over ANCS as stock; the stub asks for more
 of each notification and lays the popup out again:
 
@@ -55,8 +55,8 @@ Format (`wp2_core::notice`, `src/wp2apps/icons.py`, the companion's `Notificatio
 | Index | count entries of 40 B, sorted by hash: u32 FNV-1a 32 of the app id, u32 offset, u8 name length, 31 B UTF-8 name |
 | Pixels | 48 x 48 RGB565 little-endian per icon |
 
-The pack goes over the install channel (BEGIN, DATA `0x90A9`, END) into slot `0xF9` (`/NAND:/wp2apps/T.pkg`). END
-checks the CRC, the header and every index entry, and the pack is used from the next notification on; DELETE `0xF9`
+The pack goes over the install channel (BEGIN, DATA `0x90A9`, END) into slot `0xF8` (`/NAND:/wp2apps/T.pkg`). END
+checks the CRC, the header and every index entry, and the pack is used from the next notification on; DELETE `0xF8`
 removes it.
 
 SEEN `0x90AA`, request `[index]`, reply `[status, count, length, id]`: the index-th app id of up to 128, in the order the watch first saw them,

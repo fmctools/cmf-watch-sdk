@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use wp2_stub::{applist, card, fx, settings, swipe, view, StubHeader};
+use wp2_stub::{applist, card, fx, ppg, settings, swipe, view, StubHeader};
 
 // Stock apps that stay, by their index in the stock table (docs/firmwares.md, "Stock app list"):
 // 2 Heart Rate, 3 Blood Oxygen, 4 Active Score, 5 Activity, 6 Sleep, 7 Stress, 12 Music, 17 Stopwatch, 18 Timers,
@@ -29,6 +29,8 @@ static HEADER: StubHeader = StubHeader {
     heap: Some(fx::wp2_heap),
     // page dots while the face's pages move (docs/recon.md "Page dots")
     post: Some(fx::wp2_post),
+    // Settings > Continuous tracking (docs/recon-health.md "Beat intervals")
+    ppg: Some(ppg::wp2_ppg),
     ..wp2_stub::HEADER
 };
 

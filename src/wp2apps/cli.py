@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -14,14 +15,26 @@ import zlib
 
 from bleak.exc import BleakError
 
-from . import blegatt, build, channel, firmware, h4, icon, icons, install, link, package, paths
+from . import blegatt, build, channel, firmware, h4, icon, icons, install, link, package, paths, rri
+
+
+def write_packages(outputs):
+    with ExitStack() as rollback:
+        for path, data in outputs:
+            with path.open("xb") as out:
+                rollback.callback(path.unlink, missing_ok=True)
+                out.write(data)
+        rollback.pop_all()
 
 
 def cmd_pack(args):
+    if bool(args.settings) != bool(args.bundle_output):
+        raise ValueError("use --settings and --bundle-output together")
+    if args.settings and args.kind != "app":
+        raise ValueError("only a native app can bundle settings")
     image = args.image.read_bytes()
     if args.kind == "wasm":
-        with args.output.open("xb") as out:
-            out.write(package.pack_wasm(image, version=args.version))
+        write_packages([(args.output, package.pack_wasm(image, version=args.version))])
         return
     if not args.name or not args.elf:
         raise ValueError("an app or a loader needs --name and --elf")
@@ -34,8 +47,14 @@ def cmd_pack(args):
     data = package.pack(image, name=args.name, version=args.version, kind=kind, entry=entry,
                         relocs=package.relocations(elf), abi_minor=package.abi_minor(image, elf), widget_icons=icons,
                         model=args.model)
-    with args.output.open("xb") as out:
-        out.write(data)
+    outputs = [(args.output, data)]
+    if args.settings:
+        if args.bundle_output.resolve() == args.output.resolve():
+            raise ValueError("--bundle-output must differ from --output")
+        with args.settings.open("rb") as page:
+            bundle = package.settings_bundle(data, page.read(package.SETTINGS_MAX + 1))
+        outputs.append((args.bundle_output, bundle))
+    write_packages(outputs)
 
 
 def cmd_info(args):
@@ -226,6 +245,7 @@ async def with_watch(args, action, resume: bool = False):
 
 def cmd_install(args):
     data = args.package.read_bytes()
+    package.parse(data)  # Reject bundles and damaged packages before the BLE handshake.
     slot = asyncio.run(with_watch(args, lambda s: install.install(s, data, args.slot)))
     print(json.dumps({"installed": slot_name(slot)}))
 
@@ -323,6 +343,33 @@ def cmd_icons(args):
             return {"removed": "icons"}
         return {"seen": await icons.seen(s)}
     print(json.dumps(asyncio.run(with_watch(args, run))))
+
+
+def cmd_ppg(args):
+    if args.action == "report":
+        print(json.dumps(rri.report(args.file.read_bytes()), indent=2))
+        return
+    if not (args.address or args.hci_port):
+        raise ValueError("needs --address or --hci-port")
+    if args.action == "pull":
+        if not args.file:
+            raise ValueError("pull needs a FILE")
+        async def pull(s):
+            return await install.ppg(s, install.PPG_CUT), await install.ppg_file(s)
+        with args.file.open("xb") as out:
+            status, data = asyncio.run(with_watch(args, pull))
+            out.write(data)
+        print(json.dumps({"bytes": len(data), "clock_error": status["clock_error"]}))
+        return
+    if args.action == "day":
+        async def day(s):
+            status = await install.ppg(s, install.PPG_STATUS)
+            return install.day(await install.ppg_read(s, install.PPG_DAY), status["clock_error"])
+        print(json.dumps(asyncio.run(with_watch(args, day))))
+        return
+    op = {"status": install.PPG_STATUS, "hold": install.PPG_HOLD, "release": install.PPG_RELEASE,
+          "clear": install.PPG_CLEAR}[args.action]
+    print(json.dumps(asyncio.run(with_watch(args, lambda s: install.ppg(s, op)))))
 
 
 def cmd_list(args):
@@ -466,6 +513,9 @@ def parser():
                       help="the watch a loader is built for (header byte 0x38); apps run on every model")
     pack.add_argument("--widget-icons", type=Path, metavar="DIR",
                       help="40x40 RGBA PNGs, file name order = icon index (docs/app-icons.md)")
+    pack.add_argument("--settings", type=Path, metavar="HTML", help="UTF-8 settings page for --bundle-output")
+    pack.add_argument("--bundle-output", type=Path, metavar="FILE",
+                      help="Also write a companion sideload bundle with --settings (native apps only)")
     pack.set_defaults(handler=cmd_pack)
     info = commands.add_parser("info", help="Validate a package and print its header")
     info.add_argument("package", type=Path)
@@ -604,12 +654,22 @@ def parser():
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
     where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
     sub.set_defaults(handler=cmd_widget)
+    ppg = commands.add_parser("ppg", help="Sensor recorder: raw heart rate sensor and accelerometer samples "
+                              "(docs/recon-health.md); the file is personal data")
+    ppg.add_argument("action", choices=("status", "pull", "clear", "report", "hold", "release", "day"),
+                     help="clear deletes what pull got; hold keeps the sensor on until release; day: the "
+                     "watch's own sleep and stress of today")
+    ppg.add_argument("file", type=Path, nargs="?", help="pull writes it, report reads it")
+    where = ppg.add_mutually_exclusive_group()
+    where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
+    where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
+    ppg.set_defaults(handler=cmd_ppg)
     vol = commands.add_parser("volume", help="State of /NAND2:, the apps' volume in res_e (Ember, Cinder)")
     where = vol.add_mutually_exclusive_group(required=True)
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
     where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
     vol.set_defaults(handler=cmd_volume)
-    icons_cmd = commands.add_parser("icons", help="Notification icon pack (stub 63, Watch 3 Pro, docs/notifications.md)")
+    icons_cmd = commands.add_parser("icons", help="Notification icon pack (stub 67, Watch 3 Pro, docs/notifications.md)")
     actions = icons_cmd.add_subparsers(dest="action", required=True)
     sub = actions.add_parser("pack", help="Build a pack from <app id>.png files (names from names.txt)")
     sub.add_argument("folder", type=Path)
