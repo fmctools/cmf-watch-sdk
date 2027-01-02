@@ -130,3 +130,7 @@ pub fn stop() {
     GYRO.store(false, Ordering::Release);
     tick(false, false);
 }
+
+pub fn active() -> bool {
+    ON.load(Ordering::Acquire)
+}

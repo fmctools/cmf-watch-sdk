@@ -82,6 +82,8 @@ fn show(note: &[u8]) {
 }
 
 fn ring_over() {
+    #[cfg(not(feature = "wp3"))]
+    {
     use wp2_core::stock::{MOTOR_OURS, MOTOR_PATTERNS, MOTOR_STOP, PROP_MOTOR};
     let at = OVER.load(Ordering::Relaxed);
     if at == 0 {
@@ -114,14 +116,18 @@ fn ring_over() {
             }
         }
     }
+    }
 }
 
 /// The popup of `slot` is up. The stub's light is on for 5 s, and its timer looks at all times when that ends.
 fn over(slot: u8) {
     let i = usize::from(slot);
+    #[cfg(not(feature = "wp3"))]
     if RANG[i].fetch_add(1, Ordering::Relaxed) + 1 < ROUNDS {
         stub_ram().alarms[i] = (stock!(CLOCK_MS, fn() -> u64)() as u32).wrapping_add(AGAIN_MS) | 1;
     }
+    #[cfg(feature = "wp3")]
+    let _ = i;
     RINGING.store(false, Ordering::Relaxed);
     OVER.store(app::millis() | 1, Ordering::Relaxed);
 }
@@ -145,7 +151,7 @@ pub fn tick(name: impl Fn(u8) -> Option<([u8; 24], u8)>) -> Option<u8> {
     if app::running() && due & (1 << slot) != 0 {
         // a paused app's queue is cleared: it gets the event when it is back
         let told = (ram.alarm_told.load(Ordering::Acquire) >> slot & 1) as i16;
-        if !app::event_paused() && app::QUEUE.push(Event { kind: ALARM, x: told, ..Event::default() }) {
+        if !app::event_paused() && app::push_event(Event { kind: ALARM, x: told, ..Event::default() }) {
             ram.alarm_due.fetch_and(!(1 << slot), Ordering::AcqRel);
             STARTED.fetch_and(!(1 << slot), Ordering::Relaxed);
         }

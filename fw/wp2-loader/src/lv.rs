@@ -186,13 +186,8 @@ pub extern "C" fn submit(buf: *const u8, len: usize) -> i32 {
         crate::app::MOVES.store(on, Ordering::Release);
         return 0;
     }
-    #[cfg(not(feature = "wp3"))]
     if let Some(r) = crate::alarm::request(sl) {
         return r;
-    }
-    #[cfg(feature = "wp3")]
-    if matches!(sl.first(), Some(0x23 | 0x24)) {
-        return -95;
     }
     // SENSOR (heart rate, GPS, motion) needs no LVGL: a canvas app sends it too, and it must not make the root
     if let Some((sensor, on)) = lvcmd::sensor(sl) {
@@ -752,7 +747,7 @@ extern "C" fn on_event(e: *mut c_void) {
     if code == ui::KNOB {
         let step = ui::knob_step(e).signum() as i16;
         if step != 0 {
-            app::QUEUE.push(Event { kind: CROWN, delta: step, ..Event::default() });
+            app::push_event(Event { kind: CROWN, delta: step, ..Event::default() });
         }
         return;
     }
@@ -761,7 +756,7 @@ extern "C" fn on_event(e: *mut c_void) {
     }
     let mut ev = Event { kind: LV, x: h as i16, y: code as i16, ..Event::default() };
     if code != VALUE_CHANGED {
-        app::QUEUE.push(ev);
+        app::push_event(ev);
         return;
     }
     let obj = st().objs[h as usize];
@@ -773,6 +768,7 @@ extern "C" fn on_event(e: *mut c_void) {
     };
     ev.delta = v.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
     app::QUEUE.coalesce(ev);
+    app::wake();
 }
 
 fn child(o: Obj, i: u32) -> Obj {

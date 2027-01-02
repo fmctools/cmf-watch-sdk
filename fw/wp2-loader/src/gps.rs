@@ -117,3 +117,7 @@ pub fn stop() {
     WANT.store(false, Ordering::Release);
     tick(false, false);
 }
+
+pub fn active() -> bool {
+    ON.load(Ordering::Acquire)
+}

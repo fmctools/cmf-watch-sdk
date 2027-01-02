@@ -154,6 +154,13 @@ pub fn screen() -> Obj {
     ui().scr
 }
 
+pub fn set_timer_period(ms: u32) {
+    let t = ui().timer as *mut u32;
+    if !t.is_null() {
+        unsafe { t.write_volatile(ms) };
+    }
+}
+
 // touch and crown of the image, also on the LVGL root; set by layout() before any app runs
 pub fn input() -> Cb {
     ui().input.unwrap()
