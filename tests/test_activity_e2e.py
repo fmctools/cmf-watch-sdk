@@ -86,12 +86,13 @@ class ActivityTest(unittest.TestCase):
             self.healthy(emu)
 
     def settings(self, emu, y, name):
-        """A tap on a row of Settings > "Activity", the row above the last one there. -> what the file says"""
+        """A tap on a row of Settings > "Activity", three rows above the last one there. -> what the file says"""
         emu.call(harness.OPEN_VIEW, 0x44, 0)
         emu.sleep(2)
         for _ in range(12):
             harness.swipe(emu, 233, 400, 233, 120, pause=0.3)
-        emu.sleep(1.5)
+        emu.sleep(1)
+        harness.swipe(emu, 233, 120, 233, 376, steps=8, pause=2)
         self.shot(emu, f"{name}-list")
         emu.send(f"t 1 233 {ROW_Y}", f"t 0 233 {ROW_Y}", pause=2)
         self.assertEqual(harness.focused(emu), MENU)

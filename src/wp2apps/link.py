@@ -148,6 +148,11 @@ class Session:
             raise ValueError("only system commands are supported")
         key = key or self.key
         await self.gatt.write(CMD_W, frame(SYSTEM, c2, payload, key), response=False)
+        return await self.reply(expect, timeout, key)
+
+    async def reply(self, expect: int, timeout: float = 6.0, key: bytes | None = None) -> bytes:
+        """The next one: a request may have several (install.ppg_read)."""
+        key = key or self.key
         # on a shared link (iOS) the notifications carry other hosts' frames too: skip what this key cannot open
         q = self.pings if expect == PING_REPLY else self.frames
         async with asyncio.timeout(timeout):
