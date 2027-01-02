@@ -1421,6 +1421,32 @@ class FirmwareTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             firmware.stage_nor(b"\0" * 0x400000, b"\1" * 0x34B001)
 
+    @skipUnless(STOCK_WP3 is not None, "needs JX402_w3pro_V1.0.1.77.bin")
+    def test_wp3_v5_twemoji_sites(self):
+        wp3 = STOCK_WP3
+        self.assertEqual(wp3[firmware.WP3_EMOJI_OPEN_CALL - 0x10000000:firmware.WP3_EMOJI_OPEN_CALL - 0x10000000 + 4],
+                         firmware.thumb_bl(firmware.WP3_EMOJI_OPEN_CALL, firmware.WP3_STOCK_FS_OPEN))
+        for at, old in (firmware.WP3_FONT_OPEN_TAIL, firmware.WP3_SET_EMOJI_GUARD,
+                        firmware.WP3_LV_LABEL_SET_TEXT, firmware.WP3_LV_DRAW_LABEL):
+            self.assertEqual(wp3[at - 0x10000000:at - 0x10000000 + len(old)], old, hex(at))
+        v5 = bytearray(firmware.WP3_STUB_HEADER_V5.size + 0x120)
+        base = firmware.APP_VBASE + firmware.WP3_STUB_OFFSET
+        struct.pack_into("<4sI18I", v5, 0, b"WP3S", 5,
+                         base + 0x91, base + 0x95, base + 0x99, base + 0x9D, base + 0xA1,
+                         base + 0xA5, base + 0xA9, base + 0xAD, base + 0xB0,
+                         base + 0xB5, base + 0xB9, base + 0xC0,
+                         base + 0xE5, 0, base + 0xE9, base + 0xED, base + 0xF1, base + 0xF5)
+        struct.pack_into("<BBHII5I", v5, 0xC0, firmware.WP3_WGT_ID, 0, 0, 0,
+                         base + 0x101, base + 0x105, base + 0x109, base + 0x10D, base + 0x111, base + 0x115)
+        out = bytearray(wp3)
+        firmware.add_stub_wp3(out, bytes(v5), emoji_hook=True)
+        self.assertEqual(out[firmware.WP3_EMOJI_OPEN_CALL - 0x10000000:firmware.WP3_EMOJI_OPEN_CALL - 0x10000000 + 4],
+                         firmware.thumb_bl(firmware.WP3_EMOJI_OPEN_CALL, base + 0xE4))
+        for (at, _), hook in zip((firmware.WP3_FONT_OPEN_TAIL, firmware.WP3_SET_EMOJI_GUARD,
+                                  firmware.WP3_LV_LABEL_SET_TEXT, firmware.WP3_LV_DRAW_LABEL),
+                                 (base + 0xE8, base + 0xEC, base + 0xF0, base + 0xF4)):
+            self.assertEqual(out[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_b_w(at, hook), hex(at))
+
 
 if __name__ == "__main__":
     unittest.main()

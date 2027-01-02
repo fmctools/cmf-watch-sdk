@@ -233,6 +233,9 @@ WP3_STUB_HEADER_V3 = struct.Struct("<4sI11I")
 # version 4 adds the app widget's wgt_reg entry (firmwares/fmc/wp3-stub card.rs): a copy of the stock registry with it
 # as WP3_WGT_ID, and the app page views WP3_PAGE_VIEWS with the view proc
 WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
+# version 5 adds built-in Twemoji ROM (emoji_open, emoji_rom) and global LVGL emoji hooks (font_open_tail,
+# set_emoji_guard, lv_label_set_text, lv_draw_label)
+WP3_STUB_HEADER_V5 = struct.Struct("<4sI18I")
 # version 0x10 is Ember's (firmwares/ember/wp3-stub main.rs): version 4, then its own nine: view 1's proc, the
 # composer's post, the gesture table's scroll callback, CardList's read of the cards, the proc of a deleted view, the
 # text fonts' open, the picture of a slot's frame, the scroll bar's table (4) and the accent's (4 and the face colors)
@@ -241,8 +244,18 @@ WP3_STUB_HEADER_EMBER = struct.Struct("<4sI21I")
 WP3_STUB_HEADER_EMBER_11 = struct.Struct("<4sI22I")
 # version 0x12 adds the step to another color in the face editor
 WP3_STUB_HEADER_EMBER_12 = struct.Struct("<4sI23I")
+# version 0x13 is Ember on top of version 5's Header layout
+WP3_STUB_HEADER_EMBER_13 = struct.Struct("<4sI29I")
 WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
-               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12}
+               5: WP3_STUB_HEADER_V5,
+               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12,
+               0x13: WP3_STUB_HEADER_EMBER_13}
+# Built-in Twemoji + global LVGL emoji fallback hooks (firmwares/fmc/wp3-stub/src/emoji.rs)
+WP3_EMOJI_OPEN_CALL, WP3_STOCK_FS_OPEN = 0x10196480, 0x10115F18
+WP3_FONT_OPEN_TAIL = (0x101997B6, bytes.fromhex("6ff30103"))
+WP3_SET_EMOJI_GUARD = (0x1019953C, bytes.fromhex("2046fcf771ff"))
+WP3_LV_LABEL_SET_TEXT = (0x1014C3D0, bytes.fromhex("f0b50446"))
+WP3_LV_DRAW_LABEL = (0x1013C468, bytes.fromhex("2de9f04f"))
 WP3_FACE_COLOR = (0x101CF1E0, 0x101CF0EC)  # as FACE_COLOR_CALL
 # Ember's sites (docs/recon.md "Watch 3 Pro: Ember"), as CTRL_*, POST_CALL, SCROLL_BAR and ACCENT_* on the Watch Pro 2
 WP3_CTRL_VIEW, WP3_CTRL_PRESENTER = 1, 0x1005A471
@@ -933,18 +946,21 @@ def _check_proc_types(app: bytearray, stub: bytes, table: int) -> None:
 
 def patch_wp3(app: bytes, stub: bytes, *, label: str | None = None, drop_views: tuple[str, ...] = (),
               keep_widgets: tuple[int, ...] | None = None, res_e_version: int | None = None,
-              loader: bytes | None = None) -> bytes:
+              loader: bytes | None = None, emoji: bytes | None = None) -> bytes:
     """Watch 3 Pro: appends firmwares/fmc/wp3-stub and points the GUARD_WP3 calls at it; a version 2 stub also gets the
     WP3_APPLIST slots and a view-table record for WP3_VIEW_ID (add_stub_wp3). label: add_label after the stub.
-    drop_views, keep_widgets, res_e_version: as in `patch`, with Ember's stub; loader: as in `patch`."""
+    drop_views, keep_widgets, res_e_version: as in `patch`, with Ember's stub; loader: as in `patch`;
+    emoji: built-in WP3E Twemoji ROM."""
     if not hashlib.sha256(app).hexdigest().startswith(WP3_STOCK_SHA256_PREFIX):
         raise ValueError("not the stock jx402_08 1.0.1.77 app.bin (sha256 mismatch)")
     out = bytearray(app)
-    add_stub_wp3(out, stub, drop_views, keep_widgets)
+    add_stub_wp3(out, stub, drop_views, keep_widgets, emoji_hook=emoji is not None)
     if res_e_version:
         set_res_e_version(out, res_e_version)
     if label:
         add_label(out, app, label)
+    if emoji is not None:
+        add_emoji_wp3(out, emoji, reserve_tail=(len(loader) + 16 if loader is not None else 0))
     if loader is not None:
         add_loader(out, loader, "wp3")
     fix_acth(out)
@@ -953,10 +969,11 @@ def patch_wp3(app: bytes, stub: bytes, *, label: str | None = None, drop_views: 
 
 
 def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
-                 keep_widgets: tuple[int, ...] | None = None) -> None:
+                 keep_widgets: tuple[int, ...] | None = None, *, emoji_hook: bool = False) -> None:
     """Version 1: the guard only. Version 2: also the app-list update slots and the stub's view, whose record goes
     into a copy of the view table after the stub (the stock literals are repointed at the copy, as on WP2).
-    Version 3: also the boot hook with the ResFbHeap shrunk by StubRam, and the BLE default-branch hook."""
+    Version 3: also the boot hook with the ResFbHeap shrunk by StubRam, and the BLE default-branch hook.
+    Version 5: built-in Twemoji ROM and global LVGL emoji hooks."""
     if len(stub) < WP3_STUB_HEADER.size:
         raise ValueError("bad stub header")
     magic, version = struct.unpack_from("<4sI", stub)
@@ -964,6 +981,8 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
     widget, ember = None, ()
+    emoji_open = emoji_rom = 0
+    global_emoji_hooks: tuple[int, ...] = ()
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -971,9 +990,17 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         code += hooks
         if version >= 4:
             widget = fields[11]
+        if version == 5 or version >= 0x13:
+            emoji_open, emoji_rom = fields[12], fields[13]
+            global_emoji_hooks = fields[14:18]
+            if emoji_rom:
+                raise ValueError("bad stub header: emoji_rom is set by add_emoji_wp3")
+            code += tuple(p for p in (emoji_open, *global_emoji_hooks) if p)
+    if emoji_hook and (not emoji_open or len(global_emoji_hooks) != 4 or not all(global_emoji_hooks)):
+        raise ValueError("built-in WP3 emoji need stub header version 5 with emoji_open and all 4 global emoji hooks")
     base = APP_VBASE + WP3_STUB_OFFSET
     if version >= 0x10:
-        ember = fields[12:]
+        ember = fields[18:] if version >= 0x13 else fields[12:]
         for at, size in zip(ember[7:], (16, 20)):
             if at % 4 or not base <= at <= base + len(stub) - size:
                 raise ValueError("bad stub header")
@@ -1037,6 +1064,18 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
             put(out, lit, struct.pack("<I", WP3_HEAP_OLD), struct.pack("<I", WP3_HEAP_NEW))
         put(out, WP3_BOOT_CALL, thumb_bl(WP3_BOOT_CALL, WP3_STOCK_HEAP_INIT), thumb_bl(WP3_BOOT_CALL, boot & ~1))
         put(out, WP3_BLE_CALL, thumb_bl(WP3_BLE_CALL, WP3_STOCK_BLE_READ), thumb_bl(WP3_BLE_CALL, ble & ~1))
+    if emoji_hook:
+        font_open_tail, set_emoji_guard, lv_label_set_text, lv_draw_label = global_emoji_hooks
+        put(out, WP3_EMOJI_OPEN_CALL, thumb_bl(WP3_EMOJI_OPEN_CALL, WP3_STOCK_FS_OPEN),
+            thumb_bl(WP3_EMOJI_OPEN_CALL, emoji_open & ~1))
+        put(out, WP3_FONT_OPEN_TAIL[0], WP3_FONT_OPEN_TAIL[1],
+            thumb_b_w(WP3_FONT_OPEN_TAIL[0], font_open_tail & ~1))
+        put(out, WP3_SET_EMOJI_GUARD[0], WP3_SET_EMOJI_GUARD[1],
+            thumb_b_w(WP3_SET_EMOJI_GUARD[0], set_emoji_guard & ~1) + bytes.fromhex("00bf"))
+        put(out, WP3_LV_LABEL_SET_TEXT[0], WP3_LV_LABEL_SET_TEXT[1],
+            thumb_b_w(WP3_LV_LABEL_SET_TEXT[0], lv_label_set_text & ~1))
+        put(out, WP3_LV_DRAW_LABEL[0], WP3_LV_DRAW_LABEL[1],
+            thumb_b_w(WP3_LV_DRAW_LABEL[0], lv_draw_label & ~1))
     if ember:
         shade, post, scroll, cards_read, gone, font_open, slot_frame = ember[:7]
         dropped = set()
@@ -1066,6 +1105,19 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
             for at, stock in sites:
                 put(out, at, jump(at, stock), jump(at, hook & ~1))
         put_rings(out, WP3_RING_WORDS)
+
+
+def add_emoji_wp3(out: bytearray, font: bytes, *, reserve_tail: int = 0) -> None:
+    """Appends a WP3 font as a WP3E adaptive palette+RLE ROM and points HEADER.emoji_rom at it."""
+    from . import emoji  # the parameter of patch_wp3() has the name
+    if struct.unpack_from("<I", out, WP3_STUB_OFFSET + 4)[0] not in (5, 0x13):
+        raise ValueError("built-in WP3 emoji need stub header version 5")
+    out += bytes(-len(out) % 4)
+    remaining = NOR_APP_SIZE - len(out) - reserve_tail - 4
+    rom = emoji.rom_pal(font, max_count=emoji.WP3_MAX_COUNT, max_bytes=remaining)
+    struct.pack_into("<I", out, WP3_STUB_OFFSET + WP3_STUB_HEADER_V4.size + 4, APP_VBASE + len(out))
+    out += rom
+    out += bytes(-len(out) % 4)
 
 
 def add_emoji(out: bytearray, font: bytes) -> None:

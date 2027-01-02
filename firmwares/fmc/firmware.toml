@@ -13,3 +13,4 @@ loader = "target/loader.wp2app"  # the App Loader, in app.bin: the stub installs
 [wp3]
 stub = "fmc-wp3-stub"  # firmwares/fmc/wp3-stub: the face guard, app rows and an Apps entry, the stub view
 loader = "target/loader-wp3.wp2app"
+emoji = "fw/emoji/twemoji-wp3.png"  # built-in WP3E Twemoji (1,419 glyphs + BMP remap)

@@ -79,6 +79,23 @@ class EmojiTest(unittest.TestCase):
         self.assertEqual(len(emoji.check(font)), 519 + 1 + len(emoji.TONES))
         self.assertLess(len(emoji.rom(font)), 0xD0000)  # with room to spare in the NOR app partition
 
+    def test_wp3e_rom_pal_round_trip(self):
+        red = emoji.glyph(30, 30, bytes((255, 0, 0, 255)) * 450 + bytes(4) * 450)
+        font = emoji.build({0x1F308: red}, max_count=emoji.WP3_MAX_COUNT)
+        rom = emoji.rom_pal(font, max_count=emoji.WP3_MAX_COUNT)
+        self.assertEqual(rom[:4], b"WP3E")
+        size, head, length = struct.unpack_from("<III", rom, 4)
+        self.assertEqual((size, length), (len(font), len(rom)))
+        self.assertLess(len(rom), len(font) // 20)
+        sheet = Path(__file__).resolve().parents[1] / "fw/emoji/twemoji-wp3.png"
+        glyphs = emoji.from_sheet(sheet)
+        self.assertEqual(len(glyphs), 1419)
+        self.assertIn(0x1F602, glyphs)
+        wp3_font = emoji.build(glyphs, max_count=emoji.WP3_MAX_COUNT)
+        wp3_rom = emoji.rom_pal(wp3_font, max_count=emoji.WP3_MAX_COUNT, max_bytes=0x88000)
+        self.assertEqual(wp3_rom[:4], b"WP3E")
+        self.assertLessEqual(len(wp3_rom), 0x88000)
+
 
 if __name__ == "__main__":
     unittest.main()

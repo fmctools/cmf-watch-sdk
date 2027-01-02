@@ -9,7 +9,8 @@ HEAD = struct.Struct("<II8x")
 ENTRY = struct.Struct("<IHHIHH")  # code point, w, h, offset, advance, y
 SIDE = 30
 GLYPH = SIDE * SIDE * 3
-MAX_COUNT = 1024  # the index sits in RAM (16 B per glyph) from a small stock heap
+MAX_COUNT = 1024  # WP2: the index sits in RAM (16 B per glyph) from a small stock heap
+WP3_MAX_COUNT = 2048  # WP3: font cache heap at 0x38002bb4 is 0x5F370 (380.8 KiB)
 ADVANCE, Y = 33, 7  # as every stock entry
 # the stock text font draws code points up to here itself (2 bpp, no colour): a glyph there never shows
 TEXT_FONT_END = 0x1F2FF
@@ -66,12 +67,12 @@ def missing() -> bytes:
                     for y in range(SIDE) for x in range(SIDE))
 
 
-def build(glyphs: dict[int, bytes]) -> bytes:
+def build(glyphs: dict[int, bytes], *, max_count: int = MAX_COUNT) -> bytes:
     """code point -> GLYPH bytes (glyph()) to a font, index ascending; MISSING is added when there is none, the
     TONES always, blank and zero-width."""
     glyphs = {MISSING: missing(), **glyphs, **{t: bytes(GLYPH) for t in TONES}}
-    if not 1 <= len(glyphs) <= MAX_COUNT:
-        raise ValueError(f"{len(glyphs)} glyphs; a font holds 1..{MAX_COUNT}")
+    if not 1 <= len(glyphs) <= max_count:
+        raise ValueError(f"{len(glyphs)} glyphs; a font holds 1..{max_count}")
     cps = sorted(glyphs)
     start = HEAD.size + ENTRY.size * len(cps)
     out = bytearray(HEAD.pack(0, len(cps)))
@@ -108,13 +109,133 @@ def rom(font: bytes) -> bytes:
     return b"WP2E" + struct.pack("<III", head + len(cps) * GLYPH, head, 16 + len(body)) + body
 
 
-def check(data: bytes) -> list[int]:
+def _stock_px_to_rgba(px: bytes) -> tuple[int, int, int, int]:
+    v = int.from_bytes(px, "little")
+    a = ((v >> 18) & 0x3F) << 2
+    r = ((v >> 12) & 0x3F) << 2
+    g = ((v >> 6) & 0x3F) << 2
+    b = (v & 0x3F) << 2
+    return (r, g, b, a)
+
+
+def _encode_pal_block(px_bytes: bytes, ncolors: int) -> bytes:
+    """Encodes one 30x30 stock glyph (GLYPH bytes) into a WP3E block (16- or 32-color palette + 1-byte RLE)."""
+    pixels = [px_bytes[i:i + 3] for i in range(0, GLYPH, 3)]
+    unique: list[bytes] = []
+    seen: dict[bytes, int] = {}
+    for p in pixels:
+        if p not in seen:
+            seen[p] = len(unique)
+            unique.append(p)
+            if len(unique) > ncolors:
+                break
+    if len(unique) <= ncolors:
+        palette = unique
+        idxs = [seen[p] for p in pixels]
+        mode32 = len(palette) > 16
+    else:
+        from PIL import Image
+        rgba = b"".join(bytes(_stock_px_to_rgba(p)) for p in pixels)
+        has_clear = any((int.from_bytes(p, "little") >> 18) == 0 for p in pixels)
+        q_colors = ncolors - 1 if has_clear else ncolors
+        im = Image.frombytes("RGBA", (SIDE, SIDE), rgba)
+        q = im.quantize(colors=q_colors, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+        q_pal = q.getpalette("RGBA") or []
+        q_idxs = q.tobytes()
+        raw_pal: list[bytes] = []
+        raw_map: dict[bytes, int] = {}
+        remap: dict[int, int] = {}
+        if has_clear:
+            clear = bytes(3)
+            raw_map[clear] = 0
+            raw_pal.append(clear)
+        for i, p in enumerate(pixels):
+            if has_clear and (int.from_bytes(p, "little") >> 18) == 0:
+                continue
+            qi = q_idxs[i]
+            if qi not in remap:
+                base = qi * 4
+                r, g, b, a = q_pal[base:base + 4]
+                sp = pixel(r, g, b, a)
+                if sp not in raw_map:
+                    if len(raw_pal) >= ncolors:
+                        # Map onto closest existing entry to respect ncolors strictly.
+                        best_idx = 0
+                        best_dist = 1 << 30
+                        tr, tg, tb, ta = _stock_px_to_rgba(sp)
+                        for pi, ep in enumerate(raw_pal):
+                            er, eg, eb, ea = _stock_px_to_rgba(ep)
+                            d = (tr - er) ** 2 + (tg - eg) ** 2 + (tb - eb) ** 2 + (ta - ea) ** 2
+                            if d < best_dist:
+                                best_dist = d
+                                best_idx = pi
+                        raw_map[sp] = best_idx
+                    else:
+                        raw_map[sp] = len(raw_pal)
+                        raw_pal.append(sp)
+                remap[qi] = raw_map[sp]
+        palette = raw_pal
+        idxs = [0 if (has_clear and (int.from_bytes(p, "little") >> 18) == 0) else remap[q_idxs[i]]
+                for i, p in enumerate(pixels)]
+        mode32 = len(palette) > 16
+    max_run = 8 if mode32 else 16
+    shift = 5 if mode32 else 4
+    out = bytearray([((0x80 if mode32 else 0) | len(palette))])
+    for p in palette:
+        out += p
+    i = 0
+    while i < len(idxs):
+        n = 1
+        cur = idxs[i]
+        while i + n < len(idxs) and n < max_run and idxs[i + n] == cur:
+            n += 1
+        out.append(((n - 1) << shift) | cur)
+        i += n
+    return bytes(out)
+
+
+def rom_pal(font: bytes, *, max_count: int = WP3_MAX_COUNT, max_bytes: int | None = None) -> bytes:
+    """A checked font encoded as WP3E (adaptive 16/32-color palette + 1-byte-per-run RLE)."""
+    cps = check(font, max_count=max_count)
+    head = HEAD.size + ENTRY.size * len(cps)
+    for i in range(len(cps)):
+        if ENTRY.unpack_from(font, HEAD.size + i * ENTRY.size)[3] != head + i * GLYPH:
+            raise ValueError("glyphs out of index order")
+    blocks = [_encode_pal_block(font[head + g * GLYPH:head + (g + 1) * GLYPH], 32) for g in range(len(cps))]
+    fixed = 16 + head + (len(cps) + 1) * 4
+    total = fixed + sum(len(b) for b in blocks)
+    if max_bytes is not None and total > max_bytes:
+        # Step down the largest glyphs progressively (32 -> 16 -> 12 -> 8) until the ROM fits.
+        for tier in (16, 12, 8):
+            if total <= max_bytes:
+                break
+            order = sorted(range(len(blocks)), key=lambda g: len(blocks[g]), reverse=True)
+            for g in order:
+                if total <= max_bytes:
+                    break
+                if (blocks[g][0] & 0x7F) > tier:
+                    smaller = _encode_pal_block(font[head + g * GLYPH:head + (g + 1) * GLYPH], tier)
+                    if len(smaller) < len(blocks[g]):
+                        total -= len(blocks[g]) - len(smaller)
+                        blocks[g] = smaller
+        if total > max_bytes:
+            raise ValueError(f"WP3E emoji ROM is {total} bytes; exceeds budget {max_bytes}")
+    starts, runs = [], bytearray()
+    for b in blocks:
+        starts.append(len(runs))
+        runs += b
+    starts.append(len(runs))
+    body = font[:head] + struct.pack(f"<{len(starts)}I", *starts) + runs
+    return b"WP3E" + struct.pack("<III", head + len(cps) * GLYPH, head, 16 + len(body)) + body
+
+
+def check(data: bytes, *, max_count: int = MAX_COUNT) -> list[int]:
     """The code points of a font the stock reader can take; it trusts the file and opens it at every boot, so ValueError says
     what would hurt it."""
     if len(data) < HEAD.size:
         raise ValueError("shorter than the header")
     zero, count = HEAD.unpack_from(data)
-    if zero or data[8:16] != bytes(8) or not 1 <= count <= MAX_COUNT:
+    if zero or data[8:16] != bytes(8) or not 1 <= count <= max_count:
         raise ValueError("bad header")
     end = HEAD.size + count * ENTRY.size
     if len(data) < HEAD.size + count * (ENTRY.size + GLYPH):
