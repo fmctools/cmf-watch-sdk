@@ -1421,6 +1421,42 @@ class FirmwareTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             firmware.stage_nor(b"\0" * 0x400000, b"\1" * 0x34B001)
 
+    @skipUnless(HAVE_STOCK and STOCK_WP3 is not None, "needs WP2 and WP3 stock app.bin")
+    def test_als_peak_hold_sites_wp2_and_wp3(self):
+        self.assertEqual(struct.unpack_from("<I", STOCK, firmware.WP2_ALS_CB_SLOT - 0x10000000)[0],
+                         firmware.WP2_STOCK_ALS_CB)
+        self.assertEqual(STOCK[firmware.WP2_ALS_SUSPEND_CALL - 0x10000000:][:4],
+                         firmware.thumb_bl(firmware.WP2_ALS_SUSPEND_CALL, firmware.WP2_STOCK_ALS_DISABLE))
+        v30 = bytearray(firmware.STUB_HEADER_V30.size + 0x100)
+        base2 = 0x1025A080
+        hook2 = base2 + firmware.STUB_HEADER_V30.size + 1
+        struct.pack_into("<4sI", v30, 0, b"WP2S", 30)
+        struct.pack_into("<I", v30, 8, hook2)
+        struct.pack_into("<I", v30, 16, hook2)
+        struct.pack_into("<I", v30, 20, base2 + firmware.STUB_HEADER_V30.size + 0x40)
+        struct.pack_into("<5I", v30, 32, *(hook2,) * 5)
+        struct.pack_into("<2I", v30, firmware.STUB_HEADER_V29.size, hook2 + 2, hook2 + 4)
+        out2 = bytearray(STOCK)
+        for off in firmware.HEAP_LITERALS:
+            struct.pack_into("<I", out2, off, firmware.HEAP_NEW)
+        firmware.add_stub(out2, bytes(v30))
+        self.assertEqual(struct.unpack_from("<I", out2, firmware.WP2_ALS_CB_SLOT - 0x10000000)[0], hook2 + 2)
+        self.assertEqual(out2[firmware.WP2_ALS_SUSPEND_CALL - 0x10000000:][:4],
+                         firmware.thumb_bl(firmware.WP2_ALS_SUSPEND_CALL, (hook2 + 4) & ~1))
+
+        self.assertEqual(struct.unpack_from("<I", STOCK_WP3, firmware.WP3_ALS_CB_SLOT - 0x10000000)[0],
+                         firmware.WP3_STOCK_ALS_CB)
+        self.assertEqual(STOCK_WP3[firmware.WP3_ALS_SUSPEND_CALL - 0x10000000:][:4],
+                         firmware.thumb_bl(firmware.WP3_ALS_SUSPEND_CALL, firmware.WP3_STOCK_ALS_DISABLE))
+        v5 = bytearray(wp3_stub_v4(size=0x200))
+        struct.pack_into("<I", v5, 4, 5)
+        hook3 = 0x102BD2E1
+        struct.pack_into("<2I", v5, 8 + 4 * 12, hook3, hook3 + 2)
+        out3 = firmware.patch_wp3(STOCK_WP3, bytes(v5))
+        self.assertEqual(struct.unpack_from("<I", out3, firmware.WP3_ALS_CB_SLOT - 0x10000000)[0], hook3)
+        self.assertEqual(out3[firmware.WP3_ALS_SUSPEND_CALL - 0x10000000:][:4],
+                         firmware.thumb_bl(firmware.WP3_ALS_SUSPEND_CALL, (hook3 + 2) & ~1))
+
 
 if __name__ == "__main__":
     unittest.main()

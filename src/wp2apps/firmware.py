@@ -139,6 +139,10 @@ HEART_CALL, STOCK_HEART = 0x101050E4, 0x10104B8C
 # "Beat intervals")
 STUB_HEADER_V29 = struct.Struct(STUB_HEADER_V28.format + "I")
 PPG_CALLS, STOCK_PPG = (0x10104C2E, 0x10104D96), 0x101048A0
+# header version 30 adds anti-sleeve 7s peak-hold auto-brightness hooks (als.rs)
+STUB_HEADER_V30 = struct.Struct(STUB_HEADER_V29.format + "2I")
+WP2_ALS_CB_SLOT, WP2_STOCK_ALS_CB = 0x100EC6EC, 0x100EC8E9
+WP2_ALS_SUSPEND_CALL, WP2_STOCK_ALS_DISABLE = 0x10122962, 0x10122480
 MUSIC_VIEW, MUSIC_PRESENTER = 0x90, 0x10073F59
 ACTIVITY_VIEW, ACTIVITY_PRESENTER = 0x79, 0x10081DF5
 MUSIC_WGT, STOCK_MUSIC_WGT = 0x5C, 0x101F0758
@@ -233,6 +237,10 @@ WP3_STUB_HEADER_V3 = struct.Struct("<4sI11I")
 # version 4 adds the app widget's wgt_reg entry (firmwares/fmc/wp3-stub card.rs): a copy of the stock registry with it
 # as WP3_WGT_ID, and the app page views WP3_PAGE_VIEWS with the view proc
 WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
+# version 5 adds anti-sleeve 7s peak-hold auto-brightness hooks (als.rs)
+WP3_STUB_HEADER_V5 = struct.Struct("<4sI14I")
+WP3_ALS_CB_SLOT, WP3_STOCK_ALS_CB = 0x100EB634, 0x100EB831
+WP3_ALS_SUSPEND_CALL, WP3_STOCK_ALS_DISABLE = 0x10133A6A, 0x10133570
 # version 0x10 is Ember's (firmwares/ember/wp3-stub main.rs): version 4, then its own nine: view 1's proc, the
 # composer's post, the gesture table's scroll callback, CardList's read of the cards, the proc of a deleted view, the
 # text fonts' open, the picture of a slot's frame, the scroll bar's table (4) and the accent's (4 and the face colors)
@@ -241,8 +249,12 @@ WP3_STUB_HEADER_EMBER = struct.Struct("<4sI21I")
 WP3_STUB_HEADER_EMBER_11 = struct.Struct("<4sI22I")
 # version 0x12 adds the step to another color in the face editor
 WP3_STUB_HEADER_EMBER_12 = struct.Struct("<4sI23I")
+# version 0x13 embeds header version 5 (als_cb, als_suspend) before Ember's fields
+WP3_STUB_HEADER_EMBER_13 = struct.Struct("<4sI25I")
 WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
-               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12}
+               5: WP3_STUB_HEADER_V5,
+               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12,
+               0x13: WP3_STUB_HEADER_EMBER_13}
 WP3_FACE_COLOR = (0x101CF1E0, 0x101CF0EC)  # as FACE_COLOR_CALL
 # Ember's sites (docs/recon.md "Watch 3 Pro: Ember"), as CTRL_*, POST_CALL, SCROLL_BAR and ACCENT_* on the Watch Pro 2
 WP3_CTRL_VIEW, WP3_CTRL_PRESENTER = 1, 0x1005A471
@@ -677,7 +689,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
               19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21, 22: STUB_HEADER_V22,
               23: STUB_HEADER_V23, 24: STUB_HEADER_V24, 25: STUB_HEADER_V25, 26: STUB_HEADER_V26, 27: STUB_HEADER_V26,
-              28: STUB_HEADER_V28, 29: STUB_HEADER_V29}.get(version, STUB_HEADER)
+              28: STUB_HEADER_V28, 29: STUB_HEADER_V29, 30: STUB_HEADER_V30}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
@@ -685,7 +697,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
         popup, buzz, shade, font_open, accent, scroll_bar, slot_frame, pop, de, \
         boxes, heap, bas_attrs, bat_report, music, music_widget, activity, ring_widget, motor, \
-        haptic_rows, haptic_get, haptic_preview, haptic_pick, charge, face_color, heart, ppg = (*rest[5:], *(0,) * 55)[:55]
+        haptic_rows, haptic_get, haptic_preview, haptic_pick, charge, face_color, heart, ppg, als_cb, als_suspend = (*rest[5:], *(0,) * 57)[:57]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
@@ -693,10 +705,10 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
              slot_frame, pop, de, boxes, heap, bat_report, music, activity, ring_widget, motor,
-             haptic_get, haptic_preview, haptic_pick, charge, face_color, heart, ppg)
+             haptic_get, haptic_preview, haptic_pick, charge, face_color, heart, ppg, als_cb, als_suspend)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 30) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 31) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -822,6 +834,10 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     if ppg:
         for at in PPG_CALLS:
             put(out, at, thumb_bl(at, STOCK_PPG), thumb_bl(at, ppg & ~1))
+    if als_cb and als_suspend:
+        put(out, WP2_ALS_CB_SLOT, struct.pack("<I", WP2_STOCK_ALS_CB), struct.pack("<I", als_cb))
+        put(out, WP2_ALS_SUSPEND_CALL, thumb_bl(WP2_ALS_SUSPEND_CALL, WP2_STOCK_ALS_DISABLE),
+            thumb_bl(WP2_ALS_SUSPEND_CALL, als_suspend & ~1))
     if proc_list:
         put(out, PROC_LIST_CALL, thumb_bl(PROC_LIST_CALL, STOCK_IMAGE_LIST), thumb_bl(PROC_LIST_CALL, proc_list & ~1))
     for call, target, hook in (*((at, STOCK_IMAGE_CF, image_cf) for at in IMAGE_CF_CALLS),
@@ -963,7 +979,7 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
     if magic != b"WP3S" or version not in WP3_HEADERS or len(stub) < WP3_HEADERS[version].size:
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
-    widget, ember = None, ()
+    widget, als_hooks, ember = None, (), ()
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -971,9 +987,12 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         code += hooks
         if version >= 4:
             widget = fields[11]
+        if version == 5 or version >= 0x13:
+            als_hooks = fields[12:14]
+            code += tuple(p for p in als_hooks if p)
     base = APP_VBASE + WP3_STUB_OFFSET
     if version >= 0x10:
-        ember = fields[12:]
+        ember = fields[14:] if version >= 0x13 else fields[12:]
         for at, size in zip(ember[7:], (16, 20)):
             if at % 4 or not base <= at <= base + len(stub) - size:
                 raise ValueError("bad stub header")
@@ -1037,6 +1056,11 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
             put(out, lit, struct.pack("<I", WP3_HEAP_OLD), struct.pack("<I", WP3_HEAP_NEW))
         put(out, WP3_BOOT_CALL, thumb_bl(WP3_BOOT_CALL, WP3_STOCK_HEAP_INIT), thumb_bl(WP3_BOOT_CALL, boot & ~1))
         put(out, WP3_BLE_CALL, thumb_bl(WP3_BLE_CALL, WP3_STOCK_BLE_READ), thumb_bl(WP3_BLE_CALL, ble & ~1))
+    if als_hooks and all(als_hooks):
+        als_cb, als_suspend = als_hooks
+        put(out, WP3_ALS_CB_SLOT, struct.pack("<I", WP3_STOCK_ALS_CB), struct.pack("<I", als_cb))
+        put(out, WP3_ALS_SUSPEND_CALL, thumb_bl(WP3_ALS_SUSPEND_CALL, WP3_STOCK_ALS_DISABLE),
+            thumb_bl(WP3_ALS_SUSPEND_CALL, als_suspend & ~1))
     if ember:
         shade, post, scroll, cards_read, gone, font_open, slot_frame = ember[:7]
         dropped = set()
