@@ -239,6 +239,9 @@ WP3_STUB_HEADER_V3 = struct.Struct("<4sI11I")
 # version 4 adds the app widget's wgt_reg entry (firmwares/fmc/wp3-stub card.rs): a copy of the stock registry with it
 # as WP3_WGT_ID, and the app page views WP3_PAGE_VIEWS with the view proc
 WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
+# version 5 adds instant single-click crown response when no double-click shortcut is active (fastcrown.rs)
+WP3_STUB_HEADER_V5 = struct.Struct("<4sI13I")
+WP3_KEY_REPORT_CALL, WP3_STOCK_TIMER_START = 0x10157970, 0x101DBA94
 # version 0x10 is Ember's (firmwares/ember/wp3-stub main.rs): version 4, then its own nine: view 1's proc, the
 # composer's post, the gesture table's scroll callback, CardList's read of the cards, the proc of a deleted view, the
 # text fonts' open, the picture of a slot's frame, the scroll bar's table (4) and the accent's (4 and the face colors)
@@ -247,8 +250,12 @@ WP3_STUB_HEADER_EMBER = struct.Struct("<4sI21I")
 WP3_STUB_HEADER_EMBER_11 = struct.Struct("<4sI22I")
 # version 0x12 adds the step to another color in the face editor
 WP3_STUB_HEADER_EMBER_12 = struct.Struct("<4sI23I")
+# version 0x13 embeds header version 5 (key_report) before Ember's fields
+WP3_STUB_HEADER_EMBER_13 = struct.Struct("<4sI24I")
 WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
-               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12}
+               5: WP3_STUB_HEADER_V5,
+               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12,
+               0x13: WP3_STUB_HEADER_EMBER_13}
 WP3_FACE_COLOR = (0x101CF1E0, 0x101CF0EC)  # as FACE_COLOR_CALL
 # Ember's sites (docs/recon.md "Watch 3 Pro: Ember"), as CTRL_*, POST_CALL, SCROLL_BAR and ACCENT_* on the Watch Pro 2
 WP3_CTRL_VIEW, WP3_CTRL_PRESENTER = 1, 0x1005A471
@@ -977,7 +984,7 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
     if magic != b"WP3S" or version not in WP3_HEADERS or len(stub) < WP3_HEADERS[version].size:
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
-    widget, ember = None, ()
+    widget, key_report, ember = None, 0, ()
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -985,9 +992,13 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         code += hooks
         if version >= 4:
             widget = fields[11]
+        if version == 5 or version >= 0x13:
+            key_report = fields[12]
+            if key_report:
+                code += (key_report,)
     base = APP_VBASE + WP3_STUB_OFFSET
     if version >= 0x10:
-        ember = fields[12:]
+        ember = fields[13:] if version >= 0x13 else fields[12:]
         for at, size in zip(ember[7:], (16, 20)):
             if at % 4 or not base <= at <= base + len(stub) - size:
                 raise ValueError("bad stub header")
@@ -1051,6 +1062,9 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
             put(out, lit, struct.pack("<I", WP3_HEAP_OLD), struct.pack("<I", WP3_HEAP_NEW))
         put(out, WP3_BOOT_CALL, thumb_bl(WP3_BOOT_CALL, WP3_STOCK_HEAP_INIT), thumb_bl(WP3_BOOT_CALL, boot & ~1))
         put(out, WP3_BLE_CALL, thumb_bl(WP3_BLE_CALL, WP3_STOCK_BLE_READ), thumb_bl(WP3_BLE_CALL, ble & ~1))
+    if key_report:
+        put(out, WP3_KEY_REPORT_CALL, thumb_b_w(WP3_KEY_REPORT_CALL, WP3_STOCK_TIMER_START),
+            thumb_b_w(WP3_KEY_REPORT_CALL, key_report & ~1))
     if ember:
         shade, post, scroll, cards_read, gone, font_open, slot_frame = ember[:7]
         dropped = set()

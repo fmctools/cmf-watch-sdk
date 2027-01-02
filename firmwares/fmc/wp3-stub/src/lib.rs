@@ -9,6 +9,7 @@
 pub mod applist;
 mod ble;
 mod card;
+mod fastcrown;
 mod fs;
 mod menu;
 
@@ -40,13 +41,15 @@ pub struct Header {
     pub ble: unsafe extern "C" fn(),
     /// version 4: the app widget's registry entry, id `model::WP3.wgt_free_id` (card.rs)
     pub widget: &'static card::WgtReg,
+    /// version 5: removes the 350 ms single-click delay when no double-click shortcut is set (fastcrown.rs)
+    pub key_report: Option<extern "C" fn(*mut u8, u32) -> i32>,
 }
 
 unsafe impl Sync for Header {}
 
 pub const HEADER: Header = Header {
     magic: *b"WP3S",
-    version: 4,
+    version: 5,
     wf_boot: wp3_wf_boot,
     wf_saved: wp3_wf_saved,
     power_down: wp3_power_down,
@@ -59,6 +62,7 @@ pub const HEADER: Header = Header {
     boot: wp3_boot,
     ble: ble::wp3_ble_default,
     widget: &card::WIDGET,
+    key_report: Some(fastcrown::wp3_key_report_start),
 };
 
 const HEAP_INIT_LO: u32 = model::WP3.stock_heap_init & 0xFFFF;
