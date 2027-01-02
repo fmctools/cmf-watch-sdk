@@ -31,6 +31,12 @@ static HEADER: StubHeader = StubHeader {
     post: Some(fx::wp2_post),
     // Settings > Continuous tracking (docs/recon-health.md "Beat intervals")
     ppg: Some(ppg::wp2_ppg),
+    // no workouts here
+    walk_steps: None,
+    walk_pick: None,
+    walk_start: None,
+    walk_result: None,
+    walk_save: None,
     ..wp2_stub::HEADER
 };
 

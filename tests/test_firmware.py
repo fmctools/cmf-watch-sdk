@@ -37,7 +37,8 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
               entry=None, guard=None, types=None,
               proc_list=None, image_cf=None, image_unpack=None, source=None, wake=None, grid=None, emoji=None,
               cards_read=None, gone=None, gesture=None, push=None, ble_disconn=None, post=None, msg_hooks=None,
-              notes=None, ember=None, bat=None, music=None, activity=None, vibration=None, heart=None, ppg=None):
+              notes=None, ember=None, bat=None, music=None, activity=None, vibration=None, heart=None, ppg=None,
+              walk=None):
     """entry: a widget registry entry placed at WIDGET_AT; guard: a header version 2 with those five hooks; types: a
     header version 3 with that procedural widget table, placed at TYPES_AT; proc_list: its image list hook;
     image_cf, image_unpack: the image loader's hooks; source: the data source hook; wake: a header version 4 with the
@@ -54,7 +55,9 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
     and the music widget's entry; activity: a header version 25 with the Activity
     view's proc and the grey activity widgets' create; vibration: a header version 26 with the motor hook and
     "Custom" in Haptic: its rows and three hooks; heart: a header version 28 with the heart rate driver's hook; ppg: a header version 29 with
-    continuous tracking's."""
+    continuous tracking's; walk: a header version 30 with its five hooks."""
+    if walk is not None:
+        ppg = ppg or 0
     if ppg is not None:
         heart = heart or 0
     if heart is not None:
@@ -117,6 +120,8 @@ def fake_stub(boot=0x1025A0A1, ble=0x1025A0C1, view_proc=0x1025A0E1, view_name=0
         fields, version = fields + (heart,), 28
     if ppg is not None:
         fields, version = fields + (ppg,), 29
+    if walk is not None:
+        fields, version = fields + tuple(walk), 30
     stub = bytearray(b"WP2S" + struct.pack(f"<I{len(fields)}I", version, *fields) + bytes(0x100 if types is None else 0x200))
     if types is not None:
         at = TYPES_AT - 0x1025A080
@@ -548,6 +553,18 @@ class FirmwareTest(unittest.TestCase):
                 self.assertEqual(out[at - 0x10000000:][:4], firmware.thumb_bl(at, target))
         with self.assertRaises(ValueError):
             firmware.patch(STOCK, fake_stub(ppg=0x10000001))  # a hook outside the stub
+
+    def test_v30_walk(self):
+        sites = [(at, stock, firmware.thumb_bl) for at, stock in firmware.WALK_CALLS]
+        sites.append((firmware.WALK_SAVE_TAIL, firmware.WALK_CALLS[-1][1], firmware.thumb_b_w))
+        hooks = [0x1025A0A1 + 4 * i for i in range(5)]
+        for walk, targets in (((0,) * 5, [s for _, s, _ in sites]), (hooks, [h & ~1 for h in hooks + hooks[-1:]])):
+            out = firmware.patch(STOCK, fake_stub(walk=walk))
+            for (at, _, jump), target in zip(sites, targets):
+                self.assertEqual(out[at - 0x10000000:][:4], jump(at, target))
+        for bad in ((*hooks[:4], 0), (*hooks[:4], 0x10000001)):  # one is missing; one is outside the stub
+            with self.assertRaises(ValueError):
+                firmware.patch(STOCK, fake_stub(walk=bad))
 
     def test_drop_views_and_widgets(self):
         cinder = build.load(paths.ROOT / "firmwares/cinder")["wp2"]

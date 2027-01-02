@@ -218,6 +218,8 @@ and 25, two of 24:
   "Ember: the whole system"). The App Loader answers apps in the same tones.
 - `ppg: Some(ppg::wp2_ppg)` (Watch Pro 2, Ember and Cinder, stub 62, header 29; the stock's sleep and stress and the fast read stub 63; its background checks stub 64; activity, goals and SpO2 stub 65): Settings > Continuous tracking and its
   sensor recorder (docs/recon-health.md "Beat intervals").
+- `walk_*` (Watch Pro 2, FMC and Ember, stub 66, header 30): a walk or a run the watch offers to record counts from where it
+  began (docs/recon.md "Workout detection"). Cinder has no workouts and leaves them out.
 - The same picture hook puts our icons over the stock's (Watch Pro 2, stubs 51 and 60): in the app list and the Grid,
   by "Icon type" in Settings (`icon_menu.rs`, stub 60; one byte in `/NAND:/wp2apps/icons.cfg`, no file = FMC):
   Accent, Hugeicons Stroke Rounded glyphs tinted by the system accent (`fw/icons/mine`;
