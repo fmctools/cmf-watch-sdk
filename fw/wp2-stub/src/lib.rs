@@ -7,6 +7,7 @@ pub mod alarm;
 pub mod applist;
 pub mod bat;
 pub mod ble;
+pub mod boot_anim;
 pub mod card;
 pub mod charge;
 pub mod dots;

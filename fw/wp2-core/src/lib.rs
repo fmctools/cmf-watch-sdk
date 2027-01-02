@@ -37,6 +37,7 @@ pub mod proto;
 pub mod pwm;
 pub mod rings;
 pub mod scrollbar;
+pub mod shapes;
 pub mod stock;
 pub mod storage;
 pub mod swipe;

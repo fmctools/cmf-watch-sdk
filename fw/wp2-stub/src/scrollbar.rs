@@ -113,7 +113,7 @@ fn draw(ctx: *mut u8, bar: Obj, s: &mut State) {
         let p = &mut s.pictures[s.turn];
         if p.of != of {
             p.of = of;
-            let track = wp2_core::accent::m3_palette(crate::accent::system()).surface;
+            let track = wp2_core::accent::surface_pair(crate::accent::system().0).1;
             scrollbar::draw(&of.0, track, THUMB, of.1, &mut p.px);
             sync_psram(p.head.as_mut_ptr() as *mut u8, (HEAD + BYTES) as u32);
         }

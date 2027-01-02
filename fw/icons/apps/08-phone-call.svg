@@ -1,4 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
-<rect width="96" height="96" fill="#0F4A1E"/>
-<path fill="#8FE8A0" transform="translate(16.32 79.68) scale(0.066)" d="M797-95q-122 0-247-58T319-317Q212-424 153.5-549.5T95-796q0-29 20-49.5t49-20.5h140q31 0 50.5 16.5T381-802l27 110q4 26-1.5 46T385-612l-104 95q22 36 47 68t57 62q33 35 66.5 61t68.5 44l100-101q17-18 38-24t45 0l99 23q31 9 47.5 29t16.5 50v141q0 29-20.5 49T797-95Z"/>
+<rect width="96" height="96" fill="#104921"/>
+<path fill="none" stroke="#2D8B49" stroke-width="5.5" stroke-linecap="round" d="M54 25a18 18 0 0 1 17 17"/>
+<path fill="none" stroke="#D8FFE2" stroke-width="5" stroke-linecap="round" d="M54 34a9 9 0 0 1 8 8"/>
+<path fill="#8AF2A4" transform="translate(17.5 78.5) scale(0.059)" d="M797-95q-122 0-247-58T319-317Q212-424 153.5-549.5T95-796q0-29 20-49.5t49-20.5h140q31 0 50.5 16.5T381-802l27 110q4 26-1.5 46T385-612l-104 95q22 36 47 68t57 62q33 35 66.5 61t68.5 44l100-101q17-18 38-24t45 0l99 23q31 9 47.5 29t16.5 50v141q0 29-20.5 49T797-95Z"/>
 </svg>

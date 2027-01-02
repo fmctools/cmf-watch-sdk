@@ -20,11 +20,7 @@ use crate::shade::*;
 use crate::stock::*;
 
 const OBJ_GET_CHILD_CNT: u32 = 0x1012_C4AD;
-const LV_STYLE_PAD_LEFT: u32 = 0x12;
 const LV_STYLE_BORDER_WIDTH: u32 = 0x32;
-const LV_STYLE_ARC_WIDTH: u32 = 0x50;
-pub const LV_STYLE_ARC_ROUNDED: u32 = 0x51;
-const LV_STYLE_ARC_OPA: u32 = 0x53;
 pub const INDICATOR: u32 = 0x2_0000;
 const KNOB: u32 = 0x3_0000;
 const HIDDEN: u32 = 1;
@@ -134,11 +130,11 @@ fn rings(scr: Obj) -> Obj {
         text(rings, &ICONS28, icon, (233, MID_Y - r), BLACK);
     }
     text(rings, &TEXT28, b"Activity\0", (233, 40), p.primary.into());
-    // Material 3 tonal stadium pill chip for today's steps
-    let chip = boxed(rings, 188, 44, 22, p.surface_low.into());
-    at(chip, 233, 426);
+    // Material 3 Expressive tonal stadium pill chip for today's steps
+    let chip = boxed(rings, 196, 46, 23, p.secondary_container.into());
+    at(chip, 233, 424);
     let steps = label(chip, &TEXT28, b"0\0");
-    style(steps, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
+    style(steps, LV_STYLE_TEXT_COLOR, p.on_secondary_container.into(), 0);
     style(steps, LV_STYLE_PAD_LEFT, 36, 0);
     align(steps, CENTER, 0, 0);
     let icon = label(steps, &ICONS28, STEPS_ICON);
@@ -246,6 +242,24 @@ fn refresh() {
     set_text(child(child(look, STEPS), 0), &grouped(today[3].0));
 }
 
+fn enter_anim(look: Obj, is_arcs: bool) {
+    if is_arcs {
+        let today = today();
+        for (i, (now, goal)) in [today[0], today[1], today[3]].into_iter().enumerate() {
+            let pct = share(now, goal, 100);
+            let o = child(look, ARC_PARTS * i as i32 + 1);
+            animate_ex(o, set_arc_val, 0, pct, i as i32 * 70, 520, false);
+        }
+    } else {
+        pop_in(child(look, STEPS - 1), -16, 0);
+        pop_in(child(look, STEPS), 24, 90);
+    }
+}
+
+extern "C" fn set_arc_val(o: Obj, v: i32) {
+    stock!(LV_ARC_SET_VALUE, fn(Obj, i32))(o, v);
+}
+
 fn line(o: Obj, from: i32, to: i32, y: i32) {
     stock!(LV_OBJ_SET_SIZE, fn(Obj, i32, i32))(o, to - from + BAND, BAND);
     align(o, TOP_LEFT, from - BAND / 2, y - BAND / 2);
@@ -265,6 +279,9 @@ pub extern "C" fn wp2_activity(view_id: u32, msg: u32, data: *mut c_void) -> i32
         FOCUS | PAINT => {
             refresh();
             if msg == FOCUS {
+                if !root.is_null() {
+                    enter_anim(root, state().1);
+                }
                 ask_frame(view_id);
             }
         }

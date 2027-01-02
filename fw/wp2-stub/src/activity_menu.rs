@@ -53,13 +53,16 @@ fn layout(scr: Obj) -> Obj {
             style(sub, LV_STYLE_TEXT_COLOR, ON_SURFACE_VARIANT, 0);
             align(sub, LEFT_MID, 32, 20);
             // M3 tonal tray holding 3 squircle color swatches (28x28, radius 10)
-            let tray = boxed(row, 124, 46, 23, p.surface_low.into());
+            let tray = boxed(row, 124, 46, 23, p.tertiary_container.into());
             align(tray, RIGHT_MID, -24, 0);
             for k in 0..3 {
                 align(boxed(tray, 28, 28, SHAPE_XS, 0), LEFT_MID, 12 + 36 * k, 0);
             }
         }
     }
+    pop_in(child(root, 0), -14, 0);
+    pop_in(child(root, FIRST_ROW), 20, 40);
+    pop_in(child(root, FIRST_ROW + 1), 24, 100);
     root
 }
 
@@ -86,7 +89,10 @@ extern "C" fn tapped(e: *mut u8) {
     fs::mkdir(DIR); // a new watch has none before its first app
     write_file(ACTIVITY_PATH, &[(ram.activity & ACTIVITY_SETTINGS) as u8]);
     if ram.activity_menu != 0 {
-        refresh(ram.activity_menu as Obj);
+        let root = ram.activity_menu as Obj;
+        refresh(root);
+        let idx = if stock!(LV_EVENT_GET_USER_DATA, fn(*mut u8) -> usize)(e) as u32 == ACTIVITY_ARCS { 0 } else { 1 };
+        kick_y(child(root, FIRST_ROW + idx), -6);
     }
 }
 

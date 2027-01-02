@@ -223,7 +223,7 @@ WP3_STUB_OFFSET = 0x2BD280
 # stub, the copied view table and the copied widget registry (firmwares/fmc/wp3-stub/link.ld). The 3 Pro's fw0_sys
 # partition is 0x34B000 bytes as on the Watch Pro 2 (cmf.arnv.dev's NOR table: 0x24000..0x36F000, then a reserved
 # 0x64000), so 0x8DD80 bytes follow the stock app.bin; check_acth checks the whole image against NOR_APP_SIZE
-WP3_STUB_MAX = 0x20000
+WP3_STUB_MAX = 0x24000
 WP3_STUB_HEADER = struct.Struct("<4sI5I")
 # header version 2 (firmwares/fmc/wp3-stub): the guard's hooks, the app list's List and Grid update handlers, the view proc
 # and the view name of the stub's view WP3_VIEW_ID

@@ -524,7 +524,8 @@ fn from_hsl(h: i32, s: i32, l: i32) -> u16 {
 }
 
 /// Material 3 Expressive dark tonal palette derived from the active system accent (primary, on_primary).
-/// Every container and surface role carries a subtle tint of the accent hue (neutral tones for achromatic accents).
+/// Surfaces and containers carry visible chromatic tinting tuned for 16-bit RGB565 OLED, plus a +62° analogous
+/// tertiary accent family for expressive Material 3 contrast (neutral tones for achromatic accents).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct M3Palette {
     pub primary: u16,
@@ -533,13 +534,28 @@ pub struct M3Palette {
     pub on_primary_container: u16,
     pub secondary_container: u16,
     pub on_secondary_container: u16,
+    pub tertiary: u16,
+    pub on_tertiary: u16,
+    pub tertiary_container: u16,
+    pub on_tertiary_container: u16,
     pub surface_low: u16,
     pub surface: u16,
     pub surface_high: u16,
     pub outline: u16,
 }
 
-/// Derives the Material 3 dark tonal palette from Ember's `(primary, on_primary)` pair in one `hsl` pass.
+/// Fast single-tone helper for hot draw loops (scrollbar, charging fade): returns `(surface_low, surface)` in one
+/// `hsl` pass instead of computing all 14 `M3Palette` roles.
+pub fn surface_pair(primary: u16) -> (u16, u16) {
+    let (h, s, _) = hsl(primary);
+    if s < 26 {
+        (0x2104, 0x3186)
+    } else {
+        (from_hsl(h, 68, 36), from_hsl(h, 74, 58))
+    }
+}
+
+/// Derives the Material 3 Expressive dark tonal palette from Ember's `(primary, on_primary)` pair in one `hsl` pass.
 pub fn m3_palette((primary, on_primary): (u16, u16)) -> M3Palette {
     let (h, s, _) = hsl(primary);
     if s < 26 {
@@ -550,6 +566,10 @@ pub fn m3_palette((primary, on_primary): (u16, u16)) -> M3Palette {
             on_primary_container: 0xEF5D,   // #ECE6EB
             secondary_container: 0x39C7,    // muted secondary container
             on_secondary_container: 0xD67A, // #D1CDD1
+            tertiary: 0xC618,               // cool light neutral
+            on_tertiary: 0x18C3,
+            tertiary_container: 0x39E7,
+            on_tertiary_container: 0xEF5D,
             surface_low: 0x2104,            // #212021
             surface: 0x3186,                // #323033
             surface_high: 0x4A49,           // #4B484D
@@ -559,14 +579,18 @@ pub fn m3_palette((primary, on_primary): (u16, u16)) -> M3Palette {
     M3Palette {
         primary,
         on_primary,
-        primary_container: from_hsl(h, 96, 66),
-        on_primary_container: from_hsl(h, 210, 222),
-        secondary_container: from_hsl(h, 52, 58),
-        on_secondary_container: from_hsl(h, 130, 216),
-        surface_low: from_hsl(h, 20, 34),
-        surface: from_hsl(h, 24, 56),
-        surface_high: from_hsl(h, 28, 78),
-        outline: from_hsl(h, 24, 138),
+        primary_container: from_hsl(h, 140, 68),
+        on_primary_container: from_hsl(h, 230, 224),
+        secondary_container: from_hsl(h + 24, 96, 58),
+        on_secondary_container: from_hsl(h + 24, 185, 222),
+        tertiary: from_hsl(h + 62, 200, 192),
+        on_tertiary: from_hsl(h + 62, 160, 34),
+        tertiary_container: from_hsl(h + 62, 128, 62),
+        on_tertiary_container: from_hsl(h + 62, 220, 226),
+        surface_low: from_hsl(h, 68, 36),
+        surface: from_hsl(h, 74, 58),
+        surface_high: from_hsl(h, 82, 80),
+        outline: from_hsl(h, 60, 140),
     }
 }
 
@@ -650,41 +674,9 @@ pub fn paint_accent(px: &mut [u8], icon: &[u8], accent: u16) {
 }
 
 /// Applies an anti-aliased Material 3 Expressive squircle (L4 superellipse) alpha mask to a `side`x`side`
-/// RGB565+alpha picture in place, leaving its RGB colors intact. Uses 4-way symmetry and a band check so `isqrt`
-/// runs only on the ~2 px curved rim (~7% of pixels).
+/// RGB565+alpha picture in place, leaving its RGB colors intact. Delegates to `shapes::mask`.
 pub fn mask_squircle(px: &mut [u8], side: usize) {
-    if side < 8 || px.len() < side * side * 3 {
-        return;
-    }
-    let half = side / 2;
-    let r_half = (side - 3) as u64; // half-pixel radius: (side - 3) / 2 px, clean 1.5 px margin inside the box
-    let r_scaled = (r_half * 16) as i32;
-    let in4 = r_half.saturating_sub(2).pow(4);
-    let out4 = (r_half + 2).pow(4);
-    for y in 0..half {
-        let py = (side - 1 - 2 * y) as u64;
-        let py4 = py * py * py * py;
-        let row_top = y * side;
-        let row_bot = (side - 1 - y) * side;
-        for x in 0..half {
-            let px_c = (side - 1 - 2 * x) as u64;
-            let s4 = px_c * px_c * px_c * px_c + py4;
-            let a = if s4 <= in4 {
-                255u8
-            } else if s4 >= out4 {
-                0u8
-            } else {
-                let norm = (s4 << 16).isqrt().isqrt() as i32;
-                let v = r_scaled + 16 - norm;
-                if v <= 0 { 0 } else if v >= 32 { 255 } else { ((v * 255) >> 5) as u8 }
-            };
-            let rx = side - 1 - x;
-            px[(row_top + x) * 3 + 2] = a;
-            px[(row_top + rx) * 3 + 2] = a;
-            px[(row_bot + x) * 3 + 2] = a;
-            px[(row_bot + rx) * 3 + 2] = a;
-        }
-    }
+    crate::shapes::mask(px, side, crate::shapes::Shape::Squircle);
 }
 
 /// A one-color icon in `color` in place of a decoded picture (RGB565 and alpha).
@@ -711,10 +703,49 @@ pub fn stencil(px: &mut [u8], color: u16, icon: &[u8]) {
 /// `from` to `to` after `gone` of `time` ms, on a Material 3 Emphasized Decelerate curve (`1 - (1 - t)^4`):
 /// snappy launch, smooth landing, zero extra divisions.
 pub fn ease_out(from: i32, to: i32, gone: i32, time: i32) -> i32 {
-    let left = 256 - gone.clamp(0, time) * 256 / time.max(1);
+    if gone <= 0 || time <= 0 {
+        return from;
+    }
+    if gone >= time {
+        return to;
+    }
+    let left = 256 - gone * 256 / time;
     let l2 = (left * left) >> 8;
     let l4 = (l2 * l2) >> 8;
     to - ((to - from) * l4 >> 8)
+}
+
+/// Integer Bhaskara I cosine approximation in Q8 (`256 = 1.0`) for `deg` in `0..=360` (accurate to ~0.16%).
+const fn cos_deg_q8(deg: i32) -> i32 {
+    let d = deg.rem_euclid(360);
+    let (a, sign) = if d <= 90 {
+        (d, 1)
+    } else if d <= 180 {
+        (180 - d, -1)
+    } else if d <= 270 {
+        (d - 180, -1)
+    } else {
+        (360 - d, 1)
+    };
+    let a2 = a * a;
+    sign * ((32400 - 4 * a2) * 256) / (32400 + a2)
+}
+
+/// Material 3 Expressive spatial spring (`MotionScheme.expressive()`): snappy launch with a playful ~12% overshoot
+/// and smooth settle (`1 - (1 - t)^2 * cos(235° * t)`). Integer-only, exact endpoints `from` and `to`.
+pub fn spring_out(from: i32, to: i32, gone: i32, time: i32) -> i32 {
+    if gone <= 0 || time <= 0 {
+        return from;
+    }
+    if gone >= time {
+        return to;
+    }
+    let u = gone * 256 / time;
+    let left = 256 - u;
+    let damp = (left * left) >> 8;
+    let deg = u * 235 / 256;
+    let prog = 256 - ((damp * cos_deg_q8(deg)) >> 8);
+    from + (((to - from) * prog) >> 8)
 }
 
 #[cfg(test)]
@@ -727,6 +758,18 @@ mod tests {
         assert_eq!((at(0), at(250), at(999)), (23, 116, 116));
         assert!((0..250).all(|t| at(t) <= at(t + 1)) && at(80) > 80);
         assert_eq!(ease_out(116, 23, 250, 250), 23);
+    }
+
+    #[test]
+    fn spring_out_overshoots_and_settles() {
+        let at = |t| spring_out(0, 100, t, 360);
+        assert_eq!((at(-20), at(0), at(360), at(500)), (0, 0, 100, 100));
+        let peak = (0..=360).map(at).max().unwrap();
+        assert!((108..=118).contains(&peak), "expressive overshoot peak={peak}");
+        // Negative direction overshoots past -100 then settles cleanly
+        let neg = |t| spring_out(0, -100, t, 360);
+        assert_eq!((neg(0), neg(360)), (0, -100));
+        assert!((0..=360).map(neg).min().unwrap() <= -108);
     }
 
     #[test]
@@ -1095,10 +1138,13 @@ mod tests {
             assert_ne!(p.surface_low, p.surface);
             assert_ne!(p.surface, p.surface_high);
             assert_ne!(p.primary_container, p.on_primary_container);
-            // surface stays bright enough to remain visible on the dimmed emulator panel
+            assert_ne!(p.tertiary_container, p.primary_container);
+            // surface stays dark yet visibly hue-tinted in RGB565
             let [r, g, b] = rgb888(p.surface);
-            assert!(r.min(g).min(b) >= 48 && r.max(g).max(b) <= 76, "{rgb:#x}: {r} {g} {b}");
+            let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
+            assert!(lo >= 36 && hi <= 86 && hi - lo >= 16, "{rgb:#x}: {r} {g} {b}");
             assert!(contrast_on_black(p.on_primary_container) >= 9.0);
+            assert!(contrast_on_black(p.on_tertiary_container) >= 9.0);
         }
         // achromatic falls back to neutral surfaces
         let neutral = m3_palette((0xFFFF, 0x0000));

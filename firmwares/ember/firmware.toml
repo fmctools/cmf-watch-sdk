@@ -9,6 +9,8 @@ emoji = "fw/emoji/twemoji.png"  # built-in emoji (docs/emoji.md)
 # The views of the stock apps Ember deletes (every app list row outside KEEP): left out of the view table, so no
 # row, widget card, shortcut or popup can open them (docs/recon.md "Cinder: deleted stock apps").
 drop_views = [
+    # Custom Material 3 Expressive power-on animation (fw/wp2-stub/src/boot_anim.rs via gone_view)
+    "welcome_view",
     # 0 Exercise, 1 Exercise Records stay (their .ajs videos stay out of res_e, below)
     # 8 Cycles
     "female_guide_view", "female_main_view",
@@ -56,6 +58,8 @@ nand2 = true
 [wp3]
 stub = "ember-wp3-stub"  # firmwares/ember/wp3-stub
 drop_views = [
+    # Custom Material 3 Expressive power-on animation (fw/wp2-stub/src/boot_anim.rs via gone_view)
+    "welcome_view",
     # 0 Exercise, 2 Exercise records, their cards
     "sportlist_view", "sport_prepartion_view", "sport_report_view", "sport_record_view", "sport_unrecorded",
     "sport_setlist_object_view", "sport_setlist_roller_view", "sport_details_note_view", "card_workout_list_view",

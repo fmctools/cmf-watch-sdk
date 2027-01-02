@@ -40,7 +40,8 @@ pub fn write_file(path: &[u8], data: &[u8]) {
     }
 }
 
-// quick settings
+// quick settings & boot animation
+pub const STOCK_WELCOME_PROC: usize = 0x1006_0BBD; // stock welcome_view (0x2A) proc
 pub const OPEN_VIEW: usize = 0x1018_98BD;
 pub const ASK_ECO: u32 = 10; // 0x1006E790
 pub const LOCAL_TIME: u32 = RTC_GET_TIME;

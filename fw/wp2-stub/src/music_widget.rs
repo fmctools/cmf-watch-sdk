@@ -10,8 +10,6 @@ use crate::shade::{style, Obj};
 use crate::stock::LV_STYLE_BG_COLOR;
 
 const VIEW: u32 = 0x90;
-/// as the other stock cards (card.rs)
-const CARD_BG: u32 = 0x2966;
 
 const fn button(cmd: u8, x: i32, w: i32, icon: &'static [u8]) -> Button {
     Button { cmd, x, y: 123, w, h: 62, icon, font: &ICONS64 }
@@ -72,7 +70,8 @@ pub static WIDGET: Widget = Widget {
 extern "C" fn create(ctx: *mut Ctx) -> i32 {
     let ctx = unsafe { &*ctx };
     if !ctx.obj.is_null() && !ctx.state.is_null() {
-        style(ctx.obj, LV_STYLE_BG_COLOR, CARD_BG, 0);
+        let bg = crate::shade::palette().surface_low;
+        style(ctx.obj, LV_STYLE_BG_COLOR, bg.into(), 0);
         build(ctx.state, ctx.obj, &CARD);
     }
     0

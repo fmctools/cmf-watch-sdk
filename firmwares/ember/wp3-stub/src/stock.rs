@@ -45,7 +45,8 @@ pub fn write_file(path: &[u8], data: &[u8]) {
     }
 }
 
-// quick settings
+// quick settings & boot animation (WP3 welcome_view uses a presenter, not a proc)
+pub const STOCK_WELCOME_PROC: usize = 0;
 pub const OPEN_VIEW: u32 = M.view_open;
 pub const VIEW_LAYOUT: u32 = M.view_layout;
 pub const UX2SYS_GET: u32 = M.ux2sys_get;
@@ -128,13 +129,18 @@ pub const LV_EVENT_GET_USER_DATA: u32 = M.lv_event_get_user_data;
 pub const LV_LABEL_CREATE: u32 = M.lv_label_create;
 pub const LV_LABEL_SET_TEXT: u32 = M.lv_label_set_text;
 pub const LV_LABEL_SET_LONG_MODE: u32 = M.lv_label_set_long_mode;
+pub const LV_ARC_CREATE: u32 = M.lv_arc_create;
+pub const LV_ARC_SET_VALUE: u32 = M.lv_arc_set_value;
+pub const LV_ARC_SET_BG_ANGLES: u32 = M.lv_arc_set_bg_angles;
+pub const LV_ARC_SET_ROTATION: u32 = M.lv_arc_set_rotation;
 pub const LV_TIMER_CREATE: u32 = M.lv_timer_create;
 pub const LV_TIMER_DEL: u32 = M.lv_timer_del;
 pub const SYS_CLOCK_TICK_GET: u32 = M.sys_clock_tick_get;
 // the style ids are the Watch Pro 2's: the setters at 0x101E6480 on
 pub use wp2_core::stock::{
-    LV_STYLE_ANIM_SPEED, LV_STYLE_BG_COLOR, LV_STYLE_BG_OPA, LV_STYLE_RADIUS, LV_STYLE_TEXT_ALIGN, LV_STYLE_TEXT_COLOR, LV_STYLE_TEXT_FONT,
-    LV_STYLE_TEXT_OPA, LV_STYLE_WIDTH,
+    LV_STYLE_ANIM_SPEED, LV_STYLE_ARC_COLOR, LV_STYLE_ARC_ROUNDED, LV_STYLE_ARC_WIDTH,
+    LV_STYLE_BG_COLOR, LV_STYLE_BG_OPA, LV_STYLE_RADIUS, LV_STYLE_TEXT_ALIGN, LV_STYLE_TEXT_COLOR,
+    LV_STYLE_TEXT_FONT, LV_STYLE_TEXT_OPA, LV_STYLE_TRANSLATE_X, LV_STYLE_TRANSLATE_Y, LV_STYLE_WIDTH,
 };
 pub const LV_OBJ_GET_STYLE_PROP: usize = 0x101E_5F09; // (object, part, property)
 pub const ANIM_INIT: usize = 0x1014_7201;
