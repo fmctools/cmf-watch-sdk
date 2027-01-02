@@ -11,6 +11,7 @@ mod ble;
 mod card;
 mod fs;
 mod menu;
+mod msg;
 
 use core::ffi::c_void;
 use wp2_core::model;
@@ -40,13 +41,19 @@ pub struct Header {
     pub ble: unsafe extern "C" fn(),
     /// version 4: the app widget's registry entry, id `model::WP3.wgt_free_id` (card.rs)
     pub widget: &'static card::WgtReg,
+    /// version 5: UTF-8 safe notification copy + iOS ANCS multi-packet reassembly (msg.rs)
+    pub msg_copy_title: extern "C" fn(*mut u8, *const u8, usize) -> *mut u8,
+    pub msg_copy_body: extern "C" fn(*mut u8, *const u8, usize) -> *mut u8,
+    pub ancs_copy_title: unsafe extern "C" fn(),
+    pub ancs_req_attrs: extern "C" fn(u32, *mut u8, u32, u32) -> u32,
+    pub ancs_ds_notify: extern "C" fn(u32, *const u8, u16) -> u32,
 }
 
 unsafe impl Sync for Header {}
 
 pub const HEADER: Header = Header {
     magic: *b"WP3S",
-    version: 4,
+    version: 5,
     wf_boot: wp3_wf_boot,
     wf_saved: wp3_wf_saved,
     power_down: wp3_power_down,
@@ -59,6 +66,11 @@ pub const HEADER: Header = Header {
     boot: wp3_boot,
     ble: ble::wp3_ble_default,
     widget: &card::WIDGET,
+    msg_copy_title: msg::wp3_msg_copy_title,
+    msg_copy_body: msg::wp3_msg_copy_body,
+    ancs_copy_title: msg::wp3_ancs_copy_title,
+    ancs_req_attrs: msg::wp3_ancs_req_attrs,
+    ancs_ds_notify: msg::wp3_ancs_ds_notify,
 };
 
 const HEAP_INIT_LO: u32 = model::WP3.stock_heap_init & 0xFFFF;

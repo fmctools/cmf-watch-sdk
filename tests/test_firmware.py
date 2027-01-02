@@ -1421,6 +1421,38 @@ class FirmwareTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             firmware.stage_nor(b"\0" * 0x400000, b"\1" * 0x34B001)
 
+    @skipUnless(STOCK_WP3 is not None, "needs JX402_w3pro_V1.0.1.77.bin")
+    def test_wp3_v5_msg_and_ancs_sites(self):
+        wp3 = STOCK_WP3
+        for at, old, _ in (firmware.WP3_MSG_BODY_OFF_FIX, firmware.WP3_MSG_BLE_TITLE_LIMIT,
+                           firmware.WP3_MSG_DETAIL_TITLE_WRAP):
+            self.assertEqual(wp3[at - 0x10000000:at - 0x10000000 + len(old)], old, hex(at))
+        for at, target in ((firmware.WP3_MSG_TITLE_COPY_CALL, firmware.WP3_STOCK_MEMCPY),
+                           (firmware.WP3_MSG_BODY_COPY_CALL, firmware.WP3_STOCK_MEMCPY),
+                           (firmware.WP3_ANCS_TITLE_COPY_CALL, firmware.WP3_STOCK_MEMCPY),
+                           (firmware.WP3_ANCS_REQ_ATTRS_CALL, firmware.WP3_STOCK_ANCS_WRITE_CP),
+                           (firmware.WP3_ANCS_DS_NOTIFY_CALL, firmware.WP3_STOCK_ANCS_DS_NOTIFY)):
+            self.assertEqual(wp3[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_bl(at, target), hex(at))
+        v5 = bytearray(firmware.WP3_STUB_HEADER_V5.size + 0x120)
+        base = firmware.APP_VBASE + firmware.WP3_STUB_OFFSET
+        hooks = (base + 0xE5, base + 0xE9, base + 0xED, base + 0xF1, base + 0xF5)
+        struct.pack_into("<4sI17I", v5, 0, b"WP3S", 5,
+                         base + 0x91, base + 0x95, base + 0x99, base + 0x9D, base + 0xA1,
+                         base + 0xA5, base + 0xA9, base + 0xAD, base + 0xB0,
+                         base + 0xB5, base + 0xB9, base + 0xC0,
+                         *hooks)
+        struct.pack_into("<BBHII5I", v5, 0xC0, firmware.WP3_WGT_ID, 0, 0, 0,
+                         base + 0x101, base + 0x105, base + 0x109, base + 0x10D, base + 0x111, base + 0x115)
+        out = bytearray(wp3)
+        firmware.add_stub_wp3(out, bytes(v5))
+        for at, _, new in (firmware.WP3_MSG_BODY_OFF_FIX, firmware.WP3_MSG_BLE_TITLE_LIMIT,
+                           firmware.WP3_MSG_DETAIL_TITLE_WRAP):
+            self.assertEqual(out[at - 0x10000000:at - 0x10000000 + len(new)], new, hex(at))
+        for at, hook in zip((firmware.WP3_MSG_TITLE_COPY_CALL, firmware.WP3_MSG_BODY_COPY_CALL,
+                             firmware.WP3_ANCS_TITLE_COPY_CALL, firmware.WP3_ANCS_REQ_ATTRS_CALL,
+                             firmware.WP3_ANCS_DS_NOTIFY_CALL), hooks):
+            self.assertEqual(out[at - 0x10000000:at - 0x10000000 + 4], firmware.thumb_bl(at, hook & ~1), hex(at))
+
 
 if __name__ == "__main__":
     unittest.main()
