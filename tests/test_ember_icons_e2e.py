@@ -15,7 +15,7 @@ from wp2apps import firmware, paths
 OUT = paths.ROOT / "runs" / "icons"
 PICTURES = 0x380437D8  # fw/wp2-stub/src/stock.rs
 STUB = paths.ROOT / "fw/wp2-stub/src"
-KEPT, ROWS, OURS = 15, 13, 4  # apps, rows of Settings, our own rows below them
+KEPT, ROWS, OURS = 15, 13, 5  # apps, rows of Settings, our own rows below them
 WHITE = b"\x9e\xf7"  # stock.rs GLYPH
 ICON_TYPE_VIEW = 0x8C  # icon_menu.rs
 ICONS_CFG = b"/NAND:/wp2apps/icons.cfg"
