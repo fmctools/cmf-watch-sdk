@@ -1200,6 +1200,21 @@ class FirmwareTest(unittest.TestCase):
         for a, b in changed:
             self.assertTrue(any(s <= a < s + 16 or a <= s < b for s in sites), f"unexpected change at {a:#x}")
 
+    @skipUnless(STOCK_WP3 is not None, "needs the stock jx402_08 1.0.1.77 app.bin (or WP3_STOCK_APP)")
+    def test_wp3_v5_instant_crown_click(self):
+        v4 = wp3_stub_v4(size=0x200)
+        off = firmware.WP3_KEY_REPORT_CALL - 0x10000000
+        orig = firmware.thumb_b_w(firmware.WP3_KEY_REPORT_CALL, firmware.WP3_STOCK_TIMER_START)
+        self.assertEqual(STOCK_WP3[off:off + 4], orig)
+        plain = firmware.patch_wp3(STOCK_WP3, v4)
+        self.assertEqual(plain[off:off + 4], orig)
+        v5 = bytearray(v4)
+        struct.pack_into("<I", v5, 4, 5)
+        hook = 0x102BD2E1
+        struct.pack_into("<I", v5, 8 + 4 * 12, hook)
+        out = firmware.patch_wp3(STOCK_WP3, bytes(v5))
+        self.assertEqual(out[off:off + 4], firmware.thumb_b_w(firmware.WP3_KEY_REPORT_CALL, hook & ~1))
+
     def test_wp3_v3_constants_match_the_model(self):
         m = MODEL_WP3
         self.assertEqual(hexes(m["heap_literals"]), list(firmware.WP3_HEAP_LITERALS))
