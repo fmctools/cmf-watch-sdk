@@ -174,6 +174,25 @@ for `thumbv7em-none-eabi` (`sdk/.cargo/config.toml` sets the target, `app.ld` an
 `<version>` is a `u32` shown in the loader menu as `v<version>`; nothing checks it, bump it so you can tell
 installs apart.
 
+### Sideload with a settings page
+
+To test a native app's settings on the phone, add `--settings` and `--bundle-output` to the app's
+`wp2apps pack` command. Keep any `--widget-icons` argument. For example, with the build above and a local
+`settings.html`, use fresh output paths:
+
+```bash
+uv run --locked wp2apps pack target/vibration-lab.bin \
+    --elf sdk/target/thumbv7em-none-eabi/release/vibration-lab --name vibration-lab --version 1 \
+    --output target/lab.wp2app --settings settings.html --bundle-output target/lab-sideload.wp2app
+```
+
+Use `lab.wp2app` for `wp2apps info`, `wp2apps install` and distribution as usual. Open `lab-sideload.wp2app`
+in a companion that supports bundled settings. It keeps the page on the phone and sends only the original
+watch package. The SDK's watch package parser rejects the extra bytes.
+
+The bundle starts with the exact bytes of `--output`, including the optional `WP2W` widget icons. Next come
+the HTML (1..262144 UTF-8 bytes), its byte count (little-endian `u32`) and the four ASCII bytes `FMC1`.
+
 ### Install and run
 
 Emulator (boot it as in README "Running in the emulator": `scripts/build-fw`, `wp2apps nor`, `scripts/emu` with

@@ -186,6 +186,13 @@ class InstallFlowTest(unittest.IsolatedAsyncioTestCase):
 
 
 class TrailerInstallTest(unittest.IsolatedAsyncioTestCase):
+    async def test_settings_bundle_rejected_before_transport(self):
+        watch = package.pack(bytes(64), name="w", version=1)
+        s = FakeSession(stub=10)
+        with self.assertRaises(ValueError):
+            await install.install(s, package.settings_bundle(watch, b"<p/>"))
+        self.assertFalse(s.calls)
+
     async def test_trailer_stripped_before_stub_10(self):
         data = package.pack(bytes(64), name="w", version=1, widget_icons=[bytes(package.WIDGET_ICON_BYTES)])
         plain = package.strip_trailer(data)
