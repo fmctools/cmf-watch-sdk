@@ -9,6 +9,7 @@
 pub mod applist;
 mod ble;
 mod card;
+mod emoji;
 mod fs;
 mod menu;
 
@@ -40,13 +41,21 @@ pub struct Header {
     pub ble: unsafe extern "C" fn(),
     /// version 4: the app widget's registry entry, id `model::WP3.wgt_free_id` (card.rs)
     pub widget: &'static card::WgtReg,
+    /// version 5: built-in emoji ROM open hook (emoji.rs) and ROM address filled by add_emoji_wp3
+    pub emoji_open: extern "C" fn(*mut u8, *const u8, u32) -> i32,
+    pub emoji_rom: u32,
+    /// version 5: global Twemoji + BMP emoji hooks for all native LVGL apps and stock views (emoji.rs)
+    pub font_open_tail: unsafe extern "C" fn(),
+    pub set_emoji_guard: unsafe extern "C" fn(),
+    pub lv_label_set_text: extern "C" fn(*mut u8, *const u8),
+    pub lv_draw_label: extern "C" fn(*mut u8, *const u8, *const u8, *const u8, *mut u8),
 }
 
 unsafe impl Sync for Header {}
 
 pub const HEADER: Header = Header {
     magic: *b"WP3S",
-    version: 4,
+    version: 5,
     wf_boot: wp3_wf_boot,
     wf_saved: wp3_wf_saved,
     power_down: wp3_power_down,
@@ -59,7 +68,17 @@ pub const HEADER: Header = Header {
     boot: wp3_boot,
     ble: ble::wp3_ble_default,
     widget: &card::WIDGET,
+    emoji_open: emoji::wp3_emoji_open,
+    emoji_rom: 0,
+    font_open_tail: emoji::wp3_font_open_tail,
+    set_emoji_guard: emoji::wp3_set_emoji_open_guard,
+    lv_label_set_text: emoji::wp3_lv_label_set_text,
+    lv_draw_label: emoji::wp3_lv_draw_label,
 };
+
+pub fn header_rom() -> *const u32 {
+    (0x1000_0000 + model::WP3.app_size + core::mem::offset_of!(Header, emoji_rom) as u32) as *const u32
+}
 
 const HEAP_INIT_LO: u32 = model::WP3.stock_heap_init & 0xFFFF;
 const HEAP_INIT_HI: u32 = model::WP3.stock_heap_init >> 16;
