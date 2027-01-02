@@ -15,7 +15,7 @@ pub const VALUE: usize = 10;
 pub const COLUMN: usize = CAPTION + 1 + VALUE;
 pub const COLUMNS_AT: usize = 3;
 pub const NO_ICON: u8 = 0xFF;
-/// `code` (stub 61): paint:u16 ‖ ink:u16 ‖ side:u8 ‖ bits[58] ‖ title[20] ‖ line[13] ‖ line[16] ‖ line[16]. A square
+/// `code` (stub 72): paint:u16 ‖ ink:u16 ‖ side:u8 ‖ bits[58] ‖ title[20] ‖ line[13] ‖ line[16] ‖ line[16]. A square
 /// code of `side` modules (1..=21: a version 1 QR), row by row from the top left, the first module in a byte's top
 /// bit, 1 = dark; the tile is filled with `paint` (RGB565) and the lines are written in `ink`. The wide tile shows
 /// the code with the title and the first two lines next to it.
@@ -88,7 +88,7 @@ pub fn card(rec: &[u8]) -> Option<Card> {
 pub fn first_stub(template: u8) -> Option<u32> {
     match template {
         T_TEXT | T_COLUMNS => Some(10), // not 9: that is the watch face guard, without templates
-        T_CODE => Some(61),
+        T_CODE => Some(72),
         _ => None,
     }
 }
@@ -189,7 +189,7 @@ mod tests {
         assert_eq!((r.len(), CODE_REC, code_line_at(2)), (128, 128, 112));
         assert_eq!(card(&r), Some(Card::Code));
         assert_eq!(code_colors(&r), (0x7C71, 0x2104));
-        assert!(accepts(&r, 61) && !accepts(&r, 60), "stub 61 draws it, 60 does not");
+        assert!(accepts(&r, 72) && !accepts(&r, 71), "stub 72 draws it, 71 does not");
         let mut px = vec![0u8; CODE_PX * CODE_PX * 3];
         code_pixels(&r, &mut px);
         fn at(px: &[u8], x: usize, y: usize) -> Vec<u8> {

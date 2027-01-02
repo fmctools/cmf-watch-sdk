@@ -605,9 +605,9 @@ if rc == -22 {
 - Example: `widget-columns`; `tests/test_widget_templates_e2e.py`. The phone can push the same card
   (`wp2apps widget set`, `docs/widget-push.md`).
 
-#### Code card (stub 61)
+#### Code card (stub 72)
 
-From stub 61 the tile can be a `code` card: the app's own two colors, a square code (a version 1 QR) on white
+From stub 72 the tile can be a `code` card: the app's own two colors, a square code (a version 1 QR) on white
 paper, a title and three lines. Build the record yourself and hand it to `api.widget_v2` (`docs/widget-push.md`
 has the bytes; `-22` means this watch can't, so fall back to `widget_columns` or `widget`).
 
