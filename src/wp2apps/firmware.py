@@ -239,6 +239,8 @@ WP3_STUB_HEADER_V3 = struct.Struct("<4sI11I")
 # version 4 adds the app widget's wgt_reg entry (firmwares/fmc/wp3-stub card.rs): a copy of the stock registry with it
 # as WP3_WGT_ID, and the app page views WP3_PAGE_VIEWS with the view proc
 WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
+# version 5 adds UTF-8 safe notification copy & iOS ANCS reassembly hooks (firmwares/fmc/wp3-stub/src/msg.rs)
+WP3_STUB_HEADER_V5 = struct.Struct("<4sI17I")
 # version 0x10 is Ember's (firmwares/ember/wp3-stub main.rs): version 4, then its own nine: view 1's proc, the
 # composer's post, the gesture table's scroll callback, CardList's read of the cards, the proc of a deleted view, the
 # text fonts' open, the picture of a slot's frame, the scroll bar's table (4) and the accent's (4 and the face colors)
@@ -247,8 +249,21 @@ WP3_STUB_HEADER_EMBER = struct.Struct("<4sI21I")
 WP3_STUB_HEADER_EMBER_11 = struct.Struct("<4sI22I")
 # version 0x12 adds the step to another color in the face editor
 WP3_STUB_HEADER_EMBER_12 = struct.Struct("<4sI23I")
+# version 0x13 is Ember on top of version 5's Header layout
+WP3_STUB_HEADER_EMBER_13 = struct.Struct("<4sI28I")
 WP3_HEADERS = {1: WP3_STUB_HEADER, 2: WP3_STUB_HEADER_V2, 3: WP3_STUB_HEADER_V3, 4: WP3_STUB_HEADER_V4,
-               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12}
+               5: WP3_STUB_HEADER_V5,
+               0x10: WP3_STUB_HEADER_EMBER, 0x11: WP3_STUB_HEADER_EMBER_11, 0x12: WP3_STUB_HEADER_EMBER_12,
+               0x13: WP3_STUB_HEADER_EMBER_13}
+# UTF-8 safe notification copy & iOS ANCS fixes (firmwares/fmc/wp3-stub/src/msg.rs)
+WP3_STOCK_MEMCPY = 0x101DDA9E
+WP3_MSG_BODY_OFF_FIX = (0x100B8080, bytes.fromhex("0b93"), bytes.fromhex("0b96"))
+WP3_MSG_TITLE_COPY_CALL, WP3_MSG_BODY_COPY_CALL = 0x100B8082, 0x100B80CC
+WP3_MSG_BLE_TITLE_LIMIT = (0x100C88F4, bytes.fromhex("3a2b"), bytes.fromhex("fe2b"))
+WP3_MSG_DETAIL_TITLE_WRAP = (0x10060116, bytes.fromhex("4b1c4ff6fe711940"), bytes.fromhex("490000bf00bf00bf"))
+WP3_ANCS_TITLE_COPY_CALL = 0x1003A32C
+WP3_ANCS_REQ_ATTRS_CALL, WP3_STOCK_ANCS_WRITE_CP = 0x1003AB8A, 0x1003AA4C
+WP3_ANCS_DS_NOTIFY_CALL, WP3_STOCK_ANCS_DS_NOTIFY = 0x1003A854, 0x10039398
 WP3_FACE_COLOR = (0x101CF1E0, 0x101CF0EC)  # as FACE_COLOR_CALL
 # Ember's sites (docs/recon.md "Watch 3 Pro: Ember"), as CTRL_*, POST_CALL, SCROLL_BAR and ACCENT_* on the Watch Pro 2
 WP3_CTRL_VIEW, WP3_CTRL_PRESENTER = 1, 0x1005A471
@@ -978,6 +993,7 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         raise ValueError("bad stub header")
     fields = WP3_HEADERS[version].unpack_from(stub)[2:]
     widget, ember = None, ()
+    msg_hooks: tuple[int, ...] = ()
     if version == 1:
         code, view_name, hooks = fields, None, ()
     else:
@@ -985,9 +1001,14 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
         code += hooks
         if version >= 4:
             widget = fields[11]
+        if version == 5:
+            msg_hooks = fields[12:17]
+            code += msg_hooks
+        elif version >= 0x13:
+            code += fields[12:17]
     base = APP_VBASE + WP3_STUB_OFFSET
     if version >= 0x10:
-        ember = fields[12:]
+        ember = fields[17:] if version >= 0x13 else fields[12:]
         for at, size in zip(ember[7:], (16, 20)):
             if at % 4 or not base <= at <= base + len(stub) - size:
                 raise ValueError("bad stub header")
@@ -1051,6 +1072,21 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
             put(out, lit, struct.pack("<I", WP3_HEAP_OLD), struct.pack("<I", WP3_HEAP_NEW))
         put(out, WP3_BOOT_CALL, thumb_bl(WP3_BOOT_CALL, WP3_STOCK_HEAP_INIT), thumb_bl(WP3_BOOT_CALL, boot & ~1))
         put(out, WP3_BLE_CALL, thumb_bl(WP3_BLE_CALL, WP3_STOCK_BLE_READ), thumb_bl(WP3_BLE_CALL, ble & ~1))
+    if msg_hooks:
+        msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify = msg_hooks
+        put(out, *WP3_MSG_BODY_OFF_FIX)
+        put(out, WP3_MSG_TITLE_COPY_CALL, thumb_bl(WP3_MSG_TITLE_COPY_CALL, WP3_STOCK_MEMCPY),
+            thumb_bl(WP3_MSG_TITLE_COPY_CALL, msg_copy_title & ~1))
+        put(out, WP3_MSG_BODY_COPY_CALL, thumb_bl(WP3_MSG_BODY_COPY_CALL, WP3_STOCK_MEMCPY),
+            thumb_bl(WP3_MSG_BODY_COPY_CALL, msg_copy_body & ~1))
+        put(out, *WP3_MSG_BLE_TITLE_LIMIT)
+        put(out, *WP3_MSG_DETAIL_TITLE_WRAP)
+        put(out, WP3_ANCS_TITLE_COPY_CALL, thumb_bl(WP3_ANCS_TITLE_COPY_CALL, WP3_STOCK_MEMCPY),
+            thumb_bl(WP3_ANCS_TITLE_COPY_CALL, ancs_copy_title & ~1))
+        put(out, WP3_ANCS_REQ_ATTRS_CALL, thumb_bl(WP3_ANCS_REQ_ATTRS_CALL, WP3_STOCK_ANCS_WRITE_CP),
+            thumb_bl(WP3_ANCS_REQ_ATTRS_CALL, ancs_req_attrs & ~1))
+        put(out, WP3_ANCS_DS_NOTIFY_CALL, thumb_bl(WP3_ANCS_DS_NOTIFY_CALL, WP3_STOCK_ANCS_DS_NOTIFY),
+            thumb_bl(WP3_ANCS_DS_NOTIFY_CALL, ancs_ds_notify & ~1))
     if ember:
         shade, post, scroll, cards_read, gone, font_open, slot_frame = ember[:7]
         dropped = set()

@@ -57,7 +57,7 @@ unsafe impl Sync for Ember {}
 #[used]
 #[unsafe(link_section = ".header")]
 static HEADER: Ember = Ember {
-    header: Header { version: 0x12, applist_list: list, applist_grid: grid, view_proc: loader_view, ..fmc_wp3_stub::HEADER },
+    header: Header { version: 0x13, applist_list: list, applist_grid: grid, view_proc: loader_view, ..fmc_wp3_stub::HEADER },
     shade: view_1,
     post: dots::wp2_post,
     scroll,

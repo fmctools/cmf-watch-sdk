@@ -28,55 +28,28 @@ struct AncsReasm {
 
 const _: () = assert!(core::mem::size_of::<AncsReasm>() as u32 <= PPG_REC - ANCS_REASM_ADDR);
 
-fn copy_utf8_safe(dst: *mut u8, src: *const u8, len: usize, max_bytes: usize) -> *mut u8 {
-    let mut n = if len > max_bytes { max_bytes } else { len };
-    unsafe {
-        let mut i = 0;
-        while i < n {
-            *dst.add(i) = *src.add(i);
-            i += 1;
-        }
-        // Trim any incomplete trailing UTF-8 sequence when truncation occurred
-        if len >= max_bytes && n > 0 {
-            let mut lead = n - 1;
-            // Walk back across continuation bytes (10xxxxxx)
-            while lead > 0 && (*dst.add(lead) & 0xC0) == 0x80 {
-                lead -= 1;
-            }
-            let b0 = *dst.add(lead);
-            let need = if b0 < 0x80 {
-                1
-            } else if (b0 & 0xE0) == 0xC0 {
-                2
-            } else if (b0 & 0xF0) == 0xE0 {
-                3
-            } else if (b0 & 0xF8) == 0xF0 {
-                4
-            } else {
-                // Stray continuation or invalid lead byte at start
-                0
-            };
-            if need == 0 || lead + need > n {
-                n = lead;
-            }
-        }
-        // Zero-terminate and clear remaining bytes up to max_bytes + 1
-        while n <= max_bytes {
-            *dst.add(n) = 0;
-            n += 1;
-        }
+fn copy_sanitized(dst: *mut u8, src: *const u8, len: usize, cap: usize) -> *mut u8 {
+    if dst.is_null() || cap == 0 {
+        return dst;
     }
+    let out = unsafe { core::slice::from_raw_parts_mut(dst, cap) };
+    if src.is_null() || len == 0 {
+        out.fill(0);
+        return dst;
+    }
+    let input = unsafe { core::slice::from_raw_parts(src, len) };
+    wp2_core::emoji::sanitize_notification(out, input);
     dst
 }
 
 /// Replaces `bl memcpy` at 0x100C463E for slot->title (60-byte buffer: max 59 UTF-8 bytes + NUL).
 pub extern "C" fn wp2_msg_copy_title(dst: *mut u8, src: *const u8, len: usize) -> *mut u8 {
-    copy_utf8_safe(dst, src, len, 59)
+    copy_sanitized(dst, src, len, 60)
 }
 
 /// Replaces `bl memcpy` at 0x100C468A for slot->body (181-byte buffer: max 180 UTF-8 bytes + NUL).
 pub extern "C" fn wp2_msg_copy_body(dst: *mut u8, src: *const u8, len: usize) -> *mut u8 {
-    copy_utf8_safe(dst, src, len, 180)
+    copy_sanitized(dst, src, len, 181)
 }
 
 /// Replaces `bl memcpy` at 0x100530E8 in the iOS ANCS Title attribute handler (attr_id == 1).
