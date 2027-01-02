@@ -133,6 +133,7 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 60 = Ember on the Watch Pro 2: the app list and Grid icons picked in Settings > Icon type (fw/icons/mine
 //      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
 //      in accent.rs `load`; no file = figOS's, as before. No new hook
+// 61 is not used
 // 62 = Ember and Cinder on the Watch Pro 2: Settings > Continuous tracking keeps the heart rate sensor on and records
 //      its raw samples (ppg.rs, TRACK_PATH, INFO of PPG_SLOT, header version 29)
 // 63 = Ember and Cinder on the Watch Pro 2: many pieces of the recording per request, and the stock's own sleep and stress
@@ -141,7 +142,23 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      SpO2 and stress with it (ppg.rs `checks`). No new hook
 // 65 = Ember and Cinder on the Watch Pro 2: today's activity, its goals and SpO2 after the sleep and stress (ppg.rs
 //      RECORDS), and a host sets the goals (proto::PpgOp::Goals). No new hook
-pub const STUB_VERSION: u32 = 65;
+// 66 = Watch 3 Pro: a crown click back the other way right after a finger scroll is no longer lost (crown.rs);
+//      stub header version 6
+// 67 = iPhone notifications closer to the phone's own (docs/notifications.md, wp2-core notice.rs): the icon pack in
+//      ICON_SLOT, the seen list (/NAND:/wp2apps/apps.seen, proto SEEN), the popup's app line, subtitle, whole message
+//      and action buttons; Watch 3 Pro only, stub header version 7
+// 68 = Watch 3 Pro: face and accent together (docs/accent-color.md, "Face and accent together"): a color picked in the
+//      stock face editor makes the accent setting follow the face (firmwares/fmc/wp3-stub accent.rs); stub header
+//      version 8. The loader sets the face's color when the user picks an accent. The Watch Pro 2 stub is unchanged
+// 69 = Watch 3 Pro: several app pages next to the face, one app at a time (docs/app-guide.md "Page"). The page in view
+//      takes the loader at its FOCUS (firmwares/fmc/wp3-stub menu.rs), the others show the app's name until then;
+//      the loader's "Add page" keeps the pages already there (cards::toggle_page `several`). No stub header change;
+//      the Watch Pro 2 stub is unchanged
+// 70 = Watch 3 Pro: the app pages apart from the stock card list (wp2-core pagelist.rs, /NAND:/wp2apps/pages), one per
+//      app slot at most, so six stock cards, a widget card and every page fit. The stub's card-list hook adds them
+//      after the stock entries at the pager's layout (firmwares/fmc/wp3-stub pager.rs); proto PAGES gets and sets them.
+//      Stub header version 9; the Watch Pro 2 stub is unchanged
+pub const STUB_VERSION: u32 = 70;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -152,6 +169,10 @@ pub fn has_volume(version: u32) -> bool {
 const _: () = assert!(STUB_VERSION >= crate::model::WP2.slots_stub && STUB_VERSION >= crate::model::WP3.slots_stub);
 /// the Watch 3 Pro's first stub with widget cards and app pages (the loader's sheet offers them from this one on)
 pub const STUB_WP3_CARDS: u32 = 32;
+/// the Watch 3 Pro's first stub with several app pages (the loader's "Add page" keeps the others from this one on)
+pub const STUB_WP3_PAGES: u32 = 69;
+/// the Watch 3 Pro's first stub that keeps the pages apart from the stock card list (`pagelist`, proto PAGES)
+pub const STUB_WP3_PAGE_LIST: u32 = 70;
 // INFO for this slot answers the stub's version instead of a package header; an older stub answers BadRequest
 pub const STUB_SLOT: u8 = 0xFE;
 // the emoji pack of stubs 15..32, /NAND:/wp2apps/M.pkg: refused now, and the file deleted at boot. Not to be reused: an
@@ -164,6 +185,13 @@ pub const SHELL_SIZE: u32 = 0x40_0000;
 pub const WASM_SLOT: u8 = 0xFB;
 // /NAND2:, a FAT volume in res_e (stub nand2.rs): INFO of this slot answers its state (StubRam::volume)
 pub const VOLUME_SLOT: u8 = 0xFA;
+// stub 67: BEGIN/DELETE for this slot install or remove the notification icon pack, /NAND:/wp2apps/T.pkg (notice.rs)
+pub const ICON_SLOT: u8 = 0xF8;
+// stub 67: the ANCS app ids the watch has seen (notice::Seen), read by the phone with proto SEEN
+pub const SEEN_PATH: &[u8] = b"/NAND:/wp2apps/apps.seen\0";
+/// stub 67: who decides which apps notify. Absent: every app (the stub opens the stock per-app mask for each
+/// notification, so no phone app is needed). A first byte `p`: the mask a phone app wrote, as stock.
+pub const NOTIFY_PATH: &[u8] = b"/NAND:/wp2apps/notify.cfg\0";
 // the pulse recorder (stub ppg.rs): INFO of this slot with an op (proto::PpgOp); BadRequest without it
 pub const PPG_SLOT: u8 = 0xF9;
 pub const STUB_RAM: u32 = 0x3871_EEC0;
@@ -287,6 +315,7 @@ pub fn slot_name(slot: u8) -> u8 {
         EMOJI_SLOT => b'M',
         SHELL_SLOT => b'S',
         WASM_SLOT => b'W',
+        ICON_SLOT => b'T',
         _ => SLOT_NAMES.get(usize::from(slot)).copied().unwrap_or(b'_'),
     }
 }
@@ -502,6 +531,86 @@ pub struct StubRam {
     pub music: u32,
 }
 
+/// Where `Wp3Ram` starts in the model's 4 KiB, right after StubRam's ceiling.
+pub const WP3_RAM_AT: u32 = 0xE00;
+
+/// The Watch 3 Pro FMC stub's own state (firmwares/fmc/wp3-stub), past StubRam's 0xE00 ceiling in the rest of the
+/// model's STUB_RAM_SIZE. The Watch Pro 2 keeps msg.rs's buffer and bat.rs's subscription there; the Watch 3 Pro uses
+/// neither, so StubRam stays as it is for every firmware. The stub zeroes it at boot with StubRam; read it only on a
+/// Watch 3 Pro, from a stub whose version has the field.
+#[repr(C)]
+pub struct Wp3Ram {
+    // goal buzz (stub header version 5, goal.rs): the type 5 widget states that opted in, the rhythm's lv_timer, the
+    // tick clock (ms) at the tap and the strength last sent to the chip
+    pub goal_widgets: [u32; crate::goal::WIDGETS],
+    pub goal_timer: u32,
+    pub goal_start: u32,
+    pub goal_sent: u8,
+    // notifications (stub 67, notice.rs): their state block in ResFbHeap, 0 until the first ANCS request
+    pub notice: u32,
+    // several app pages (stub 69, menu.rs). `page_focus_at` is the tick (ms) of the last FOCUS of a page
+    // view, `page_frame_at` that of the loader's first app frame on a page after it, 0 until then: the time from
+    // a swipe to the app's screen, kept for measuring it on a watch (RAM reads in the emulator)
+    pub page_focus_at: u32,
+    pub page_frame_at: u32,
+    // loader 13 on stub 69: the framebuffer of the page app the loader runs (0 = none) and 1 once that app drew into it.
+    // The stub copies that frame into `page_snap` when another page takes the loader and writes it into that page
+    // view's surface buffer, so the page slides in showing it; the loader puts it back in its framebuffer when the page
+    // takes the loader again. `page_snap`: RES blocks of one 466 x 466 RGB565 frame, newest first, 0 = none;
+    // `page_snap_slot[i]` is the app slot of `page_snap[i]`.
+    pub page_fb: u32,
+    pub page_drawn: u32,
+    pub page_snap: [u32; PAGE_SNAPS],
+    pub page_snap_slot: [u8; 4],
+    // the page list (stub 70, pagelist.rs): the app pages, read from /NAND:/wp2apps/pages once `pages_loaded` is 1, and
+    // `pager_ids` the RES block the card-list hook fills for the pager (two id arrays, one per stock pager record;
+    // pager.rs), 0 until the first layout
+    pub pages: crate::pagelist::List,
+    pub pages_loaded: u8,
+    pub pager_ids: u32,
+}
+
+/// How many page frames the stub keeps (each `SNAP_BYTES` of ResFbHeap).
+pub const PAGE_SNAPS: usize = 3;
+/// A snapshot block: one 466 x 466 RGB565 frame.
+pub const SNAP_BYTES: u32 = 466 * 466 * 2;
+
+impl Wp3Ram {
+    /// The snapshot of `slot`'s page: its index in `page_snap`.
+    pub fn snap_of(&self, slot: u8) -> Option<usize> {
+        (0..PAGE_SNAPS).find(|&i| self.page_snap[i] != 0 && self.page_snap_slot[i] == slot)
+    }
+
+    /// Takes snapshot `i` out of the table (the later ones move up) and returns its block, which the caller frees.
+    pub fn snap_remove(&mut self, i: usize) -> u32 {
+        let block = self.page_snap[i];
+        for j in i..PAGE_SNAPS - 1 {
+            self.page_snap[j] = self.page_snap[j + 1];
+            self.page_snap_slot[j] = self.page_snap_slot[j + 1];
+        }
+        self.page_snap[PAGE_SNAPS - 1] = 0;
+        self.page_snap_slot[PAGE_SNAPS - 1] = 0;
+        block
+    }
+
+    /// The oldest snapshot, the first to go when memory is short or the table is full.
+    pub fn snap_oldest(&self) -> Option<usize> {
+        (0..PAGE_SNAPS).rev().find(|&i| self.page_snap[i] != 0)
+    }
+
+    /// Puts `block` first as `slot`'s snapshot. The caller has made room (`snap_oldest` + `snap_remove`).
+    pub fn snap_insert(&mut self, slot: u8, block: u32) {
+        for j in (1..PAGE_SNAPS).rev() {
+            self.page_snap[j] = self.page_snap[j - 1];
+            self.page_snap_slot[j] = self.page_snap_slot[j - 1];
+        }
+        self.page_snap[0] = block;
+        self.page_snap_slot[0] = slot;
+    }
+}
+
+const _: () = assert!(WP3_RAM_AT as usize + core::mem::size_of::<Wp3Ram>() <= STUB_RAM_SIZE as usize);
+
 pub const NO_FACE: u8 = 0xFF;
 
 pub const VERSION_MAGIC: u32 = 0x5653_5057; // "WPSV"
@@ -534,6 +643,11 @@ pub const APP_PAUSED: u8 = 2;
 
 const _: () = assert!(core::mem::size_of::<StubRam>() <= 0xE00);
 
+/// The Watch 3 Pro's Wp3Ram (`stub_ram` is the model's StubRam address).
+pub fn wp3_ram(stub_ram: u32) -> &'static mut Wp3Ram {
+    unsafe { &mut *((stub_ram + WP3_RAM_AT) as *mut Wp3Ram) }
+}
+
 #[cfg(target_os = "none")]
 pub fn stub_ram() -> &'static mut StubRam {
     unsafe { &mut *(STUB_RAM as *mut StubRam) }
@@ -543,6 +657,41 @@ pub fn stub_ram() -> &'static mut StubRam {
 mod tests {
     use super::*;
     use core::mem::{offset_of, size_of};
+
+    #[test]
+    fn page_snaps_newest_first() {
+        let mut ram: Wp3Ram = unsafe { core::mem::zeroed() };
+        assert_eq!(ram.snap_of(0), None, "slot 0 is a real slot: an empty entry is a 0 block");
+        assert_eq!(ram.snap_oldest(), None);
+        ram.snap_insert(4, 0x100);
+        ram.snap_insert(1, 0x200);
+        ram.snap_insert(7, 0x300);
+        assert_eq!((ram.page_snap, &ram.page_snap_slot[..3]), ([0x300, 0x200, 0x100], &[7, 1, 4][..]));
+        assert_eq!((ram.snap_of(4), ram.snap_of(1), ram.snap_of(2)), (Some(2), Some(1), None));
+        // full: the oldest goes before a new one
+        let old = ram.snap_oldest().unwrap();
+        assert_eq!(ram.snap_remove(old), 0x100);
+        ram.snap_insert(2, 0x400);
+        assert_eq!(ram.page_snap, [0x400, 0x300, 0x200]);
+        // the middle one taken back by its page
+        assert_eq!(ram.snap_remove(ram.snap_of(7).unwrap()), 0x300);
+        assert_eq!((ram.page_snap, &ram.page_snap_slot[..2]), ([0x400, 0x200, 0], &[2, 1][..]));
+        assert_eq!(ram.snap_oldest(), Some(1));
+    }
+
+    #[test]
+    fn wp3_ram_offsets() {
+        // docs/abi-1.4.md, "Several pages and declarations over INFO": the pages' fields as RAM reads see them
+        assert_eq!(offset_of!(Wp3Ram, notice), 0x1C);
+        assert_eq!(offset_of!(Wp3Ram, page_focus_at), 0x20);
+        assert_eq!(offset_of!(Wp3Ram, page_fb), 0x28);
+        assert_eq!(offset_of!(Wp3Ram, page_snap), 0x30);
+        assert_eq!(offset_of!(Wp3Ram, page_snap_slot), 0x3C);
+        assert_eq!(offset_of!(Wp3Ram, pages), 0x40);
+        assert_eq!(offset_of!(Wp3Ram, pages_loaded), 0x59);
+        assert_eq!(offset_of!(Wp3Ram, pager_ids), 0x5C);
+        assert_eq!(size_of::<Wp3Ram>(), 0x60);
+    }
 
     #[test]
     fn stub_ram_offsets() {

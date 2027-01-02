@@ -188,6 +188,8 @@ mod view {
                 }
                 m.page = crate::plat::view::page_slot(view_id);
                 app::ON_PAGE.store(m.page.is_some(), Ordering::Release);
+                #[cfg(feature = "wp3")]
+                page_frame(m.page);
                 match m.page {
                     Some(slot) => launch_page(m, slot),
                     None => launch_widget(m),
@@ -242,6 +244,11 @@ mod view {
                 0
             }
             DELETE => {
+                // stub 69 copied the page's frame before this DELETE (when another page took the loader)
+                #[cfg(feature = "wp3")]
+                if crate::plat::stub_ram().version() >= wp2_core::layout::STUB_WP3_PAGES {
+                    crate::plat::wp3_ram().page_fb = 0;
+                }
                 swipe::clear();
                 app::stop_app();
                 #[cfg(not(feature = "wp3"))]
@@ -279,6 +286,29 @@ mod view {
         }
         let _ = launch;
         menu::scan(u32::MAX)
+    }
+
+    // Stub 69: tells the stub where a page app draws, so it can keep the frame when another page takes the loader, and
+    // puts a frame it kept for this page back first: the swipe back shows the page as it was until its app draws.
+    #[cfg(feature = "wp3")]
+    fn page_frame(page: Option<u8>) {
+        use wp2_core::layout::{SNAP_BYTES, STUB_WP3_PAGES};
+        if crate::plat::stub_ram().version() < STUB_WP3_PAGES {
+            return;
+        }
+        let ram = crate::plat::wp3_ram();
+        ram.page_fb = 0;
+        ram.page_drawn = 0;
+        let (Some(slot), Some(fb)) = (page, ui::canvas()) else { return };
+        let fb = fb.px.as_mut_ptr() as *mut u8;
+        ram.page_fb = fb as u32;
+        if let Some(i) = ram.snap_of(slot) {
+            let block = ram.snap_remove(i) as *mut u8;
+            unsafe { core::ptr::copy_nonoverlapping(block, fb, SNAP_BYTES as usize) };
+            crate::plat::load::sync_psram(fb, ui::FB_BYTES);
+            unsafe { crate::plat::heap::free(crate::plat::heap::RES, block) };
+            ram.page_drawn = 1;
+        }
     }
 
     fn show_app(on: bool) {
@@ -605,7 +635,13 @@ mod view {
                 n += 1;
             }
             if entry.features & F_PAGE != 0 {
-                let on = has_page(f, &c, entry.slot);
+                let on = if page_list() {
+                    let list = *wp2_core::pagelist::get(crate::plat::HEAP_MODEL, crate::plat::stub_ram());
+                    let (k, order) = wp2_core::pagelist::order(f, &list, &c[..f.bytes]);
+                    order[..k].contains(&entry.slot)
+                } else {
+                    has_page(f, &c, entry.slot)
+                };
                 b[n] = r(Glyph::Page, b"Page", if on { b"Next to the face" } else { b"Add next to the face" }, on, ASK_PAGE);
                 n += 1;
             }
@@ -672,6 +708,11 @@ mod view {
 
     // The stub draws app widgets and has page views: every Watch Pro 2 stub the loader runs on; on the Watch 3 Pro
     // from stub 32 (an older one has no widget 0x18 and no views 0x151.., so a card for them would show nothing)
+    /// stub 70 keeps the app pages apart from the stock card list (wp2_core::pagelist)
+    fn page_list() -> bool {
+        cfg!(feature = "wp3") && crate::plat::stub_ram().version() >= wp2_core::layout::STUB_WP3_PAGE_LIST
+    }
+
     fn cards_here() -> bool {
         #[cfg(not(feature = "wp3"))]
         return true;
@@ -699,7 +740,15 @@ mod view {
             ASK_PAGE if cards_here() => {
                 #[cfg(not(feature = "wp3"))]
                 fs::unlink(crate::crash::guard::path(false)); // picked again: a new chance after a crash
-                cards::edit(model, |f, c| cards::toggle_page(f, c, entry.slot).is_ok());
+                if page_list() {
+                    wp2_core::pagelist::edit(model, crate::plat::stub_ram(), |l| {
+                        l.toggle(entry.slot);
+                        true
+                    });
+                    return crate::cards_to_nor();
+                }
+                let several = cfg!(feature = "wp3") && crate::plat::stub_ram().version() >= layout::STUB_WP3_PAGES;
+                cards::edit(model, |f, c| cards::toggle_page(f, c, entry.slot, several).is_ok());
                 return crate::cards_to_nor();
             }
             #[cfg(not(feature = "wp3"))] ASK_FACE => {
@@ -722,6 +771,9 @@ mod view {
         }
         if cards_here() {
             cards::edit(model, |f, c| cards::forget(f, c, entry.slot));
+            if page_list() {
+                wp2_core::pagelist::edit(model, crate::plat::stub_ram(), |l| l.remove(entry.slot));
+            }
             crate::cards_to_nor();
         }
         fs::unlink(&layout::slot_path(entry.slot, false));
@@ -859,6 +911,19 @@ mod view {
             let ram = crate::plat::stub_ram();
             if ram.version() >= 19 {
                 ram.open_ready = 1;
+            }
+        }
+        // stub 69: the tick of the page app's first frame since the page's FOCUS (stub menu.rs), for measuring a swipe
+        #[cfg(feature = "wp3")]
+        {
+            if m.page.is_some() && up && app::running()
+                && crate::plat::stub_ram().version() >= wp2_core::layout::STUB_WP3_PAGES
+            {
+                let ram = crate::plat::wp3_ram();
+                ram.page_drawn = 1;
+                if ram.page_focus_at != 0 && ram.page_frame_at == 0 {
+                    ram.page_frame_at = app::millis() | 1;
+                }
             }
         }
     }

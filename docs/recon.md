@@ -925,6 +925,47 @@ committed):
 | Weather's own record | Weather writes its own text record ("Weather", or "Open the app" with no data) each time it runs: from the card, the list or its page. A page next to the face is created at boot and runs its app, so with Weather on a page the card shows Weather's record after a reboot until the phone pushes again. PUSH takes one new write per record per 60 s (the same bytes again cost nothing) and answers LATER with the ms left before that | high (emulator) |
 | rustc 1.100.1 | written inline in `degree_label`, the build read `lv_obj_create`'s and `label`'s results from r11 and r1 instead of r0, so the ring went to `lv_obj_set_size(NULL)` and the watch faulted at every boot with a columns record. `ring_after` is its own `#[inline(never)]` function now; check the disassembly after changes there | high (disassembly + gdb) |
 
+### Several pages (stub 69, loader 13, Watch 3 Pro)
+
+The stub keeps one loader (one RES block, `StubRam.loader_view`) and hands it to whichever page view gets `FOCUS`
+(`firmwares/fmc/wp3-stub/src/menu.rs`, `page_msg`). The old holder's instance gets `DELETE` (its app stops), the new
+view's `PRELOAD` loads the loader again, and its `LAYOUT` starts the app, the path the install-under-a-page reload
+already used. A page that does not hold the loader shows the last frame its app drew, written into its view's buffer
+(rows below), or black when there is none. At the face's layout the page nearest the face keeps the
+loader (`takes`, by `pagelist::order` from stub 70).
+
+Emulator runs (2026-12-23, stock 1.0.1.77 + stub 69 + loader 13; apps calendar 0, hello 1, herdr-agents 2, weather 3;
+the card list written by 0x906D as `M25 M26 M27 M28 W(12 11 13 21) V340 V339 V338`, one stock screen dropped to fit
+8; frames not committed):
+
+| Item | Finding | Confidence |
+|---|---|---|
+| Order | from the face, right swipes give 338, 339, 340 (slots 1, 2, 3), left swipes 339, 338, the face; each page shows its own app (hello's page, herdr-agents, weather) | high (emulator) |
+| One app | `running_slot` (`StubRam +6`) follows the page in view: 1, 2, 3, 2, 1. The page left behind gets DEFOCUS, and its loader instance DELETE when the next page takes it (the stub's message trace, `StubRam.trace`) | high (RAM reads) |
+| App start after a swipe | `page_frame_at - page_focus_at` (the app's own first frame): 511 to 674 ms per handover on the final build (loader reload plus the app's start), with or without a kept frame. The kept frame covers that time (next rows) | high (RAM reads, emulator timing) |
+| Kept frames | before the stub sends DELETE to the page that gives the loader up, it copies the loader's framebuffer (`page_fb`, once `page_drawn`) into a 434 KB RES block: at most 3 (`PAGE_SNAPS`), and only while 1.5 MiB stays free; the oldest goes first. It writes that frame into the page view's own surface buffer at once and again at each LAYOUT of the view (`snap::paint`), and the loader copies it into its framebuffer at the page's LAYOUT and frees the block. Seen: the table holds slots `[1]`, `[2, 1]`, `[3, 2]`; free RES 2.08 MB with one frame kept | high (RAM reads) |
+| What a swipe shows | a frame taken as the finger lifts shows the incoming page already sliding in with its last frame ("hello page"); the app's own first frame comes 531 ms after FOCUS (`page_frame_at`). Without the paint the page slid in black: a view out of focus keeps one surface buffer, the watch gives it a blank one at DEFOCUS, and LVGL does not draw that view again, so a stand-in made with LVGL objects never shows: a name label and an `lv_img` of the frame were tried (pages3, pages4 builds) and both stayed black. Frames taken with the finger held mid-drag come out black in the emulator, the page in view included, so they say nothing about the neighbor | high (emulator frames, buffer dumps) |
+| View list (1.0.1.77) | head `*(u32 *)0x3805CFB4` (a literal in the view manager's functions near `0x101A0C3C`); node `+0` next, `+4` view record (id u16 at `+0xC`), `+0x20` LVGL display, `+0x24` surface (= node + `0x38`, as the UART's `view N created (inst, surface)` shows). Surface `+0x10` buffers[2], `+0x18` u8 count (1 out of focus, 2 for the face); buffer `+0` pixels (RGB565), `+4` format `0x20`, `+8` u16 w, h | high (RAM walk; 0x152 and 0x153 found by id) |
+| Long press | in the stock app list, a long press on Herdr Agents and "Page" with Hello's page up gives `... V339 V338`: the new page goes after the others, farthest from the face, and both swipe in. On Hello, the sheet's Page row reads "Next to the face"; a tap leaves `... V339` | high (emulator) |
+| Phone order | `pages 3,1` over 0x906D with no reboot: the next swipes give 340 then 338, then the widget card 0xD0 | high (emulator) |
+| Install under a page | an install while a page shows (`install markets`, slot 4) leaves the pages and their order as they were | high (emulator) |
+| Reboot | after `AT REBOOT` the list read back is the one written, and the swipes give the same pages | high (emulator) |
+| Card ceiling | 8 entries: property `0x32` is 8 x 36 B plus wrap (290 B, saved as is), the 0x906D set refuses a count over 8, and the layout walks at most 8. On stub 69 pages, widget cards and the stock screens share them. Stub 70 keeps the pages out of it ("Page list" below) | high (disassembly above, 0x906D) |
+| Stock bind in the emulator | after `AT SETSECRET` on a running watch the stock's 0x8047 check fails ("check random fail") until a reboot: it keeps the secret it read at boot. The e2e driver reboots once before its first stock command | high (UART) |
+
+### Page list (stub 70, loader 14, Watch 3 Pro)
+
+The pages leave the card list: the stub keeps its own list (`wp2_core::pagelist`, `/NAND:/wp2apps/pages`) and adds the
+pages to the pager's ids when the face lays out its neighbours (`firmwares/fmc/wp3-stub/src/pager.rs`). The stored
+record stays stock, so stock firmware reads it.
+
+| What | Finding | Confidence |
+|---|---|---|
+| CardList | `0x100949DC (u16 *ids, u32 max) -> count`: reads property `0x32`, at most `max` and 8 view ids. Called from the two pager builders `0x10044CE0` (bl at `0x10044D20`) and `0x10044F4C` (bl at `0x10044F76`, which flips `0x38003259` between the records) | high (disassembly) |
+| Pager records | `0x3800187C` and `0x380018A8`: `{u8 0, u8 3, u8 count, u8, u16 *ids (+4), u8 *flags (+8), u32 *args (+0xC)}`. The builders write the face (0x10) at `ids[0]`, call CardList for `ids + 1`, store count + 1. Stock arrays: ids `0x38002E6C` / `0x38002E7E` (9 u16), flags `0x1023AA0E`, args 0 | high (disassembly, RAM reads) |
+| Index to view | `0x1019E04C`: index < count gives `ids[index]`, count and count + 1 two extra ids at record `+0x12`. The view cache's state is at `0x3805CE4C` (`+0` record, `+4` a bit per created index, `+0xA` current index, s8) | high (disassembly) |
+| View flags | the view cache's create (`0x1019E2B8`) ORs `flags[index]` and 0x40 into the new view's flags. The stock array is `20 00 00 00 00 00 00 00 00` and then `*** JX APP Firmware Version`: from index 9 the flags read `0x2A`, whose bit 3 makes the view floating, and the second floating view is refused ("view N only 1 floating view allowed", `0x101A2FC2`). Seen with 6 stock entries and 6 pages: index 10 opened as floating (flags `0xEB`), 11 and 12 refused, the swipe stuck. The stub gives each record a flags array of 33 (the stock 9, then 0) | high (disassembly, UART) |
+
 ## Stock watch faces over BLE: set active, delete (0xFFFF9055)
 
 For FMC Companion (tap = make active, context menu = delete). Ghidra (`scripts/recon/decomp`) on the BLE dispatcher
@@ -1841,3 +1882,57 @@ patched site in `src/wp2apps/firmware.py` (`WP3_POST_CALLS`, `WP3_GESTURE_SCROLL
 - The stock already has the animation of opening a view and the back swipe that follows the finger.
 - Stacks at their lowest in the emulator: `displayworkq` 272 bytes free, the same as without Ember; `lvglworkq` 452
   (580 without).
+## Goal buzz (Watch 3 Pro, stub header version 5)
+
+A face's type 5 procedural widget (Briqbot's tap-through clips) can ask for a buzz on its goal clips. The flag is bit
+value 2 at payload offset 0x14 of the face's 0x5C record (`goal::GOAL_BUZZ`; value 1 is the Pro 2's replay-on-wake
+flag). The stock firmware never reads that byte (create 0x100D7F25 and update 0x101D5C83 read the record's other
+fields only), so a flagged face behaves the same on stock 1.0.1.77: tested in the emulator, no fault, no buzz.
+
+- Widget type table 0x1022082C, entries of 0x18 bytes (type, create, destroy, update, tick, optional). Entry 5:
+  create word at 0x102208A8 (0x100D7F25), destroy word at 0x102208AC (0x101D5C4D). The patcher swaps both words.
+- Type 5 create allocates 0x1C bytes of state at record+0x24 and registers the tap handler 0x101D5C1F (event code 7,
+  user data = state) through the literal at 0x100D7FAC, the only reference to that value. The patcher points the
+  literal at the stub's handler, which calls the stock one first.
+- The stock handler sets state+0x14 = (clip + 1) % 3. The stub buzzes after the handler when the new clip is 1 or 2.
+- The rhythm runs on an lv_timer (20 ms) that reads `sys_clock_tick_get` (ms). It does not count ticks, because LVGL
+  runs the timer about every 33 ms in the emulator and counting stretched every blast. Pattern 260 on, 120 off,
+  260 on, 120 off, 680 on. Every blast stays under the chip's 1 s continuous re-arm.
+- The state (the flagged widgets, the timer, the tap's tick, the last strength) is in `layout::Wp3Ram`, past
+  StubRam's 0xE00 ceiling: StubRam itself is full.
+- `stock_vibrate` 0x100DA77D goes straight to the haptic driver's ops (`*0x380270AC`, ops+0x18) and checks no user
+  setting, so the watch's vibration level and Do Not Disturb do not mute it.
+- Emulator proof (motor.log, two goal taps then one back to the clock): flagged face 3 blasts per goal tap and none on
+  the third tap; the same face unflagged and the flagged face on stock firmware: nothing.
+
+## Crown reversal after a finger scroll (Watch 3 Pro, stub header version 6)
+
+On a list the crown scrolls (flag `1 << 30`, `docs/abi-1.2.md` "Crown"), the first crown click back the other way
+after a finger scroll did nothing, in the stock app list and Settings as in app lists. Each detent turns into a 2 px
+scroll vector, and the scroll object picker keeps a running sum the vertical branch never clears.
+
+| Fact | Detail | Confidence |
+|---|---|---|
+| Crown path | indev proc `0x101375B8`; `r4` the indev, `r7 = r4 + 4` its proc (`adds r7, r4, #4` at `0x10137714`). Knob flag check at `0x10137878`, step at `0x10137886`: `enc_diff > 0 ? -2 : 2` | high (static) |
+| Vertical branch `0x101378A4` | `movs r1, #0; strd r2, r1, [r4, #0x34]; str r1, [r4, #0x30]`: vect.y = step, scroll_sum.x = 0, vect.x = 0. scroll_sum.y (`r4 + 0x3C`) is left as it was | high (static) |
+| Horizontal branch `0x10137926` | `strdne r2, r1, [r4, #0x30]; strne r1, [r4, #0x3C]`: vect.x = step, vect.y = 0, scroll_sum.y = 0 (the other axis) | high (static) |
+| Picker `0x101E3D90` (`r0` = proc) | adds vect to scroll_sum first (`proc + 0x2C/0x30` into `+0x34/0x38`, so indev `+0x30/0x34` into `+0x38/0x3C`), then looks for an object that scrolls that way by at least 2 px. Called with `r1 = 2` at `0x101378C0`; NULL puts the old act_obj back and the detent is dropped | high (static) |
+| The lost click | after a finger scroll each detent leaves its 2 px in scroll_sum.y; the first detent back only cancels it to 0 and the picker finds nothing | high (emulator: one shift of 0 at each reversal on stock, none with the hook) |
+| Hook site `0x101378A6` | the `strd` (`c4 e9 0d 21`), the only 4-byte instruction of the branch, becomes `bl` to the stub's `crown::wp3_crown_vertical`: the same `strd`, then `str r1, [r4, #0x3C]`, `bx lr`. `r1` stays 0 for the stock `str` after it; `lr` is free (the proc pushed it and calls `bl` all through). Stub header field 16 | high (static, emulator) |
+| Watch Pro 2 1.0.0.73 | the same code: knob path at `0x101269FE`, vertical branch `0x10126A36` (`strd sl, r2, [r4, #0x34]; str r2, [r4, #0x30]`, no `+0x3C`), horizontal `0x10126AC2` clears `+0x3C`, picker `0x101C51FE`. Not hooked | high (static); not run |
+
+## Face colors and the stock orange (Watch 3 Pro; stub header version 8 hooks the editor)
+
+| Fact | Detail | Confidence |
+|---|---|---|
+| Face color table | `0x10235316` (the literal at `0x100D2C84`; an earlier note said `0x1023531A`, which is 4 bytes in), seven RGB565 `u16`: `FA23 5AEC D0C4 FE20 1D8B F719 D73A` (Orange, Grey, Red, Yellow, Green, Cream, Mint); getter `0x100D2C74` (index in, color out). One table for every stock face | high (static, emulator: each face color drawn) |
+| Entry `+7` | index + 1; 0 = never set, and each themed layer uses its own default index from the face resources (`0x101D5772`, `0x101D57E6`, `0x101D584E`, `0x101D58CA`) | high (static, emulator) |
+| Colour page | shown when bit `0x02` of the entry's att byte (`+4`) is set. Stock list in the emulator fixture: `0x112` Duskscape att `0x0A`, `0x114` Lumen Beam `0x08`, `0x113` CitrusDash `0x0E`, `0x335` Vive Lite, `0x336` BriqBot, `0x337` Rainbow Lollipop, `0x338` DataPulse `0x08` | high (emulator) |
+| set_color `0x100D5A94` | `(list index, color index from 0)`: refuses a photo face (kind check), writes `+7`. get `0x100D5BB0` answers -8 when unset | high (static, emulator) |
+| Face editor | view `0x100A5DC4`; its dot scroller `0x101CF0EC` calls set_color at `0x101CF128` (`06 f7 b4 fc`) when the editor opens (the current color, or the default) and on each vertical swipe (`0x101CF1BE`, up = next). Leaving the editor (`0x100A5D84`) calls `WfmPara_Save` `0x100D577C` (the RAM mirror; NOR type 1 at power off) | high (static, emulator) |
+| Off-screen write | a color written while the face is not shown appears when the clock view is rebuilt | high (emulator) |
+| "Already the last colour" | `0x10268396` belongs to the flashlight (`0x10080FC0`), not the face editor | high (static) |
+| Stock orange | (not patched by FMC: Ember's setter hooks draw the accent, "Watch 3 Pro: Ember") `0xFA23` appears in code only as `movw rN, #0xFA23`, 75 times, each in a function that pushed `lr` and none in an IT block, plus palette entry 0. No other shade of it in code. Calls that take it: text color `0x101E662E` (28), bg color `0x101E64A4` (15), style text color `0x101EBC82` (8), arc color `0x101E65FA` (7), `0x100CF89C` (4), chart series `0x10144748` (3), others | high (static) |
+| Kept stock | `0x10075FC4` (ACT_CALORIES text), `0x10075B44` and `0x1005CE58` (chart series), `0x10064568` (sleep sporadic bars), `0x1007EFA0` (vitality bars), `0x1009AC48` (pressure chart series): data colors next to fixed orange bitmaps | medium (static; the emulator has no data to draw them) |
+| Bitmaps | app icons, the Activity flame, the sleep moon and the "No record" note are orange images, untouched by any `movw` | high (emulator) |
+| Emulator quirk | CitrusDash's tint draws with red and blue swapped (Orange shows blue); its picker preview is orange | high (emulator); not checked on a watch |
