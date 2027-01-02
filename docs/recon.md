@@ -1841,3 +1841,57 @@ patched site in `src/wp2apps/firmware.py` (`WP3_POST_CALLS`, `WP3_GESTURE_SCROLL
 - The stock already has the animation of opening a view and the back swipe that follows the finger.
 - Stacks at their lowest in the emulator: `displayworkq` 272 bytes free, the same as without Ember; `lvglworkq` 452
   (580 without).
+## Goal buzz (Watch 3 Pro, stub header version 5)
+
+A face's type 5 procedural widget (Briqbot's tap-through clips) can ask for a buzz on its goal clips. The flag is bit
+value 2 at payload offset 0x14 of the face's 0x5C record (`goal::GOAL_BUZZ`; value 1 is the Pro 2's replay-on-wake
+flag). The stock firmware never reads that byte (create 0x100D7F25 and update 0x101D5C83 read the record's other
+fields only), so a flagged face behaves the same on stock 1.0.1.77: tested in the emulator, no fault, no buzz.
+
+- Widget type table 0x1022082C, entries of 0x18 bytes (type, create, destroy, update, tick, optional). Entry 5:
+  create word at 0x102208A8 (0x100D7F25), destroy word at 0x102208AC (0x101D5C4D). The patcher swaps both words.
+- Type 5 create allocates 0x1C bytes of state at record+0x24 and registers the tap handler 0x101D5C1F (event code 7,
+  user data = state) through the literal at 0x100D7FAC, the only reference to that value. The patcher points the
+  literal at the stub's handler, which calls the stock one first.
+- The stock handler sets state+0x14 = (clip + 1) % 3. The stub buzzes after the handler when the new clip is 1 or 2.
+- The rhythm runs on an lv_timer (20 ms) that reads `sys_clock_tick_get` (ms). It does not count ticks, because LVGL
+  runs the timer about every 33 ms in the emulator and counting stretched every blast. Pattern 260 on, 120 off,
+  260 on, 120 off, 680 on. Every blast stays under the chip's 1 s continuous re-arm.
+- The state (the flagged widgets, the timer, the tap's tick, the last strength) is in `layout::Wp3Ram`, past
+  StubRam's 0xE00 ceiling: StubRam itself is full.
+- `stock_vibrate` 0x100DA77D goes straight to the haptic driver's ops (`*0x380270AC`, ops+0x18) and checks no user
+  setting, so the watch's vibration level and Do Not Disturb do not mute it.
+- Emulator proof (motor.log, two goal taps then one back to the clock): flagged face 3 blasts per goal tap and none on
+  the third tap; the same face unflagged and the flagged face on stock firmware: nothing.
+
+## Crown reversal after a finger scroll (Watch 3 Pro, stub header version 6)
+
+On a list the crown scrolls (flag `1 << 30`, `docs/abi-1.2.md` "Crown"), the first crown click back the other way
+after a finger scroll did nothing, in the stock app list and Settings as in app lists. Each detent turns into a 2 px
+scroll vector, and the scroll object picker keeps a running sum the vertical branch never clears.
+
+| Fact | Detail | Confidence |
+|---|---|---|
+| Crown path | indev proc `0x101375B8`; `r4` the indev, `r7 = r4 + 4` its proc (`adds r7, r4, #4` at `0x10137714`). Knob flag check at `0x10137878`, step at `0x10137886`: `enc_diff > 0 ? -2 : 2` | high (static) |
+| Vertical branch `0x101378A4` | `movs r1, #0; strd r2, r1, [r4, #0x34]; str r1, [r4, #0x30]`: vect.y = step, scroll_sum.x = 0, vect.x = 0. scroll_sum.y (`r4 + 0x3C`) is left as it was | high (static) |
+| Horizontal branch `0x10137926` | `strdne r2, r1, [r4, #0x30]; strne r1, [r4, #0x3C]`: vect.x = step, vect.y = 0, scroll_sum.y = 0 (the other axis) | high (static) |
+| Picker `0x101E3D90` (`r0` = proc) | adds vect to scroll_sum first (`proc + 0x2C/0x30` into `+0x34/0x38`, so indev `+0x30/0x34` into `+0x38/0x3C`), then looks for an object that scrolls that way by at least 2 px. Called with `r1 = 2` at `0x101378C0`; NULL puts the old act_obj back and the detent is dropped | high (static) |
+| The lost click | after a finger scroll each detent leaves its 2 px in scroll_sum.y; the first detent back only cancels it to 0 and the picker finds nothing | high (emulator: one shift of 0 at each reversal on stock, none with the hook) |
+| Hook site `0x101378A6` | the `strd` (`c4 e9 0d 21`), the only 4-byte instruction of the branch, becomes `bl` to the stub's `crown::wp3_crown_vertical`: the same `strd`, then `str r1, [r4, #0x3C]`, `bx lr`. `r1` stays 0 for the stock `str` after it; `lr` is free (the proc pushed it and calls `bl` all through). Stub header field 16 | high (static, emulator) |
+| Watch Pro 2 1.0.0.73 | the same code: knob path at `0x101269FE`, vertical branch `0x10126A36` (`strd sl, r2, [r4, #0x34]; str r2, [r4, #0x30]`, no `+0x3C`), horizontal `0x10126AC2` clears `+0x3C`, picker `0x101C51FE`. Not hooked | high (static); not run |
+
+## Face colors and the stock orange (Watch 3 Pro; stub header version 8 hooks the editor)
+
+| Fact | Detail | Confidence |
+|---|---|---|
+| Face color table | `0x10235316` (the literal at `0x100D2C84`; an earlier note said `0x1023531A`, which is 4 bytes in), seven RGB565 `u16`: `FA23 5AEC D0C4 FE20 1D8B F719 D73A` (Orange, Grey, Red, Yellow, Green, Cream, Mint); getter `0x100D2C74` (index in, color out). One table for every stock face | high (static, emulator: each face color drawn) |
+| Entry `+7` | index + 1; 0 = never set, and each themed layer uses its own default index from the face resources (`0x101D5772`, `0x101D57E6`, `0x101D584E`, `0x101D58CA`) | high (static, emulator) |
+| Colour page | shown when bit `0x02` of the entry's att byte (`+4`) is set. Stock list in the emulator fixture: `0x112` Duskscape att `0x0A`, `0x114` Lumen Beam `0x08`, `0x113` CitrusDash `0x0E`, `0x335` Vive Lite, `0x336` BriqBot, `0x337` Rainbow Lollipop, `0x338` DataPulse `0x08` | high (emulator) |
+| set_color `0x100D5A94` | `(list index, color index from 0)`: refuses a photo face (kind check), writes `+7`. get `0x100D5BB0` answers -8 when unset | high (static, emulator) |
+| Face editor | view `0x100A5DC4`; its dot scroller `0x101CF0EC` calls set_color at `0x101CF128` (`06 f7 b4 fc`) when the editor opens (the current color, or the default) and on each vertical swipe (`0x101CF1BE`, up = next). Leaving the editor (`0x100A5D84`) calls `WfmPara_Save` `0x100D577C` (the RAM mirror; NOR type 1 at power off) | high (static, emulator) |
+| Off-screen write | a color written while the face is not shown appears when the clock view is rebuilt | high (emulator) |
+| "Already the last colour" | `0x10268396` belongs to the flashlight (`0x10080FC0`), not the face editor | high (static) |
+| Stock orange | (not patched by FMC: Ember's setter hooks draw the accent, "Watch 3 Pro: Ember") `0xFA23` appears in code only as `movw rN, #0xFA23`, 75 times, each in a function that pushed `lr` and none in an IT block, plus palette entry 0. No other shade of it in code. Calls that take it: text color `0x101E662E` (28), bg color `0x101E64A4` (15), style text color `0x101EBC82` (8), arc color `0x101E65FA` (7), `0x100CF89C` (4), chart series `0x10144748` (3), others | high (static) |
+| Kept stock | `0x10075FC4` (ACT_CALORIES text), `0x10075B44` and `0x1005CE58` (chart series), `0x10064568` (sleep sporadic bars), `0x1007EFA0` (vitality bars), `0x1009AC48` (pressure chart series): data colors next to fixed orange bitmaps | medium (static; the emulator has no data to draw them) |
+| Bitmaps | app icons, the Activity flame, the sleep moon and the "No record" note are orange images, untouched by any `movw` | high (emulator) |
+| Emulator quirk | CitrusDash's tint draws with red and blue swapped (Orange shows blue); its picker preview is orange | high (emulator); not checked on a watch |
