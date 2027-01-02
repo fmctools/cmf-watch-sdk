@@ -10,6 +10,7 @@ pub extern "C" fn wp2_wf_boot(para: *mut u8) -> i32 {
     crate::alarm::boot();
     crate::vibration::boot();
     crate::ppg::boot();
+    crate::walk::boot();
     unsafe { wfguard::boot(&WP2, para, TIMERS) }
 }
 

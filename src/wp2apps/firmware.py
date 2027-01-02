@@ -139,6 +139,12 @@ HEART_CALL, STOCK_HEART = 0x101050E4, 0x10104B8C
 # "Beat intervals")
 STUB_HEADER_V29 = struct.Struct(STUB_HEADER_V28.format + "I")
 PPG_CALLS, STOCK_PPG = (0x10104C2E, 0x10104D96), 0x101048A0
+# header version 30 adds the walk that counts from its beginning (walk.rs, docs/recon.md "Workout detection"): its five
+# hooks in the order of the header, as (site, stock target); the last one is also a tail call
+STUB_HEADER_V30 = struct.Struct(STUB_HEADER_V29.format + "5I")
+WALK_CALLS = ((0x100E2F8E, 0x100C85A8), (0x1006C93A, 0x1007F4B8), (0x100771F8, 0x100C9434), (0x100E2FB4, 0x100C85F0),
+              (0x100C9348, 0x100C8A50))
+WALK_SAVE_TAIL = 0x100C8BCA
 MUSIC_VIEW, MUSIC_PRESENTER = 0x90, 0x10073F59
 ACTIVITY_VIEW, ACTIVITY_PRESENTER = 0x79, 0x10081DF5
 MUSIC_WGT, STOCK_MUSIC_WGT = 0x5C, 0x101F0758
@@ -677,15 +683,17 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
               15: STUB_HEADER_V15, 16: STUB_HEADER_V16, 17: STUB_HEADER_V17, 18: STUB_HEADER_V18,
               19: STUB_HEADER_V19, 20: STUB_HEADER_V20, 21: STUB_HEADER_V21, 22: STUB_HEADER_V22,
               23: STUB_HEADER_V23, 24: STUB_HEADER_V24, 25: STUB_HEADER_V25, 26: STUB_HEADER_V26, 27: STUB_HEADER_V26,
-              28: STUB_HEADER_V28, 29: STUB_HEADER_V29}.get(version, STUB_HEADER)
+              28: STUB_HEADER_V28, 29: STUB_HEADER_V29, 30: STUB_HEADER_V30}.get(version, STUB_HEADER)
     magic, version, boot, ble, view_proc, view_name, applist, widget, *rest = header.unpack_from(stub)
     guard = rest[:5]
+    later = (*rest[5:], *(0,) * 60)[:60]
+    walk = later[55:]
     types, proc_list, image_cf, image_unpack, source, wake, grid, emoji, cards_read, gone, gesture, push, face, \
         refuse, refused, aod, key, settings, face_presenter, emoji_rom, \
         *ble_disconn, post, msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, \
         popup, buzz, shade, font_open, accent, scroll_bar, slot_frame, pop, de, \
         boxes, heap, bas_attrs, bat_report, music, music_widget, activity, ring_widget, motor, \
-        haptic_rows, haptic_get, haptic_preview, haptic_pick, charge, face_color, heart, ppg = (*rest[5:], *(0,) * 55)[:55]
+        haptic_rows, haptic_get, haptic_preview, haptic_pick, charge, face_color, heart, ppg = later[:55]
     if emoji_rom:
         raise ValueError("bad stub header: emoji_rom is set by add_emoji")
     base = APP_VBASE + STUB_OFFSET
@@ -693,10 +701,10 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
              refuse, aod, key, settings, face_presenter, *ble_disconn, post,
              msg_copy_title, msg_copy_body, ancs_copy_title, ancs_req_attrs, ancs_ds_notify, popup, buzz, shade, font_open,
              slot_frame, pop, de, boxes, heap, bat_report, music, activity, ring_widget, motor,
-             haptic_get, haptic_preview, haptic_pick, charge, face_color, heart, ppg)
+             haptic_get, haptic_preview, haptic_pick, charge, face_color, heart, ppg, *walk)
     code = (boot, view_proc) + tuple(p for p in hooks if p)
     code += tuple(guard)
-    if (magic != b"WP2S" or version not in range(1, 30) or not all(p & 1 for p in code)
+    if (magic != b"WP2S" or version not in range(1, 31) or not all(p & 1 for p in code)
             or not all(base <= p & ~1 < base + len(stub) for p in (*code, view_name))):
         raise ValueError("bad stub header")
     if accent:
@@ -822,6 +830,12 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
     if ppg:
         for at in PPG_CALLS:
             put(out, at, thumb_bl(at, STOCK_PPG), thumb_bl(at, ppg & ~1))
+    if any(walk):
+        if not all(walk):
+            raise ValueError("bad stub header: the walk needs all its hooks")
+        for (at, stock), hook in zip(WALK_CALLS, walk):
+            put(out, at, thumb_bl(at, stock), thumb_bl(at, hook & ~1))
+        put(out, WALK_SAVE_TAIL, thumb_b_w(WALK_SAVE_TAIL, WALK_CALLS[-1][1]), thumb_b_w(WALK_SAVE_TAIL, walk[-1] & ~1))
     if proc_list:
         put(out, PROC_LIST_CALL, thumb_bl(PROC_LIST_CALL, STOCK_IMAGE_LIST), thumb_bl(PROC_LIST_CALL, proc_list & ~1))
     for call, target, hook in (*((at, STOCK_IMAGE_CF, image_cf) for at in IMAGE_CF_CALLS),

@@ -42,6 +42,7 @@ pub mod storage;
 pub mod swipe;
 pub mod underlay;
 pub mod vibration;
+pub mod walk;
 pub mod view_swipe;
 pub mod wfguard;
 pub mod wfproc;
