@@ -235,7 +235,7 @@ pub const SETTING_NEW: &[u8] = b"/NAND:/wp2apps/accent.new\0";
 pub const SETTING_BYTES: usize = 10;
 
 /// The setting on NAND through the model's stock fs calls, shared by the loader and the FMC Watch 3 Pro stub (its face
-/// editor hook, stub 64).
+/// editor hook, stub 68).
 #[cfg(target_os = "none")]
 pub mod nand {
     use super::{decode_setting, encode_setting, Saved, SETTING_BYTES, SETTING_NEW, SETTING_PATH};

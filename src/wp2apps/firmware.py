@@ -242,7 +242,7 @@ WP3_STUB_HEADER_V6 = struct.Struct("<4sI16I")
 # Notification Source and Data Source calls, the attribute request call and the message popup's proc word, then the
 # message list: the `bl FOCUS` ending its card builder and its detail page, the three `bl DELETE` and `bl CLEAR_ALL`
 WP3_STUB_HEADER_V7 = struct.Struct("<4sI25I")
-# version 8 adds the face editor's color hook (stub 64, firmwares/fmc/wp3-stub accent.rs)
+# version 8 adds the face editor's color hook (stub 68, firmwares/fmc/wp3-stub accent.rs)
 WP3_STUB_HEADER_V8 = struct.Struct("<4sI26I")
 # version 0x10 is Ember's (firmwares/ember/wp3-stub main.rs): version 4, then its own nine: view 1's proc, the
 # composer's post, the gesture table's scroll callback, CardList's read of the cards, the proc of a deleted view, the
