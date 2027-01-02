@@ -133,6 +133,7 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 60 = Ember on the Watch Pro 2: the app list and Grid icons picked in Settings > Icon type (fw/icons/mine
 //      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
 //      in accent.rs `load`; no file = figOS's, as before. No new hook
+// 61 is not used
 // 62 = Ember and Cinder on the Watch Pro 2: Settings > Continuous tracking keeps the heart rate sensor on and records
 //      its raw samples (ppg.rs, TRACK_PATH, INFO of PPG_SLOT, header version 29)
 // 63 = Ember and Cinder on the Watch Pro 2: many pieces of the recording per request, and the stock's own sleep and stress
@@ -141,7 +142,11 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      SpO2 and stress with it (ppg.rs `checks`). No new hook
 // 65 = Ember and Cinder on the Watch Pro 2: today's activity, its goals and SpO2 after the sleep and stress (ppg.rs
 //      RECORDS), and a host sets the goals (proto::PpgOp::Goals). No new hook
-pub const STUB_VERSION: u32 = 65;
+// 66 to 71 are left to open changes (the Watch 3 Pro's crown fix, notifications, face and accent, pages and
+//      128 app slots)
+// 72 = the `code` widget record (widget.rs T_CODE): a card in the app's own two colors with a square code (a QR)
+//      and its lines, on both watches
+pub const STUB_VERSION: u32 = 72;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
