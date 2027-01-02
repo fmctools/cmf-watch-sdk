@@ -10,7 +10,7 @@ use wp2_core::stock::SYS_CLOCK_TICK_GET;
 // The longest answer: 5 + app id (3 + n) + title (3 + 60) + subtitle 3 + text (3 + 182) + size (3 + 3) + date (3 + 15)
 // = 283 + n bytes, so app ids up to 157 bytes fit.
 const ANCS_REASM_ADDR: u32 = STUB_RAM + 0xE00;
-const ANCS_REASM_CAP: usize = 440;
+const ANCS_REASM_CAP: usize = 424;
 const ANCS_REASM_MAGIC: u32 = 0x414E_4353; // "ANCS"
 const ANCS_STATE_ADDR: u32 = 0x3804_55F4;
 const ANCS_WRITE_CP: u32 = 0x1005_3599;

@@ -1421,6 +1421,45 @@ class FirmwareTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             firmware.stage_nor(b"\0" * 0x400000, b"\1" * 0x34B001)
 
+    @skipUnless(HAVE_STOCK and STOCK_WP3 is not None, "needs WP2 and WP3 stock app.bin")
+    def test_fast_crown_scroll_sites_wp2_and_wp3(self):
+        # WP2 v30
+        self.assertEqual(struct.unpack_from("<I", STOCK, firmware.WP2_CROWN_RAW_SLOT - 0x10000000)[0],
+                         firmware.WP2_STOCK_CROWN_RAW)
+        for at, old, _new in firmware.WP2_LVGL_KNOB_DIV:
+            self.assertEqual(STOCK[at - 0x10000000:at - 0x10000000 + len(old)], old)
+        v30 = bytearray(firmware.STUB_HEADER_V30.size + 0x100)
+        struct.pack_into("<4sI", v30, 0, b"WP2S", 30)
+        base2 = 0x1025A080
+        hook2 = base2 + firmware.STUB_HEADER_V30.size + 1
+        # Minimal valid v30 stub: fill boot/view_proc/guard/view_name
+        struct.pack_into("<I", v30, 8, hook2)       # boot
+        struct.pack_into("<I", v30, 16, hook2)      # view_proc
+        struct.pack_into("<I", v30, 20, base2 + firmware.STUB_HEADER_V30.size + 0x40)  # view_name
+        struct.pack_into("<5I", v30, 32, *(hook2,) * 5)  # guard
+        struct.pack_into("<I", v30, firmware.STUB_HEADER_V29.size, hook2 + 2)  # crown_raw_cb
+        out2 = bytearray(STOCK)
+        for off in firmware.HEAP_LITERALS:
+            struct.pack_into("<I", out2, off, firmware.HEAP_NEW)
+        firmware.add_stub(out2, bytes(v30))
+        self.assertEqual(struct.unpack_from("<I", out2, firmware.WP2_CROWN_RAW_SLOT - 0x10000000)[0], hook2 + 2)
+        for at, _old, new in firmware.WP2_LVGL_KNOB_DIV:
+            self.assertEqual(out2[at - 0x10000000:at - 0x10000000 + len(new)], new)
+
+        # WP3 v5
+        self.assertEqual(struct.unpack_from("<I", STOCK_WP3, firmware.WP3_CROWN_RAW_SLOT - 0x10000000)[0],
+                         firmware.WP3_STOCK_CROWN_RAW)
+        v5 = bytearray(wp3_stub_v4(size=0x200))
+        struct.pack_into("<I", v5, 4, 5)
+        hook3 = 0x102BD2E1
+        struct.pack_into("<I", v5, 8 + 4 * 12, hook3)
+        out3 = firmware.patch_wp3(STOCK_WP3, bytes(v5))
+        self.assertEqual(struct.unpack_from("<I", out3, firmware.WP3_CROWN_RAW_SLOT - 0x10000000)[0], hook3)
+        at, _old, new = firmware.WP3_APPLIST_KNOB_SCROLL
+        self.assertEqual(out3[at - 0x10000000:at - 0x10000000 + len(new)], new)
+        for at, _old, new in firmware.WP3_LVGL_KNOB_DIV:
+            self.assertEqual(out3[at - 0x10000000:at - 0x10000000 + len(new)], new)
+
 
 if __name__ == "__main__":
     unittest.main()

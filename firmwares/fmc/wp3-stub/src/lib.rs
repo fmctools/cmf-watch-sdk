@@ -9,6 +9,7 @@
 pub mod applist;
 mod ble;
 mod card;
+mod crown;
 mod fs;
 mod menu;
 
@@ -40,13 +41,15 @@ pub struct Header {
     pub ble: unsafe extern "C" fn(),
     /// version 4: the app widget's registry entry, id `model::WP3.wgt_free_id` (card.rs)
     pub widget: &'static card::WgtReg,
+    /// version 5: proportional fast crown scroll callback (crown.rs)
+    pub crown_raw_cb: Option<extern "C" fn(*mut u8, *mut u8)>,
 }
 
 unsafe impl Sync for Header {}
 
 pub const HEADER: Header = Header {
     magic: *b"WP3S",
-    version: 4,
+    version: 5,
     wf_boot: wp3_wf_boot,
     wf_saved: wp3_wf_saved,
     power_down: wp3_power_down,
@@ -59,6 +62,7 @@ pub const HEADER: Header = Header {
     boot: wp3_boot,
     ble: ble::wp3_ble_default,
     widget: &card::WIDGET,
+    crown_raw_cb: Some(crown::wp3_crown_raw_cb),
 };
 
 const HEAP_INIT_LO: u32 = model::WP3.stock_heap_init & 0xFFFF;
@@ -93,6 +97,7 @@ extern "C" fn wp3_boot_c() {
     ram.version_magic = VERSION_MAGIC;
     ram.kick = ble::wp3_kick as *const () as usize as u32;
     ram.kick_magic = wp2_core::layout::KICK_MAGIC;
+    crown::init_ram();
 }
 
 // ResFbHeap blocks through the stock UI allocator (type 2), as the stock app list allocates its icons. Never the

@@ -9,6 +9,7 @@ pub mod bat;
 pub mod ble;
 pub mod card;
 pub mod charge;
+pub mod crown;
 pub mod dots;
 pub mod emoji;
 pub mod font;
@@ -173,6 +174,8 @@ pub struct StubHeader {
     /// version 29: replaces the `bl`s of the heart rate driver's step (0x10104C2E, 0x10104D96): continuous tracking (ppg.rs);
     /// None keeps the stock's, has no row in Settings and refuses a host's requests
     pub ppg: Option<extern "C" fn(u32, *const u8, u32, *const u8, u32) -> u32>,
+    /// version 30: proportional fast crown scroll callback (crown.rs); None keeps the stock's
+    pub crown_raw_cb: Option<extern "C" fn(*mut u8, *mut u8)>,
 }
 
 /// Where link.ld puts `.header`.
@@ -193,7 +196,7 @@ unsafe impl Sync for StubHeader {}
 /// The stock set of hooks; `wp2apps firmware` reads the header back (src/wp2apps/firmware.py, add_stub).
 pub const HEADER: StubHeader = StubHeader {
     magic: *b"WP2S",
-    version: 29,
+    version: 30,
     boot: wp2_boot,
     ble: ble::wp2_ble_default,
     view_proc: view::wp2_view_proc,
@@ -260,6 +263,7 @@ pub const HEADER: StubHeader = StubHeader {
     face_color: None,
     heart: Some(heart::wp2_heart),
     ppg: None,
+    crown_raw_cb: Some(crown::wp2_crown_raw_cb),
 };
 
 // Replaces `bl 0x10146AA4` (ResFbHeap init, 4 of its 8 arguments on the stack) at 0x101884FA.
@@ -290,6 +294,7 @@ extern "C" fn wp2_boot_c() {
     ram.version_magic = wp2_core::layout::VERSION_MAGIC;
     ram.alarm = alarm::wp2_alarm as usize as u32;
     ram.ongoing = ongoing::wp2_ongoing as usize as u32;
+    crown::init_ram();
 }
 
 /// wp2_core::layout::apps_dir: the app slots' files are on /NAND2: while it is mounted (nand2.rs)
