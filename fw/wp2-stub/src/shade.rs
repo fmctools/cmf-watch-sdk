@@ -8,6 +8,7 @@ use core::ffi::c_void;
 use core::mem::{size_of, transmute};
 use wp2_core::accent::{m3_palette, M3Palette};
 use wp2_core::cards::{FOCUS, PRELOAD};
+use wp2_core::layout::{SHADE_CLASSIC, SHADE_EXPRESSIVE, SHADE_PATH, SHADE_STOCK};
 use wp2_core::shapes::{self, Shape};
 
 use crate::font::{Font, ICONS36, ICONS44, TEXT24, TEXT28, TEXT32};
@@ -51,9 +52,12 @@ const fn rgb(c: u32) -> u32 {
     (c >> 19 & 0x1F) << 11 | (c >> 10 & 0x3F) << 5 | c >> 3 & 0x1F
 }
 // Material 3 neutral fallback tokens (dynamic accent-tinted surfaces come from `palette()`)
+const SURFACE_LOW: u32 = rgb(0x212021);
 pub const SURFACE: u32 = rgb(0x323033);
+const SURFACE_HIGH: u32 = rgb(0x4B484D);
 pub const ON_SURFACE: u32 = rgb(0xECE6EB);
 pub const ON_SURFACE_VARIANT: u32 = rgb(0xD1CDD1);
+const OUTLINE: u32 = rgb(0x888489);
 const DISABLED: u32 = rgb(0x6A676B);
 
 // Material 3 Expressive shape scale (corner radii in px)
@@ -88,6 +92,12 @@ const BRIGHT_H: i32 = 68;
 const HERO_S: i32 = 112;
 const PILL_W: i32 = 176;
 const PILL_H: i32 = 66;
+// Classic Ember 2x3 grid constants
+const TILES: i32 = 2;
+const TILE_W: i32 = 116;
+const TILE_H: i32 = 88;
+const SHADE_TAG_MASK: u32 = 3;
+const SHADE_STOCK_ACTIVE: u32 = 2;
 
 /// Tap callback user data indices
 const BRIGHTNESS: usize = 0;
@@ -427,33 +437,158 @@ fn open(view: u32, arg: u32) {
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(view, arg);
 }
 
-/// View 1's messages, all on ui_service.
-pub extern "C" fn wp2_shade(view_id: u32, msg: u32, data: *mut c_void) -> i32 {
+/// Active Quick Settings style (layout::SHADE_*): 0 Expressive, 1 Classic, 2 Stock.
+#[allow(dead_code)]
+pub fn style_mode() -> u8 {
+    stub_ram().shade_style.min(SHADE_STOCK)
+}
+
+/// Saves the Quick Settings style to StubRam and /NAND:/wp2apps/shade.cfg.
+#[allow(dead_code)]
+pub fn set_style_mode(mode: u8) {
+    let m = if mode > SHADE_STOCK { SHADE_EXPRESSIVE } else { mode };
+    stub_ram().shade_style = m;
+    write_file(SHADE_PATH, &[m]);
+}
+
+/// Active Quick Settings style currently laid out in `ram.shade`, or `None` if view 1 is unloaded.
+fn laid_out_mode(raw: u32) -> Option<u8> {
+    if raw == 0 {
+        None
+    } else if raw == SHADE_STOCK_ACTIVE {
+        Some(SHADE_STOCK)
+    } else if (raw & 1) != 0 {
+        Some(SHADE_CLASSIC)
+    } else {
+        Some(SHADE_EXPRESSIVE)
+    }
+}
+
+/// View 1's presenter, all on ui_service.
+/// `ram.shade` encodes the laid-out mode in its low 2 bits (LVGL pointers are 4-byte aligned):
+/// `0` = unloaded, `ptr | 0` = Expressive, `ptr | 1` = Classic Ember, `2` = Stock CMF (`CTRL_PRESENTER`).
+pub extern "C" fn wp2_shade(view_id: u32, data: *mut c_void, msg: u32, param: *mut c_void) -> i32 {
     let ram = stub_ram();
+    let ctrl = stock!(CTRL_PRESENTER, fn(u32, *mut c_void, u32, *mut c_void) -> i32);
+    if msg == PRELOAD {
+        if ram.accent_read == 0 {
+            crate::accent::load();
+        }
+        if style_mode() == SHADE_STOCK {
+            ram.shade = SHADE_STOCK_ACTIVE;
+            let rc = ctrl(view_id, data, msg, param);
+            if rc < 0 {
+                ram.shade = 0;
+            }
+            return rc;
+        }
+        ram.shade = 0;
+        return stock!(VIEW_LAYOUT, fn(u32) -> i32)(view_id);
+    }
+
+    // View 1 stays alive across Settings push/pop: if the user changed Quick Settings style, switch live on FOCUS/PAINT!
+    if (msg == FOCUS || msg == PAINT) && !data.is_null() {
+        let want = style_mode();
+        if let Some(active) = laid_out_mode(ram.shade) && active != want {
+            if active == SHADE_STOCK {
+                ctrl(view_id, data, DELETE, core::ptr::null_mut());
+            } else {
+                stock!(LV_OBJ_DEL, fn(Obj))((ram.shade & !SHADE_TAG_MASK) as Obj);
+            }
+            ram.shade = 0;
+            if want == SHADE_STOCK {
+                ram.shade = SHADE_STOCK_ACTIVE;
+                if ctrl(view_id, data, PRELOAD, core::ptr::null_mut()) < 0 {
+                    ram.shade = 0;
+                }
+                return 0;
+            }
+            let scr = stock!(LV_DISP_GET_SCR_ACT, fn(Obj) -> Obj)(unsafe { *(data as *const Obj) });
+            let classic = want == SHADE_CLASSIC;
+            let root = if classic { layout_classic(scr) } else { layout(scr) };
+            ram.shade = (root as u32) | u32::from(classic);
+        }
+    }
+
+    if ram.shade == SHADE_STOCK_ACTIVE {
+        let rc = ctrl(view_id, data, msg, param);
+        if msg == DELETE {
+            ram.shade = 0;
+        }
+        return rc;
+    }
     match msg {
-        PRELOAD => return stock!(VIEW_LAYOUT, fn(u32) -> i32)(view_id),
         LAYOUT if ram.shade == 0 && !data.is_null() => {
             let scr = stock!(LV_DISP_GET_SCR_ACT, fn(Obj) -> Obj)(unsafe { *(data as *const Obj) });
-            crate::accent::load(); // the launcher lays this view out at boot
-            let root = layout(scr);
-            ram.shade = root as u32;
-            refresh(root);
+            if ram.accent_read == 0 {
+                crate::accent::load(); // the launcher lays this view out at boot
+            }
+            let classic = style_mode() == SHADE_CLASSIC;
+            let root = if classic { layout_classic(scr) } else { layout(scr) };
+            ram.shade = (root as u32) | u32::from(classic);
+            refresh(root, classic);
         }
         FOCUS | PAINT if ram.shade != 0 => {
-            let root = ram.shade as Obj;
-            refresh(root);
+            let classic = (ram.shade & 1) != 0;
+            let root = (ram.shade & !SHADE_TAG_MASK) as Obj;
+            refresh(root, classic);
             if msg == FOCUS {
-                enter_anim(root);
+                if !classic {
+                    enter_anim(root);
+                }
                 ask_frame(view_id);
             }
         }
         DELETE if ram.shade != 0 => {
-            stock!(LV_OBJ_DEL, fn(Obj))(ram.shade as Obj);
+            let root = (ram.shade & !SHADE_TAG_MASK) as Obj;
+            stock!(LV_OBJ_DEL, fn(Obj))(root);
             ram.shade = 0;
         }
         _ => {}
     }
     0
+}
+
+/// Classic Ember quick settings: the original 2x3 rounded-tile grid with fill brightness and smooth corner transitions.
+fn layout_classic(scr: Obj) -> Obj {
+    let root = boxed(scr, 466, 466, 0, 0);
+    let time = label(root, &TEXT32, b"00:00\0");
+    style(time, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
+    align(time, TOP_MID, 0, 14);
+    let pill = boxed(root, 138, 48, 24, SURFACE_LOW);
+    align(pill, TOP_MID, 0, 62);
+    align(label(pill, &ICONS36, "\u{E107}\0".as_bytes()), LEFT_MID, 14, 0);
+    align(label(pill, &TEXT28, b"100%\0"), LEFT_MID, 52, 0);
+    on_click(pill, tapped, BATTERY_TAP);
+
+    for i in 0..6i32 {
+        let tile = boxed(root, TILE_W, TILE_H, TILE_H as u32 / 2, SURFACE);
+        align(tile, TOP_MID, (i % 3 - 1) * (TILE_W + 12), 128 + (i / 3) * (TILE_H + 12));
+        if i == BRIGHTNESS as i32 {
+            style(tile, LV_STYLE_CLIP_CORNER, 1, 0);
+            align(boxed(tile, 0, TILE_H, 0, SURFACE_HIGH), LEFT_MID, 0, 0);
+        }
+        align(label(tile, &ICONS44, &[0xEE, 0x80, 0x80 + i as u8, 0]), CENTER, 0, 0);
+        on_click(tile, tapped, i as usize);
+    }
+    for i in BATTERY..LINE {
+        let o = child(root, i);
+        moving(o);
+        style(o, LV_STYLE_TEXT_COLOR, ON_SURFACE, 0);
+        style(o, LV_STYLE_RADIUS, if i == BATTERY { 24 } else { 36 }, CHECKED);
+        style(o, LV_STYLE_RADIUS, 18, PRESSED);
+        style(o, LV_STYLE_RADIUS, 18, PRESSED | CHECKED);
+        style(o, LV_STYLE_BG_COLOR, SURFACE_HIGH, PRESSED);
+    }
+
+    let line = label(root, &TEXT24, b"\0");
+    stock!(LV_LABEL_SET_LONG_MODE, fn(Obj, u32))(line, LABEL_DOT);
+    stock!(LV_OBJ_SET_SIZE, fn(Obj, i32, i32))(line, 300, 30);
+    style(line, LV_STYLE_TEXT_ALIGN, 2, 0);
+    style(line, LV_STYLE_TEXT_COLOR, ON_SURFACE_VARIANT, 0);
+    align(line, TOP_MID, 0, 344);
+    align(boxed(root, 40, 6, 3, OUTLINE), TOP_MID, 0, 438);
+    root
 }
 
 fn layout(scr: Obj) -> Obj {
@@ -552,8 +687,12 @@ pub fn digits(v: u8) -> [u8; 2] {
 }
 
 /// Everything shown, from the stock's own state.
-fn refresh(root: Obj) {
-    states(root);
+fn refresh(root: Obj, classic: bool) {
+    if classic {
+        states_classic(root);
+    } else {
+        states(root);
+    }
     let mut t = [0u8; 16];
     stock!(LOCAL_TIME, fn(*mut u8))(t.as_mut_ptr());
     let twelve = prop(PROP_12H) == 1;
@@ -561,6 +700,41 @@ fn refresh(root: Obj) {
     let (h, m) = (digits(hour), digits(t[1]));
     set_text(child(root, TIME), &[h[0], h[1], b':', m[0], m[1], 0][(twelve && hour < 10) as usize..]);
     set_text(child(root, LINE), if prop(PROP_CONNECTED) & 0xFF != 0 { b"Phone connected\0" } else { b"Phone not connected\0" });
+}
+
+fn update_battery(root: Obj) {
+    let battery = prop(PROP_BATTERY);
+    let (percent, charging) = ((battery as u8).min(100), battery >> 8 & 0xFF != 0);
+    let pill = child(root, BATTERY);
+    set_state(pill, CHECKED, prop(PROP_ECO) != 0);
+    let n = if charging { 8 } else if percent <= 10 { 9 } else { ((percent as u32 * 7 + 50) / 100) as u8 };
+    set_text(child(pill, 0), &[0xEE, 0x84, 0x80 + n, 0]);
+    let d = digits(percent);
+    let text = [b'1', d[0], d[1], b'%', 0];
+    set_text(child(pill, 1), &text[if percent == 100 { 0 } else if percent > 9 { 1 } else { 2 }..]);
+}
+
+/// Classic Ember tile & battery state refresh.
+fn states_classic(root: Obj) {
+    let (on, ink) = crate::accent::system();
+    for i in BATTERY..LINE {
+        let o = child(root, i);
+        style(o, LV_STYLE_BG_COLOR, on.into(), CHECKED);
+        style(o, LV_STYLE_TEXT_COLOR, ink.into(), CHECKED);
+    }
+    let tile = |i: usize| child(root, TILES + i as i32);
+    set_state(tile(DND), CHECKED, prop(PROP_DND_NOW) != 0);
+    set_state(tile(AOD), CHECKED, prop(PROP_AOD) != 0);
+    let connected = prop(PROP_CONNECTED) & 0xFF != 0;
+    style(tile(FIND), LV_STYLE_TEXT_COLOR, if connected { ON_SURFACE } else { DISABLED }, 0);
+    let level = prop(PROP_BRIGHTNESS);
+    let (auto, tile) = (level & AUTO != 0, tile(BRIGHTNESS));
+    set_state(tile, CHECKED, auto);
+    let steps = if auto { 0 } else { (level & 0xFF).min(LEVELS - 1) + 1 };
+    let fill = child(tile, 0);
+    let width = stock!(LV_OBJ_GET_STYLE_PROP, fn(Obj, u32, u32) -> i32)(fill, 0, LV_STYLE_WIDTH);
+    animate(fill, set_width, width, TILE_W * steps as i32 / LEVELS as i32);
+    update_battery(root);
 }
 
 /// Applies the M3 tonal palette across static tiles only when the active accent changed.
@@ -642,46 +816,47 @@ fn states(root: Obj) {
     set_text(child(bright, 2), if auto { b"Auto\0" } else { b"Brightness\0" });
     let badge: &[u8] = if auto { b"ON\0" } else { &[b'0' + steps as u8, b'/', b'5', 0] };
     set_text(child(bright, 3), badge);
-
-    let battery = prop(PROP_BATTERY);
-    let (percent, charging) = ((battery as u8).min(100), battery >> 8 & 0xFF != 0);
-    let pill = child(root, BATTERY);
-    set_state(pill, CHECKED, prop(PROP_ECO) != 0);
-    let n = if charging { 8 } else if percent <= 10 { 9 } else { ((percent as u32 * 7 + 50) / 100) as u8 };
-    set_text(child(pill, 0), &[0xEE, 0x84, 0x80 + n, 0]);
-    let d = digits(percent);
-    let text = [b'1', d[0], d[1], b'%', 0];
-    set_text(child(pill, 1), &text[if percent == 100 { 0 } else if percent > 9 { 1 } else { 2 }..]);
+    update_battery(root);
 }
 
 extern "C" fn tapped(e: *mut u8) {
-    let root = stub_ram().shade as Obj;
-    if root.is_null() {
+    let raw = stub_ram().shade;
+    if raw == 0 || raw == SHADE_STOCK_ACTIVE {
         return;
     }
+    let classic = (raw & 1) != 0;
+    let root = (raw & !SHADE_TAG_MASK) as Obj;
     let said: &[u8] = match stock!(LV_EVENT_GET_USER_DATA, fn(*mut u8) -> usize)(e) {
         BRIGHTNESS => {
             let level = prop(PROP_BRIGHTNESS);
             let next = if level & AUTO != 0 { 0 } else if level & 0xFF >= LEVELS - 1 { level & 0xFF | AUTO } else { (level & 0xFF) + 1 };
             set(PROP_BRIGHTNESS, next);
-            kick_y(child(root, BRIGHT_TILE), -5);
+            if !classic {
+                kick_y(child(root, BRIGHT_TILE), -5);
+            }
             if next & AUTO != 0 { b"Automatic brightness\0" } else { b"Brightness\0" }
         }
         DND => {
             let on = prop(PROP_DND_NOW) == 0;
             set(PROP_DND, on.into());
-            kick_y(child(root, DND_TILE), -10);
+            if !classic {
+                kick_y(child(root, DND_TILE), -10);
+            }
             if on { b"Do not disturb is on\0" } else { b"Do not disturb is off\0" }
         }
         AOD => {
             let on = prop(PROP_AOD) == 0;
             set(PROP_AOD, if on { 2 } else { 0 });
-            kick_y(child(root, AOD_TILE), -10);
+            if !classic {
+                kick_y(child(root, AOD_TILE), -10);
+            }
             if on { b"Always-on is on\0" } else { b"Always-on is off\0" }
         }
         BATTERY_TAP if prop(PROP_ECO) != 0 => {
             set(PROP_ECO, 0);
-            kick_y(child(root, BATTERY), -6);
+            if !classic {
+                kick_y(child(root, BATTERY), -6);
+            }
             b"Power saving is off\0"
         }
         BATTERY_TAP => return open(ASK_VIEW, ASK_ECO),
@@ -690,7 +865,11 @@ extern "C" fn tapped(e: *mut u8) {
         SETTINGS => return open(SETTINGS_VIEW, 0),
         _ => return,
     };
-    states(root);
+    if classic {
+        states_classic(root);
+    } else {
+        states(root);
+    }
     let line = child(root, LINE);
     set_text(line, said);
     animate(line, set_text_opa, 0, 255);

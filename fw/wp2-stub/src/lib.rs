@@ -125,8 +125,8 @@ pub struct StubHeader {
     /// version 18: the popup's open and its buzz (notes.rs); None keeps the stock calls
     pub popup: Option<extern "C" fn(u32) -> u32>,
     pub buzz: Option<unsafe extern "C" fn()>,
-    /// version 19: the proc of the control centre's view (1), our quick settings (shade.rs); None keeps the stock's
-    pub shade: Option<extern "C" fn(u32, u32, *mut c_void) -> i32>,
+    /// version 19: the presenter of the control centre's view (1), our quick settings (shade.rs); None keeps the stock's
+    pub shade: Option<extern "C" fn(u32, *mut c_void, u32, *mut c_void) -> i32>,
     /// version 19: replaces `bl fs_open` in the stock's text font reader (0x10182E32, font.rs); None keeps the stock
     /// fonts
     pub font_open: Option<extern "C" fn(*mut u8, *const u8, u32) -> i32>,

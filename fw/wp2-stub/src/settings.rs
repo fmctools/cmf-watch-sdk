@@ -34,8 +34,9 @@ const ROWS: usize = 8;
 const COUNT: usize = 13;
 const ROW_BG: usize = 0x12C;
 const ICON: usize = 0x84;
-// stock row 1, "App view", 7, "Haptic", and 8, "Workout detection"
+// stock row 1, "App view", 2, "Display", 7, "Haptic", and 8, "Workout detection"
 const APP_VIEW: usize = 1;
+const DISPLAY: usize = 2;
 const HAPTIC: usize = 7;
 const WORKOUT: usize = 8;
 const CLICKABLE: u32 = 2;
@@ -66,6 +67,8 @@ static ACTIVITY_SUBTITLE: TextRec = rec(b"View, colors\0");
 static ICON_TITLE: TextRec = rec(b"Icon type\0");
 // by the type's value (layout::ICONS_*); read fresh at every layout
 static ICON_SUBTITLES: [TextRec; 3] = [rec(b"FMC\0"), rec(b"Accent\0"), rec(b"Stock\0")];
+static SHADE_TITLE: TextRec = rec(b"Quick settings\0");
+static SHADE_SUBTITLES: [TextRec; 3] = [rec(b"Expressive\0"), rec(b"Classic\0"), rec(b"Stock\0")];
 static TRACK_TITLE: TextRec = rec(b"Continuous tracking\0");
 static TRACK_SUBTITLES: [TextRec; 2] = [rec(b"Off\0"), rec(b"On\0")];
 static HAPTIC_SUBTITLE: TextRec = rec(b"Custom\0");
@@ -152,6 +155,9 @@ fn layout<const EMBER: bool>(view: *mut u8, hidden: bool) -> i32 {
             let t = crate::accent::icon_type() as usize;
             let row = add_row(data, row, WORKOUT, &ICON_TITLE, &ICON_SUBTITLES[t.min(2)], icon_clicked, 0);
             own_icon(row, 3);
+            // "Quick settings": cycles Expressive -> Classic -> Stock
+            let s = crate::shade::style_mode() as usize;
+            add_row(data, row, DISPLAY, &SHADE_TITLE, &SHADE_SUBTITLES[s.min(2)], shade_clicked, 0);
         }
     }
     rc
@@ -238,4 +244,15 @@ extern "C" fn track_clicked(e: *mut u8) {
 /// "Icon type": its own screen.
 extern "C" fn icon_clicked(_: *mut u8) {
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(crate::icon_menu::VIEW, 0);
+}
+
+/// "Quick settings": cycles Expressive -> Classic -> Stock.
+extern "C" fn shade_clicked(e: *mut u8) {
+    let next = (crate::shade::style_mode() + 1) % 3;
+    crate::shade::set_style_mode(next);
+    let row = stock!(EVENT_GET_CURRENT_TARGET, fn(*mut u8) -> *mut u8)(e);
+    let subtitle = stock!(OBJ_GET_CHILD, fn(*mut u8, i32) -> *mut u8)(row, 2);
+    if !subtitle.is_null() {
+        stock!(TEXT_SET, fn(*mut u8, *const TextRec) -> ())(subtitle, &SHADE_SUBTITLES[next as usize]);
+    }
 }

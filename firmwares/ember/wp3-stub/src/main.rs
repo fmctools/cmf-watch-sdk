@@ -35,8 +35,8 @@ const KEEP: u32 = 0x1F8 | 1 << 12 | 3 << 15 | 7 << 21 | 3 << 27;
 #[repr(C)]
 struct Ember {
     header: Header,
-    /// the proc of view 1 in place of the control centre's presenter
-    shade: extern "C" fn(u32, u32, *mut c_void) -> i32,
+    /// the presenter of view 1 in place of the control centre's presenter
+    shade: extern "C" fn(u32, *mut c_void, u32, *mut c_void) -> i32,
     /// replaces the three `bl`s of display_composer_post
     post: extern "C" fn(*mut stock::Layer, u32, u32) -> i32,
     /// the gesture table's scroll callback
@@ -125,13 +125,13 @@ extern "C" fn scroll(dev: *mut u8) {
 }
 
 /// View 1 is there as long as the face's pages are, so it takes the dots' message too.
-extern "C" fn view_1(view_id: u32, msg: u32, data: *mut c_void) -> i32 {
+extern "C" fn view_1(view_id: u32, data: *mut c_void, msg: u32, param: *mut c_void) -> i32 {
     match msg {
         PREPARE_DOTS => dots::prepare(),
         shade::DELETE => dots::unask(),
         _ => {}
     }
-    shade::wp2_shade(view_id, msg, data)
+    shade::wp2_shade(view_id, data, msg, param)
 }
 
 /// The loader's view: the Accent app may have run, so the setting is read again (view.rs does it on the Watch Pro 2).

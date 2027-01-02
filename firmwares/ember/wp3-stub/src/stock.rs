@@ -36,16 +36,21 @@ pub fn read_file(path: &[u8], out: &mut [u8]) -> usize {
     n
 }
 
-/// Creates the file or writes over its start.
+/// Creates the file or writes over its start (making `/NAND:/wp2apps` first on a fresh watch).
 pub fn write_file(path: &[u8], data: &[u8]) {
     let mut f: port::File = [0; 0x2C];
-    if port::open(&M, &mut f, path, port::WRITE | port::CREATE) >= 0 {
-        port::write(&M, &mut f, data);
-        port::close(&M, &mut f);
+    if port::open(&M, &mut f, path, port::WRITE | port::CREATE) < 0 {
+        port::mkdir(&M, wp2_core::layout::DIR);
+        if port::open(&M, &mut f, path, port::WRITE | port::CREATE) < 0 {
+            return;
+        }
     }
+    port::write(&M, &mut f, data);
+    port::close(&M, &mut f);
 }
 
 // quick settings & boot animation (WP3 welcome_view uses a presenter, not a proc)
+pub const CTRL_PRESENTER: usize = 0x1005_A471; // stock ctrl_center_view (1) presenter
 pub const STOCK_WELCOME_PROC: usize = 0;
 pub const OPEN_VIEW: u32 = M.view_open;
 pub const VIEW_LAYOUT: u32 = M.view_layout;

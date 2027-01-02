@@ -765,7 +765,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         elif shade and rec[4] == CTRL_VIEW:
             if rec[2] != CTRL_PRESENTER:
                 raise ValueError(f"control centre presenter {rec[2]:#x}, expected {CTRL_PRESENTER:#x}")
-            VIEW_RECORD.pack_into(out, at, rec[0], shade, 0, *rec[3:])
+            VIEW_RECORD.pack_into(out, at, rec[0], 0, shade, *rec[3:])
         elif music and rec[4] == MUSIC_VIEW:
             if rec[2] != MUSIC_PRESENTER:
                 raise ValueError(f"music view presenter {rec[2]:#x}, expected {MUSIC_PRESENTER:#x}")
@@ -1044,7 +1044,7 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
             text, _, _, view_id, *_ = WP3_VIEW_RECORD.unpack_from(out, at - APP_VBASE)
             name = out[text - APP_VBASE:out.index(0, text - APP_VBASE)].decode()
             if view_id == WP3_CTRL_VIEW:
-                put(out, at + 4, struct.pack("<2I", 0, WP3_CTRL_PRESENTER), struct.pack("<2I", shade, 0))
+                put(out, at + 4, struct.pack("<2I", 0, WP3_CTRL_PRESENTER), struct.pack("<2I", 0, shade))
             elif view_id in WP3_MUSIC_PRESENTERS and ember[9:]:
                 put(out, at + 4, struct.pack("<2I", 0, WP3_MUSIC_PRESENTERS[view_id]), struct.pack("<2I", ember[9], 0))
             elif name in drop_views:  # keeps its id and name; closes itself again (as in add_stub)
