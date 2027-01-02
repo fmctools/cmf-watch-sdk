@@ -6,10 +6,14 @@
 // (StubRam in the top 4 KiB of the ResFbHeap, which the patch shrinks by that much) and the install channel (ble.rs).
 // Version 4 (stub 32) adds the app widget (card.rs): the patch puts it into a copy of the widget registry and adds the
 // app page views `page_view_base + slot` with the same view proc as the menu view.
+// Versions 5 to 0xF are FMC's: its own hooks after these, in main.rs (`Fmc`); 0x10 on are Ember's. FMC's state past
+// StubRam is `layout::Wp3Ram` (ble.rs wp3_ram).
 pub mod applist;
 mod ble;
 mod card;
+pub mod crown;
 mod fs;
+pub mod goal;
 mod menu;
 
 use core::ffi::c_void;
@@ -86,6 +90,7 @@ extern "C" fn wp3_boot_c() {
     use wp2_core::layout::{StubRam, STUB_VERSION, VERSION_MAGIC};
     let ram = ble::ram();
     unsafe { core::ptr::write_bytes(ram as *mut StubRam, 0, 1) };
+    unsafe { core::ptr::write_bytes(ble::wp3_ram() as *mut wp2_core::layout::Wp3Ram, 0, 1) };
     ram.magic = 0x5750_3353; // "WP3S"
     ram.running_slot = 0xFF;
     ram.api = 1;

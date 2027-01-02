@@ -133,6 +133,7 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 // 60 = Ember on the Watch Pro 2: the app list and Grid icons picked in Settings > Icon type (fw/icons/mine
 //      after Hugeicons, fw/icons/apps after figOS's, or the stock's; StubRam.icon_type), read with the accent
 //      in accent.rs `load`; no file = figOS's, as before. No new hook
+// 61 is not used
 // 62 = Ember and Cinder on the Watch Pro 2: Settings > Continuous tracking keeps the heart rate sensor on and records
 //      its raw samples (ppg.rs, TRACK_PATH, INFO of PPG_SLOT, header version 29)
 // 63 = Ember and Cinder on the Watch Pro 2: many pieces of the recording per request, and the stock's own sleep and stress
@@ -141,7 +142,9 @@ pub const LOADER_ABI_MINOR: u16 = 3;
 //      SpO2 and stress with it (ppg.rs `checks`). No new hook
 // 65 = Ember and Cinder on the Watch Pro 2: today's activity, its goals and SpO2 after the sleep and stress (ppg.rs
 //      RECORDS), and a host sets the goals (proto::PpgOp::Goals). No new hook
-pub const STUB_VERSION: u32 = 65;
+// 66 = Watch 3 Pro: a crown click back the other way right after a finger scroll is no longer lost (crown.rs);
+//      stub header version 6
+pub const STUB_VERSION: u32 = 66;
 pub const STUB_HIDE_APPS: u32 = 48;
 
 /// This stub has StubRam::volume (in 38 the byte is not cleared).
@@ -502,6 +505,25 @@ pub struct StubRam {
     pub music: u32,
 }
 
+/// Where `Wp3Ram` starts in the model's 4 KiB, right after StubRam's ceiling.
+pub const WP3_RAM_AT: u32 = 0xE00;
+
+/// The Watch 3 Pro FMC stub's own state (firmwares/fmc/wp3-stub), past StubRam's 0xE00 ceiling in the rest of the
+/// model's STUB_RAM_SIZE. The Watch Pro 2 keeps msg.rs's buffer and bat.rs's subscription there; the Watch 3 Pro uses
+/// neither, so StubRam stays as it is for every firmware. The stub zeroes it at boot with StubRam; read it only on a
+/// Watch 3 Pro, from a stub whose version has the field.
+#[repr(C)]
+pub struct Wp3Ram {
+    // goal buzz (stub header version 5, goal.rs): the type 5 widget states that opted in, the rhythm's lv_timer, the
+    // tick clock (ms) at the tap and the strength last sent to the chip
+    pub goal_widgets: [u32; crate::goal::WIDGETS],
+    pub goal_timer: u32,
+    pub goal_start: u32,
+    pub goal_sent: u8,
+}
+
+const _: () = assert!(WP3_RAM_AT as usize + core::mem::size_of::<Wp3Ram>() <= STUB_RAM_SIZE as usize);
+
 pub const NO_FACE: u8 = 0xFF;
 
 pub const VERSION_MAGIC: u32 = 0x5653_5057; // "WPSV"
@@ -533,6 +555,11 @@ pub const APP_V11: u8 = 1;
 pub const APP_PAUSED: u8 = 2;
 
 const _: () = assert!(core::mem::size_of::<StubRam>() <= 0xE00);
+
+/// The Watch 3 Pro's Wp3Ram (`stub_ram` is the model's StubRam address).
+pub fn wp3_ram(stub_ram: u32) -> &'static mut Wp3Ram {
+    unsafe { &mut *((stub_ram + WP3_RAM_AT) as *mut Wp3Ram) }
+}
 
 #[cfg(target_os = "none")]
 pub fn stub_ram() -> &'static mut StubRam {
