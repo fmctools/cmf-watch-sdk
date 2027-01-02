@@ -18,7 +18,7 @@ APP_VBASE = 0x10000000
 NOR_APP_OFFSET = 0x24000
 NOR_APP_SIZE = 0x34B000
 # own budget, the NOR app partition has ~964 KiB after app.bin (docs/recon.md); Ember's font is 0x27000 of it
-STUB_MAX = 0x39000
+STUB_MAX = 0x3D000
 STUB_HEADER = struct.Struct("<4sIIIIIII")
 # header version 2 adds the watch face guard's hooks (fw/wp2-stub/src/wfguard.rs)
 STUB_HEADER_V2 = struct.Struct("<4sIIIIIII5I")
@@ -229,7 +229,7 @@ WP3_STUB_OFFSET = 0x2BD280
 # stub, the copied view table and the copied widget registry (firmwares/fmc/wp3-stub/link.ld). The 3 Pro's fw0_sys
 # partition is 0x34B000 bytes as on the Watch Pro 2 (cmf.arnv.dev's NOR table: 0x24000..0x36F000, then a reserved
 # 0x64000), so 0x8DD80 bytes follow the stock app.bin; check_acth checks the whole image against NOR_APP_SIZE
-WP3_STUB_MAX = 0x20000
+WP3_STUB_MAX = 0x24000
 WP3_STUB_HEADER = struct.Struct("<4sI5I")
 # header version 2 (firmwares/fmc/wp3-stub): the guard's hooks, the app list's List and Grid update handlers, the view proc
 # and the view name of the stub's view WP3_VIEW_ID
@@ -773,7 +773,7 @@ def add_stub(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = ()) -> N
         elif shade and rec[4] == CTRL_VIEW:
             if rec[2] != CTRL_PRESENTER:
                 raise ValueError(f"control centre presenter {rec[2]:#x}, expected {CTRL_PRESENTER:#x}")
-            VIEW_RECORD.pack_into(out, at, rec[0], shade, 0, *rec[3:])
+            VIEW_RECORD.pack_into(out, at, rec[0], 0, shade, *rec[3:])
         elif music and rec[4] == MUSIC_VIEW:
             if rec[2] != MUSIC_PRESENTER:
                 raise ValueError(f"music view presenter {rec[2]:#x}, expected {MUSIC_PRESENTER:#x}")
@@ -1058,7 +1058,7 @@ def add_stub_wp3(out: bytearray, stub: bytes, drop_views: tuple[str, ...] = (),
             text, _, _, view_id, *_ = WP3_VIEW_RECORD.unpack_from(out, at - APP_VBASE)
             name = out[text - APP_VBASE:out.index(0, text - APP_VBASE)].decode()
             if view_id == WP3_CTRL_VIEW:
-                put(out, at + 4, struct.pack("<2I", 0, WP3_CTRL_PRESENTER), struct.pack("<2I", shade, 0))
+                put(out, at + 4, struct.pack("<2I", 0, WP3_CTRL_PRESENTER), struct.pack("<2I", 0, shade))
             elif view_id in WP3_MUSIC_PRESENTERS and ember[9:]:
                 put(out, at + 4, struct.pack("<2I", 0, WP3_MUSIC_PRESENTERS[view_id]), struct.pack("<2I", ember[9], 0))
             elif name in drop_views:  # keeps its id and name; closes itself again (as in add_stub)

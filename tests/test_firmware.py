@@ -451,7 +451,7 @@ class FirmwareTest(unittest.TestCase):
         colors = re.search(r"FACE_WP2: \[u16; 10\] = \[([^]]*)", (paths.ROOT / "fw/wp2-core/src/accent.rs").read_text())[1]
         self.assertEqual(struct.unpack_from("<10H", STOCK, firmware.ACCENT_FACES[1] - 0x10000000),
                          tuple(int(c, 16) for c in colors.split(",")))
-        for app, want in ((base, (0, firmware.CTRL_PRESENTER)), (out, (hook, 0))):
+        for app, want in ((base, (0, firmware.CTRL_PRESENTER)), (out, (0, hook))):
             moved = struct.unpack_from("<I", app, firmware.VIEW_START_LITERALS[0] - 0x10000000)[0] - firmware.VIEW_TABLE
             self.assertEqual(struct.unpack_from("<II", app, 0x10000680 + moved - 0x10000000 + 4), want)
         struct.pack_into("<I", stub, table - 0x1025A080 + 4, 0x10000001)
@@ -1152,7 +1152,7 @@ class FirmwareTest(unittest.TestCase):
             table = struct.unpack_from("<I", app, firmware.WP3_VIEW_START_LITERALS[0] - 0x10000000)[0]
             return {v[3]: v[1:3] for i in range(200)
                     if (v := firmware.WP3_VIEW_RECORD.unpack_from(app, table - 0x10000000 + 20 * i))}
-        self.assertEqual(views(out)[1], (hook(0), 0))
+        self.assertEqual(views(out)[1], (0, hook(0)))
         # in the stock's own code and data nothing else than on the plain stub
         sites = {at for at, _ in (firmware.WP3_GESTURE_SCROLL, *firmware.WP3_SCROLL_BAR, firmware.WP3_ACCENT_FACES,
                                   *firmware.WP3_ACCENT_OBJ, *firmware.WP3_ACCENT_STYLE, *firmware.WP3_ACCENT_SERIES,

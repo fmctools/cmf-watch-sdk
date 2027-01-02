@@ -31,11 +31,20 @@ def palette(svg: str) -> list[tuple[int, ...]]:
     return out + [disc] * (16 - len(out))
 
 
+def render_svg(path: Path, side: int) -> bytes:
+    """Renders `path` to PNG bytes at `side x side` using `resvg` on PATH, or `resvg_py` when installed."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["resvg", "-w", str(side), path, f"{tmp}/icon.png"], check=True)
+            return Path(tmp, "icon.png").read_bytes()
+    except FileNotFoundError:
+        import resvg_py
+        return resvg_py.svg_to_bytes(svg_string=path.read_text(), width=side, height=side)
+
+
 def bake(path: Path) -> bytes:
     side = SIDES[path.parent.name]
-    with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(["resvg", "-w", str(side), path, f"{tmp}/icon.png"], check=True)
-        w, h, rgba = read_png(Path(tmp, "icon.png").read_bytes())
+    w, h, rgba = read_png(render_svg(path, side))
     assert (w, h) == (side, side), path
     if path.parent.name == "settings":
         out, values = b"", [(a * 15 + 127) // 255 for a in rgba[3::4]]

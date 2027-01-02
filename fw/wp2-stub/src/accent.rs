@@ -6,7 +6,10 @@
 
 use core::mem::transmute;
 use wp2_core::accent::{self, Effective, Face, Saved};
-use wp2_core::layout::{ACTIVITY_ACCENT, ACTIVITY_PATH, ACTIVITY_SETTINGS, ICONS_ACCENT, ICONS_FMC, ICONS_PATH, ICONS_STOCK};
+use wp2_core::layout::{
+    ACTIVITY_ACCENT, ACTIVITY_PATH, ACTIVITY_SETTINGS, ICONS_ACCENT, ICONS_FMC, ICONS_PATH, ICONS_STOCK,
+    SHADE_EXPRESSIVE, SHADE_PATH, SHADE_STOCK,
+};
 
 use crate::stock::*;
 
@@ -45,6 +48,9 @@ pub fn load() {
     let mut icons = [ICONS_FMC; 1];
     read_file(ICONS_PATH, &mut icons);
     ram.icon_type = if icons[0] > ICONS_STOCK { ICONS_FMC } else { icons[0] };
+    let mut shade = [SHADE_EXPRESSIVE; 1];
+    read_file(SHADE_PATH, &mut shade);
+    ram.shade_style = if shade[0] > SHADE_STOCK { SHADE_EXPRESSIVE } else { shade[0] };
 }
 
 /// A step to another color in the face editor, by a swipe or the crown (`face_color`, header version 26; 0x12 on the Watch 3
@@ -146,8 +152,18 @@ extern "C" fn picture(pixels: *mut u8, size: u32) {
                 // repaint below, which recolors its accent like any other picture
                 if i < APPS {
                     match icon_type() {
-                        ICONS_ACCENT => accent::paint_accent(px, baked_mine(i), system().0),
-                        ICONS_FMC => accent::paint(px, baked(i)),
+                        ICONS_ACCENT => {
+                            accent::paint_accent(px, baked_mine(i), system().0);
+                            if word(4) == word(5) {
+                                wp2_core::shapes::mask(px, word(4) as usize, wp2_core::shapes::Shape::Circle);
+                            }
+                        }
+                        ICONS_FMC => {
+                            accent::paint(px, baked(i));
+                            if word(4) == word(5) {
+                                wp2_core::shapes::mask(px, word(4) as usize, wp2_core::shapes::Shape::Circle);
+                            }
+                        }
                         _ => accent::repaint(px, word(6) as usize, system),
                     }
                 } else if icon_type() != ICONS_STOCK {

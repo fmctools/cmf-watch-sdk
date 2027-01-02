@@ -26,23 +26,9 @@ pub fn span(y: i32, w: i32) -> (i32, i32) {
     ((w - s) / 2, (w - 1 + s) / 2 + 1)
 }
 
+#[inline]
 pub(crate) fn isqrt(n: u32) -> u32 {
-    let mut x = 0u32;
-    let mut b = 1u32 << 30;
-    let mut n = n;
-    while b > n {
-        b >>= 2;
-    }
-    while b != 0 {
-        if n >= x + b {
-            n -= x + b;
-            x = (x >> 1) + b;
-        } else {
-            x >>= 1;
-        }
-        b >>= 2;
-    }
-    x
+    n.isqrt()
 }
 
 /// x of the view underneath while the one on top is at `top_x` (0..=w): from -w/4 to 0

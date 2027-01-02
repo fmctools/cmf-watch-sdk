@@ -10,6 +10,8 @@ use wp2_core::cards;
 
 #[path = "../../../../fw/wp2-stub/src/accent.rs"]
 mod accent;
+#[path = "../../../../fw/wp2-stub/src/boot_anim.rs"]
+mod boot_anim;
 #[path = "../../../../fw/wp2-stub/src/dots.rs"]
 mod dots;
 #[path = "../../../../fw/wp2-stub/src/font.rs"]
@@ -33,8 +35,8 @@ const KEEP: u32 = 0x1F8 | 1 << 12 | 3 << 15 | 7 << 21 | 3 << 27;
 #[repr(C)]
 struct Ember {
     header: Header,
-    /// the proc of view 1 in place of the control centre's presenter
-    shade: extern "C" fn(u32, u32, *mut c_void) -> i32,
+    /// the presenter of view 1 in place of the control centre's presenter
+    shade: extern "C" fn(u32, *mut c_void, u32, *mut c_void) -> i32,
     /// replaces the three `bl`s of display_composer_post
     post: extern "C" fn(*mut stock::Layer, u32, u32) -> i32,
     /// the gesture table's scroll callback
@@ -94,8 +96,12 @@ extern "C" fn cards_read(prop: u32, buf: *mut u8, len: u32) -> i32 {
     rc
 }
 
-/// As wp2_gone_view (fw/wp2-stub/src/view.rs): a view that is never laid out and goes back on the next LVGL tick.
-extern "C" fn gone_view(_view_id: u32, msg: u32, _data: *mut c_void) -> i32 {
+/// As wp2_gone_view (fw/wp2-stub/src/view.rs): dispatches welcome_view (0x2A) to Ember's custom M3E boot animation,
+/// and drops deleted stock apps immediately on the next LVGL tick.
+extern "C" fn gone_view(view_id: u32, msg: u32, data: *mut c_void) -> i32 {
+    if view_id == boot_anim::VIEW {
+        return boot_anim::wp2_boot_anim(view_id, msg, data);
+    }
     const REPEAT_COUNT: usize = 0x10; // lv_timer_t
     if msg == cards::PRELOAD {
         let create: extern "C" fn(u32, u32, *mut c_void) -> *mut u8 = unsafe { transmute(stock::LV_TIMER_CREATE as usize) };
@@ -119,13 +125,13 @@ extern "C" fn scroll(dev: *mut u8) {
 }
 
 /// View 1 is there as long as the face's pages are, so it takes the dots' message too.
-extern "C" fn view_1(view_id: u32, msg: u32, data: *mut c_void) -> i32 {
+extern "C" fn view_1(view_id: u32, data: *mut c_void, msg: u32, param: *mut c_void) -> i32 {
     match msg {
         PREPARE_DOTS => dots::prepare(),
         shade::DELETE => dots::unask(),
         _ => {}
     }
-    shade::wp2_shade(view_id, msg, data)
+    shade::wp2_shade(view_id, data, msg, param)
 }
 
 /// The loader's view: the Accent app may have run, so the setting is read again (view.rs does it on the Watch Pro 2).

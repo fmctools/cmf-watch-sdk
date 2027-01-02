@@ -62,6 +62,8 @@ fn draw(ctx: *mut u8, img: *const u32) -> bool {
     arc[0] = color;
     arc[1] = WIDTH as u32;
     arc[4] = arc[4] & !0xFF | OPA;
+    // M3 rounded capsule dashes (radius = WIDTH / 2 at +0 of lv_draw_rect_dsc_t)
+    line[0] = (WIDTH as u32) / 2;
     line[1] = line[1] & 0xFF | OPA << 8 | color << 16;
 
     let n = dashes::count(w - 2 * r);

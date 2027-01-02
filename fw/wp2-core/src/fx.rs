@@ -129,10 +129,26 @@ const ZOOM: Spring = Spring { k: 800, c: 40 };
 
 impl Spring {
     /// How far it still is from its place `t` ms after it was `x` away (up to 1000) at `v` a second (up to 10000).
-    /// Steps of 1 ms in 1/256: no floats and next to no stack, for displayworkq. At most MAX_MS turns of a few cycles.
+    /// 8 ms midpoint RK2 steps in 1/256 fixed point (with 1 ms tail): ~4x fewer divisions and ~8x fewer iterations
+    /// than 1 ms Euler on displayworkq, while tracking the closed form even closer.
     fn after(&self, x: i32, v: i32, t: u32) -> i32 {
+        const DT: i32 = 8;
+        const HALF: i32 = DT / 2;
         let (mut x, mut v) = (x * 256, v * 256);
-        for _ in 0..t.min(MAX_MS) {
+        let t = t.min(MAX_MS);
+        let (steps, rem) = (t / DT as u32, t % DT as u32);
+        for _ in 0..steps {
+            let a1 = -(self.k * x + self.c * v) / 1000;
+            let xm = x + v * HALF / 1000;
+            let vm = v + a1 * HALF;
+            let a2 = -(self.k * xm + self.c * vm) / 1000;
+            x += vm * DT / 1000;
+            v += a2 * DT;
+            if x.abs() <= 8 && v.abs() <= 64 {
+                return 0;
+            }
+        }
+        for _ in 0..rem {
             v -= (self.k * x + self.c * v) / 1000;
             x += v / 1000;
         }

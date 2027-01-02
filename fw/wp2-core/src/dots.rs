@@ -3,6 +3,7 @@
 //! and a bright one that stretches between two as the pages move. Pure, host-tested; fw/wp2-stub/src/dots.rs puts
 //! them on the panel.
 
+use crate::accent::{div255, div255_round};
 use crate::underlay::isqrt;
 
 /// The panel, which is also a page's width in `pos`.
@@ -59,23 +60,27 @@ struct Dot {
     y: i32,
     dx: i32,
     dy: i32,
+    len: i32,
+    min_y: i32,
+    max_y: i32,
 }
 
 impl Dot {
     fn new(a: i32, b: i32) -> Dot {
         let ((x, y), (bx, by)) = (at(a), at(b));
-        Dot { x, y, dx: bx - x, dy: by - y }
+        let (dx, dy) = (bx - x, by - y);
+        let (min_y, max_y) = (dy.min(0) - 2 * DOT, dy.max(0) + 2 * DOT);
+        Dot { x, y, dx, dy, len: dx * dx + dy * dy, min_y, max_y }
     }
 
     fn cover(&self, x: i32, y: i32) -> i32 {
         let (x, y) = (x - self.x, y - self.y);
-        // off its box: most pixels
-        if x < -2 * DOT || x > self.dx + 2 * DOT {
+        // off its box: most pixels (both axes checked before any multiplication)
+        if x < -2 * DOT || x > self.dx + 2 * DOT || y < self.min_y || y > self.max_y {
             return 0;
         }
-        let len = self.dx * self.dx + self.dy * self.dy;
-        let t = if len == 0 { 0 } else { (x * self.dx + y * self.dy).clamp(0, len) * 256 / len };
-        cover(dist(x - self.dx * t / 256, y - self.dy * t / 256), DOT)
+        let t = if self.len == 0 { 0 } else { (x * self.dx + y * self.dy).clamp(0, self.len) * 256 / self.len };
+        cover(dist(x - (self.dx * t >> 8), y - (self.dy * t >> 8)), DOT)
     }
 }
 
@@ -91,41 +96,54 @@ pub fn area(n: i32) -> (i32, i32, i32, i32) {
 /// A pixel over the pages: how much of them it hides, and how much white it adds (never more than it hides).
 pub type Px = [u8; 2];
 
+#[inline]
 fn over([hides, white]: Px, w: i32) -> Px {
-    let mix = |v: u8| (w + i32::from(v) * (255 - w) / 255) as u8;
+    let wu = w as u32;
+    let inv = 255 - wu;
+    let mix = |v: u8| (wu + div255(u32::from(v) * inv)) as u8;
     [mix(hides), mix(white)]
 }
 
 /// The part that stays while the pages move (the band and the faint dots), once per show: a row of `area` after
 /// the other.
 pub fn mask(n: i32, out: &mut [Px]) {
-    let (x0, y0, w, _) = area(n);
+    let (x0, y0, w, h) = area(n);
     let end = along(n, n - 1, 0) + REACH;
     let (ex, ey) = at(end);
     let idle: [Dot; MAX as usize] = core::array::from_fn(|i| Dot::new(along(n, i as i32, 0), along(n, i as i32, 0)));
-    for (k, px) in out.iter_mut().enumerate() {
-        let (x, y) = centre(x0 + k as i32 % w, y0 + k as i32 / w);
-        // past its ends the band is round
-        let off = if x.abs() * ey <= y * ex { (dist(x, y) - R).abs() } else { dist(x.abs() - ex, y - ey) };
-        *px = [(cover(off, BAND) * BAND_A / 255) as u8, 0];
-        for dot in &idle[..n.clamp(0, MAX) as usize] {
-            let c = dot.cover(x, y);
-            if c != 0 {
-                *px = over(*px, c * IDLE_A / 255);
+    let dots = &idle[..n.clamp(0, MAX) as usize];
+    let mut k = 0usize;
+    for row in 0..h {
+        let y = (2 * (y0 + row) + 1 - W) * ONE / 2;
+        for col in 0..w {
+            if k >= out.len() {
+                return;
             }
+            let x = (2 * (x0 + col) + 1 - W) * ONE / 2;
+            // past its ends the band is round
+            let off = if x.abs() * ey <= y * ex { (dist(x, y) - R).abs() } else { dist(x.abs() - ex, y - ey) };
+            let mut p = [div255((cover(off, BAND) * BAND_A) as u32) as u8, 0];
+            if p[0] != 0 {
+                for dot in dots {
+                    let c = dot.cover(x, y);
+                    if c != 0 {
+                        p = over(p, div255((c * IDLE_A) as u32) as i32);
+                    }
+                }
+            }
+            out[k] = p;
+            k += 1;
         }
     }
-}
-
-/// The centre of the panel's pixel (x, y) from the panel's centre.
-fn centre(x: i32, y: i32) -> (i32, i32) {
-    ((2 * x + 1 - W) * ONE / 2, (2 * y + 1 - W) * ONE / 2)
 }
 
 /// The dots over `px`, the RGB565 pixels of the pages in `area(n)`. `pos`: the pages' place in px, 0 the first one,
 /// `W` the second; past the last one it is on its way round to the first. `alpha`: 0..=255 of the whole.
 pub fn draw(n: i32, mask: &[Px], pos: i32, alpha: u8, px: &mut [u16]) {
-    let (x0, y0, w, _) = area(n);
+    if alpha == 0 {
+        return;
+    }
+    let (x0, y0, w, h) = area(n);
     let (page, f) = (pos.div_euclid(W), pos.rem_euclid(W));
     // the bright dot and its opacity; round the end it leaves the last dot and comes up in the first
     let lit = if page < n - 1 {
@@ -136,26 +154,43 @@ pub fn draw(n: i32, mask: &[Px], pos: i32, alpha: u8, px: &mut [u16]) {
         let (last, first) = (along(n, n - 1, 0), along(n, 0, 0));
         [(Dot::new(last, last), 255 * (W - f) / W), (Dot::new(first, first), 255 * f / W)]
     };
-    for (k, (px, &still)) in px.iter_mut().zip(mask).enumerate() {
-        if still[0] == 0 {
-            continue; // off the band
-        }
-        let (x, y) = centre(x0 + k as i32 % w, y0 + k as i32 / w);
-        let mut p = still;
-        for (dot, o) in &lit {
-            if *o != 0 {
-                p = over(p, dot.cover(x, y) * o / 255);
+    let len = px.len().min(mask.len());
+    let mut k = 0usize;
+    for row in 0..h {
+        let y = (2 * (y0 + row) + 1 - W) * ONE / 2;
+        for col in 0..w {
+            if k >= len {
+                return;
             }
+            let still = mask[k];
+            if still[0] != 0 {
+                let x = (2 * (x0 + col) + 1 - W) * ONE / 2;
+                let mut p = still;
+                for (dot, o) in &lit {
+                    if *o != 0 {
+                        let c = dot.cover(x, y);
+                        if c != 0 {
+                            p = over(p, div255((c * *o) as u32) as i32);
+                        }
+                    }
+                }
+                px[k] = blend(px[k], p, alpha);
+            }
+            k += 1;
         }
-        *px = blend(*px, p, alpha);
     }
 }
 
+#[inline]
 fn blend(under: u16, [hides, white]: Px, alpha: u8) -> u16 {
-    let of = |v: u8| u32::from(v) * u32::from(alpha) / 255;
-    let (keep, add) = (255 - of(hides), of(white));
-    let ch = |shift: u32, max: u32| (((u32::from(under) >> shift & max) * keep + max * add + 127) / 255) << shift;
-    (ch(11, 31) | ch(5, 63) | ch(0, 31)) as u16
+    let a = u32::from(alpha);
+    let keep = 255 - div255(u32::from(hides) * a);
+    let add = div255(u32::from(white) * a);
+    let u = u32::from(under);
+    let r = div255_round((u >> 11) * keep + 31 * add);
+    let g = div255_round(((u >> 5) & 63) * keep + 63 * add);
+    let b = div255_round((u & 31) * keep + 31 * add);
+    (r << 11 | g << 5 | b) as u16
 }
 
 /// When the dots show: from a move of the pages until `HOLD` after the last one. All 0: not on the pages.

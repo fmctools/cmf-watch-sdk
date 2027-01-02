@@ -591,48 +591,62 @@ pub mod lv {
             _ => b"Apps",
         }));
         style(title, LV_STYLE_TEXT_ALIGN, ALIGN_CENTER, 0);
-        // the user's accent (docs/accent-color.md, "Setting"); the red Delete button stays red: it means danger
-        let accent = u32::from(crate::accent::effective().rgb);
+        // Material 3 Expressive tonal palette derived from the active system accent
+        let p = wp2_core::accent::m3_palette(crate::accent::effective().ember());
+        let accent = u32::from(p.primary);
+        let row_bg = u32::from(p.surface);
+        let row_pressed = u32::from(p.surface_high);
+        let letter_bg = u32::from(p.secondary_container);
+        let letter_fg = u32::from(p.on_secondary_container);
         style(title, LV_STYLE_TEXT_COLOR, accent, 0);
         u.title = title;
         let mut off = pick.is_some() as i32;
         if let Some(cur) = pick {
-            let row = panel(cont, COL_X, TOP, COL_W, ROW_H, ROW_BG);
-            style(row, LV_STYLE_RADIUS, RADIUS as u32, 0);
-            style(row, LV_STYLE_BG_COLOR, ROW_PRESSED, STATE_PRESSED);
+            let sel = cur.is_none();
+            let row = panel(cont, COL_X, TOP, COL_W, ROW_H, if sel { u32::from(p.primary_container) } else { row_bg });
+            style(row, LV_STYLE_RADIUS, if sel { 28 } else { RADIUS as u32 }, 0);
+            style(row, LV_STYLE_BG_COLOR, row_pressed, STATE_PRESSED);
+            style(row, LV_STYLE_RADIUS, 20, STATE_PRESSED);
             stock!(LV_OBJ_ADD_EVENT_CB, fn(Obj, Cb, u32, usize) -> *mut c_void)(row, click, CLICKED, PICK_OFF);
             let l = label(row, TEXT_X, ty, NAME_W, lh, &text(b"Off"));
-            if cur.is_none() {
-                style(l, LV_STYLE_TEXT_COLOR, accent, 0);
+            if sel {
+                style(l, LV_STYLE_TEXT_COLOR, u32::from(p.on_primary_container), 0);
             }
             // what the stub does by itself, from 36 on
             let actions = if crate::plat::stub_ram().version() >= 36 { &DOUBLE_ACTIONS[..] } else { &[] };
             for (i, name) in actions.iter().enumerate() {
-                let row = panel(cont, COL_X, TOP + PITCH * off, COL_W, ROW_H, ROW_BG);
-                style(row, LV_STYLE_RADIUS, RADIUS as u32, 0);
-                style(row, LV_STYLE_BG_COLOR, ROW_PRESSED, STATE_PRESSED);
+                let sel = cur == Some(DOUBLE_ACTION + i as u8);
+                let row = panel(cont, COL_X, TOP + PITCH * off, COL_W, ROW_H,
+                                if sel { u32::from(p.primary_container) } else { row_bg });
+                style(row, LV_STYLE_RADIUS, if sel { 28 } else { RADIUS as u32 }, 0);
+                style(row, LV_STYLE_BG_COLOR, row_pressed, STATE_PRESSED);
+                style(row, LV_STYLE_RADIUS, 20, STATE_PRESSED);
                 stock!(LV_OBJ_ADD_EVENT_CB, fn(Obj, Cb, u32, usize) -> *mut c_void)(row, click, CLICKED, PICK_OFF + 1 + i);
-                action_glyph(disc(row, ICON_X, ICON_X, ICON, LETTER_BG), i);
+                action_glyph(disc(row, ICON_X, ICON_X, ICON, letter_bg), i);
                 let l = label(row, TEXT_X, ty, NAME_W + 8 + VER_W, lh, &text(name));
-                if cur == Some(DOUBLE_ACTION + i as u8) {
-                    style(l, LV_STYLE_TEXT_COLOR, accent, 0);
+                if sel {
+                    style(l, LV_STYLE_TEXT_COLOR, u32::from(p.on_primary_container), 0);
                 }
                 off += 1;
             }
         }
         let mut rows = 0;
         for (i, e) in entries.iter().flatten().enumerate() {
-            let row = panel(cont, COL_X, TOP + PITCH * (i as i32 + off), COL_W, ROW_H, ROW_BG);
-            style(row, LV_STYLE_RADIUS, RADIUS as u32, 0);
-            style(row, LV_STYLE_BG_COLOR, ROW_PRESSED, STATE_PRESSED);
+            let sel = pick == Some(Some(e.slot));
+            let row = panel(cont, COL_X, TOP + PITCH * (i as i32 + off), COL_W, ROW_H,
+                            if sel { u32::from(p.primary_container) } else { row_bg });
+            style(row, LV_STYLE_RADIUS, if sel { 28 } else { RADIUS as u32 }, 0);
+            style(row, LV_STYLE_BG_COLOR, row_pressed, STATE_PRESSED);
+            style(row, LV_STYLE_RADIUS, 20, STATE_PRESSED);
             stock!(LV_OBJ_ADD_EVENT_CB, fn(Obj, Cb, u32, usize) -> *mut c_void)(row, click, CLICKED, i);
             stock!(LV_OBJ_ADD_EVENT_CB, fn(Obj, Cb, u32, usize) -> *mut c_void)(row, long, LONG_PRESSED, i);
             let block = u.icons[i];
             let icon = if block.is_null() {
-                let c = panel(row, ICON_X, ICON_X, ICON, ICON, LETTER_BG);
+                let c = panel(row, ICON_X, ICON_X, ICON, ICON, letter_bg);
                 style(c, LV_STYLE_RADIUS, (ICON / 2) as u32, 0);
                 let letter = label(c, 0, (ICON - lh) / 2, ICON, lh, &initial(e));
                 style(letter, LV_STYLE_TEXT_ALIGN, ALIGN_CENTER, 0);
+                style(letter, LV_STYLE_TEXT_COLOR, letter_fg, 0);
                 c
             } else {
                 let px = unsafe { block.add(HEAD) };
@@ -651,8 +665,8 @@ pub mod lv {
                 bar(row, x, y + (PLUS - 4) / 2, PLUS, 4, accent, 2);
                 bar(row, x + (PLUS - 4) / 2, y, 4, PLUS, accent, 2);
             }
-            if pick == Some(Some(e.slot)) {
-                style(u.names[i], LV_STYLE_TEXT_COLOR, accent, 0);
+            if sel {
+                style(u.names[i], LV_STYLE_TEXT_COLOR, u32::from(p.on_primary_container), 0);
             }
             if shown {
                 let v = label(row, COL_W - PAD_R - VER_W, ty, VER_W, lh, &version_text(e.version));
@@ -686,6 +700,7 @@ pub mod lv {
         style(c, LV_STYLE_PAD_BOTTOM, SHEET_PAD as u32, 0);
         style(c, LV_STYLE_TEXT_FONT, font, 0);
         style(c, LV_STYLE_TEXT_COLOR, WHITE, 0);
+        let p = wp2_core::accent::m3_palette(crate::accent::effective().ember());
         let ix = (466 - ICON) / 2;
         let icon = match u.icons.get(row) {
             Some(b) if !b.is_null() => {
@@ -695,15 +710,17 @@ pub mod lv {
                 img
             }
             _ => {
-                let l = disc(c, ix, SHEET_ICON_Y, ICON, LETTER_BG);
+                let l = disc(c, ix, SHEET_ICON_Y, ICON, u32::from(p.secondary_container));
                 let t = label(l, 0, (ICON - lh) / 2, ICON, lh, &initial(entry));
                 style(t, LV_STYLE_TEXT_ALIGN, ALIGN_CENTER, 0);
+                style(t, LV_STYLE_TEXT_COLOR, u32::from(p.on_secondary_container), 0);
                 l
             }
         };
         stock!(LV_OBJ_CLEAR_FLAG, fn(Obj, u32))(icon, FLAG_CLICKABLE);
         let t = label(c, COL_X, SHEET_NAME_Y, COL_W, lh, &name_text(entry));
         style(t, LV_STYLE_TEXT_ALIGN, ALIGN_CENTER, 0);
+        style(t, LV_STYLE_TEXT_COLOR, u32::from(p.primary), 0);
         let t = label(c, COL_X, SHEET_SIZE_Y, COL_W, sh, &if entry.stock_row().is_some() { text(b"Stock app") } else { size_text(entry.size) });
         style(t, LV_STYLE_TEXT_ALIGN, ALIGN_CENTER, 0);
         style(t, LV_STYLE_TEXT_FONT, small, 0);
@@ -711,14 +728,22 @@ pub mod lv {
         let mut y = SHEET_TOP;
         for r in rows {
             let h = if r.glyph == Glyph::None { SHEET_CANCEL_H } else { SHEET_H };
-            let b = panel(c, SHEET_X, y, SHEET_W, h, ROW_BG);
+            let (bg, rad) = match r.glyph {
+                Glyph::None => (u32::from(p.tertiary_container), (h / 2) as u32),
+                Glyph::Delete => (0x5062, (h / 2) as u32), // M3 dark errorContainer
+                _ if r.on => (u32::from(p.primary_container), 28),
+                _ => (u32::from(p.surface), (h / 2) as u32),
+            };
+            let b = panel(c, SHEET_X, y, SHEET_W, h, bg);
             y += h + SHEET_GAP;
-            style(b, LV_STYLE_RADIUS, (h / 2) as u32, 0);
-            style(b, LV_STYLE_BG_COLOR, ROW_PRESSED, STATE_PRESSED);
+            style(b, LV_STYLE_RADIUS, rad, 0);
+            style(b, LV_STYLE_BG_COLOR, u32::from(p.surface_high), STATE_PRESSED);
+            style(b, LV_STYLE_RADIUS, 20, STATE_PRESSED);
             stock!(LV_OBJ_ADD_EVENT_CB, fn(Obj, Cb, u32, usize) -> *mut c_void)(b, cb, CLICKED, r.data);
             if r.glyph == Glyph::None {
                 let l = label(b, 0, (h - lh) / 2, SHEET_W, lh, &self::text(r.title));
                 style(l, LV_STYLE_TEXT_ALIGN, ALIGN_CENTER, 0);
+                style(l, LV_STYLE_TEXT_COLOR, u32::from(p.on_tertiary_container), 0);
                 stock!(LV_OBJ_CLEAR_FLAG, fn(Obj, u32))(l, FLAG_CLICKABLE);
                 continue;
             }
@@ -727,12 +752,14 @@ pub mod lv {
             let top = (h - lh - sh - 4) / 2;
             let l = label(b, SHEET_TEXT_X, top, w, lh, &self::text(r.title));
             if r.glyph == Glyph::Delete {
-                style(l, LV_STYLE_TEXT_COLOR, RED, 0);
+                style(l, LV_STYLE_TEXT_COLOR, 0xFB4D, 0); // M3 onErrorContainer
+            } else if r.on {
+                style(l, LV_STYLE_TEXT_COLOR, u32::from(p.on_primary_container), 0);
             }
             stock!(LV_OBJ_CLEAR_FLAG, fn(Obj, u32))(l, FLAG_CLICKABLE);
             let l = label(b, SHEET_TEXT_X, top + lh + 4, w, sh, &self::text(r.state));
             style(l, LV_STYLE_TEXT_FONT, small, 0);
-            style(l, LV_STYLE_TEXT_COLOR, if r.on { u32::from(crate::accent::effective().rgb) } else { GREY }, 0);
+            style(l, LV_STYLE_TEXT_COLOR, if r.on { u32::from(p.primary) } else { GREY }, 0);
             stock!(LV_OBJ_CLEAR_FLAG, fn(Obj, u32))(l, FLAG_CLICKABLE);
         }
         // the list's knob and bar give way to the sheet's (as `build`); the last knob object registered wins

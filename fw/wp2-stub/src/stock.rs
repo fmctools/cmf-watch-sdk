@@ -31,16 +31,22 @@ pub fn read_file(path: &[u8], out: &mut [u8]) -> usize {
     n
 }
 
-/// Creates the file or writes over its start.
+/// Creates the file or writes over its start (making `/NAND:/wp2apps` first on a fresh watch).
 pub fn write_file(path: &[u8], data: &[u8]) {
     let mut f: fs::File = [0; 0x2C];
-    if fs::open(&mut f, path, fs::WRITE | fs::CREATE) >= 0 {
-        fs::write(&mut f, data);
-        fs::close(&mut f);
+    if fs::open(&mut f, path, fs::WRITE | fs::CREATE) < 0 {
+        fs::mkdir(wp2_core::layout::DIR);
+        if fs::open(&mut f, path, fs::WRITE | fs::CREATE) < 0 {
+            return;
+        }
     }
+    fs::write(&mut f, data);
+    fs::close(&mut f);
 }
 
-// quick settings
+// quick settings & boot animation
+pub const CTRL_PRESENTER: usize = 0x1006_E45D; // stock ctrl_center_view (1) presenter
+pub const STOCK_WELCOME_PROC: usize = 0x1006_0BBD; // stock welcome_view (0x2A) proc
 pub const OPEN_VIEW: usize = 0x1018_98BD;
 pub const ASK_ECO: u32 = 10; // 0x1006E790
 pub const LOCAL_TIME: u32 = RTC_GET_TIME;

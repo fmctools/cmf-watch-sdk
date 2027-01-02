@@ -367,6 +367,19 @@ pub fn soft(rgb: u16) -> (u16, u16) {
     (pack(color), pack(ink))
 }
 
+/// Exact `v / 255` for `0..=65025` (`255 * 255`), avoiding a division on Cortex-M4.
+#[inline]
+pub(crate) const fn div255(v: u32) -> u32 {
+    (v + 1 + (v >> 8)) >> 8
+}
+
+/// Exact `(v + 127) / 255` for `0..=65025`, avoiding a division on Cortex-M4.
+#[inline]
+pub(crate) const fn div255_round(v: u32) -> u32 {
+    let u = v + 128;
+    (u + (u >> 8)) >> 8
+}
+
 /// Redraws a decoded stock picture (RGB565, or RGB565 + alpha with `bpp` 3) from the stock accent to `to`, a color and its ink ([`soft`]). A pixel
 /// that mixes the accent with white and black (an edge, a tick on a button) keeps its shares; any other color stays,
 /// the stock's danger red (0xD0C4) with them. A picture with no pixel of the exact accent is left as it is, and
@@ -384,13 +397,17 @@ pub fn repaint(px: &mut [u8], bpp: usize, to: impl FnOnce() -> (u16, u16)) {
     let to = to();
     let white = if exact * 2 > px.len() / bpp { rgb888(to.1) } else { [255; 3] };
     let (from, new) = (rgb888(STOCK), rgb888(to.0));
+    let from_rb = from[0] - from[2];
     let mut last = (0, 0); // black stays black; runs of one color are most of a picture
     for p in px.chunks_exact_mut(bpp) {
+        if bpp == 3 && p[2] == 0 {
+            continue;
+        }
         let c = at(p);
         if c != last.0 {
             let [r, g, b] = rgb888(c);
             // c = a * accent + w * white, by red and blue; green tells whether that is what it is
-            let a = ((r - b) * 255 / (from[0] - from[2])).max(0);
+            let a = ((r - b) * 255 / from_rb).max(0);
             let w = r - a * from[0] / 255;
             let ours = b <= r + 16 && (g - a * from[1] / 255 - w).abs() <= 24;
             last = (c, if ours { rgb565([0, 1, 2].map(|i| (a * new[i] + w * white[i]) / 255)) } else { c });
@@ -401,8 +418,11 @@ pub fn repaint(px: &mut [u8], bpp: usize, to: impl FnOnce() -> (u16, u16)) {
 
 /// The white of a decoded RGB565 + alpha picture in one color; its shape (the alpha) and what is dark stay.
 pub fn tint(px: &mut [u8], to: u16) {
-    for p in px.chunks_exact_mut(3).filter(|p| p[1] >= 0x80) {
-        p[..2].copy_from_slice(&to.to_le_bytes());
+    let bytes = to.to_le_bytes();
+    for p in px.chunks_exact_mut(3) {
+        if p[1] >= 0x80 {
+            p[..2].copy_from_slice(&bytes);
+        }
     }
 }
 
@@ -417,25 +437,47 @@ pub fn recolor(px: &mut [u8], bpp: usize, to: u16) {
     if !(2..=3).contains(&bpp) {
         return;
     }
-    let light = |p: &[u8]| rgb888(u16::from_le_bytes([p[0], p[1]])).into_iter().max().unwrap_or(0);
-    let top = px.chunks_exact(bpp).map(light).max().unwrap_or(0).max(1);
-    let to = rgb888(to);
-    for p in px.chunks_exact_mut(bpp) {
-        let l = light(p);
-        p[..2].copy_from_slice(&rgb565(to.map(|c| c * l / top)).to_le_bytes());
+    let light = |c: u16| {
+        let [r, g, b] = rgb888(c);
+        r.max(g).max(b)
+    };
+    let mut top = 1i32;
+    for p in px.chunks_exact(bpp) {
+        let c = u16::from_le_bytes([p[0], p[1]]);
+        if c != 0 {
+            top = top.max(light(c));
+        }
     }
-}
-
-/// The values of an icon of scripts/icon-bake, 0..15, a pixel each.
-fn runs(icon: &[u8]) -> impl Iterator<Item = u8> + '_ {
-    icon.iter().flat_map(|run| core::iter::repeat_n(run >> 4, usize::from(run & 15) + 1))
+    let to = rgb888(to);
+    // 1-entry cache: icons have long runs of identical background/fill pixels
+    let mut last = (0u16, 0u16);
+    for p in px.chunks_exact_mut(bpp) {
+        let c = u16::from_le_bytes([p[0], p[1]]);
+        if c != last.0 {
+            let l = light(c);
+            last = (c, rgb565(to.map(|ch| ch * l / top)));
+        }
+        p[..2].copy_from_slice(&last.1.to_le_bytes());
+    }
 }
 
 /// An app's icon in place of the colors of a decoded picture (RGB565 and alpha); its alpha, the disc, stays.
 pub fn paint(px: &mut [u8], icon: &[u8]) {
     let Some((colors, icon)) = icon.split_at_checked(32) else { return };
-    for (p, c) in px.chunks_exact_mut(3).zip(runs(icon)) {
-        p[..2].copy_from_slice(&colors[usize::from(c) * 2..][..2]);
+    let mut at = 0usize;
+    let total = px.len() / 3;
+    for &run in icon {
+        let color = &colors[usize::from(run >> 4) * 2..][..2];
+        let count = (usize::from(run & 15) + 1).min(total - at);
+        for _ in 0..count {
+            let off = at * 3;
+            px[off] = color[0];
+            px[off + 1] = color[1];
+            at += 1;
+        }
+        if at == total {
+            break;
+        }
     }
 }
 
@@ -481,25 +523,98 @@ fn from_hsl(h: i32, s: i32, l: i32) -> u16 {
     rgb565([r + m, g + m, b + m])
 }
 
+/// Material 3 Expressive dark tonal palette derived from the active system accent (primary, on_primary).
+/// Surfaces and containers carry visible chromatic tinting tuned for 16-bit RGB565 OLED, plus a +62° analogous
+/// tertiary accent family for expressive Material 3 contrast (neutral tones for achromatic accents).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct M3Palette {
+    pub primary: u16,
+    pub on_primary: u16,
+    pub primary_container: u16,
+    pub on_primary_container: u16,
+    pub secondary_container: u16,
+    pub on_secondary_container: u16,
+    pub tertiary: u16,
+    pub on_tertiary: u16,
+    pub tertiary_container: u16,
+    pub on_tertiary_container: u16,
+    pub surface_low: u16,
+    pub surface: u16,
+    pub surface_high: u16,
+    pub outline: u16,
+}
+
+/// Fast single-tone helper for hot draw loops (scrollbar, charging fade): returns `(surface_low, surface)` in one
+/// `hsl` pass instead of computing all 14 `M3Palette` roles.
+pub fn surface_pair(primary: u16) -> (u16, u16) {
+    let (h, s, _) = hsl(primary);
+    if s < 26 {
+        (0x2104, 0x3186)
+    } else {
+        (from_hsl(h, 68, 36), from_hsl(h, 74, 58))
+    }
+}
+
+/// Derives the Material 3 Expressive dark tonal palette from Ember's `(primary, on_primary)` pair in one `hsl` pass.
+pub fn m3_palette((primary, on_primary): (u16, u16)) -> M3Palette {
+    let (h, s, _) = hsl(primary);
+    if s < 26 {
+        return M3Palette {
+            primary,
+            on_primary,
+            primary_container: 0x4229,      // neutral tonal container
+            on_primary_container: 0xEF5D,   // #ECE6EB
+            secondary_container: 0x39C7,    // muted secondary container
+            on_secondary_container: 0xD67A, // #D1CDD1
+            tertiary: 0xC618,               // cool light neutral
+            on_tertiary: 0x18C3,
+            tertiary_container: 0x39E7,
+            on_tertiary_container: 0xEF5D,
+            surface_low: 0x2104,            // #212021
+            surface: 0x3186,                // #323033
+            surface_high: 0x4A49,           // #4B484D
+            outline: 0x8C31,                // #888489
+        };
+    }
+    M3Palette {
+        primary,
+        on_primary,
+        primary_container: from_hsl(h, 140, 68),
+        on_primary_container: from_hsl(h, 230, 224),
+        secondary_container: from_hsl(h + 24, 96, 58),
+        on_secondary_container: from_hsl(h + 24, 185, 222),
+        tertiary: from_hsl(h + 62, 200, 192),
+        on_tertiary: from_hsl(h + 62, 160, 34),
+        tertiary_container: from_hsl(h + 62, 128, 62),
+        on_tertiary_container: from_hsl(h + 62, 220, 226),
+        surface_low: from_hsl(h, 68, 36),
+        surface: from_hsl(h, 74, 58),
+        surface_high: from_hsl(h, 82, 80),
+        outline: from_hsl(h, 60, 140),
+    }
+}
+
+/// `(disc, stroke)` of a Hugeicons icon in one `hsl` pass.
+fn icon_pair(accent: u16) -> (u16, u16) {
+    let (h, s, _) = hsl(accent);
+    if s < 26 {
+        (ICON_GREY, accent)
+    } else {
+        (from_hsl(h, 46, 33), from_hsl(h, 214, 196))
+    }
+}
+
 /// The disc of a Hugeicons icon in the accent: the accent's hue much desaturated and darkened, so the disc reads
 /// as the accent's shadow rather than a grey. An achromatic accent (a white or grey face color) has no hue to
 /// borrow: the stock grey it replaces.
 pub fn icon_disc(accent: u16) -> u16 {
-    let (h, s, _) = hsl(accent);
-    if s < 26 {
-        return ICON_GREY;
-    }
-    from_hsl(h, 46, 33)
+    icon_pair(accent).0
 }
 
 /// The stroke of a Hugeicons icon in the accent: the accent's hue pushed saturated and light, so it stands vivid
 /// on its disc. An achromatic accent keeps the system's own soft tone's ink path (white on the grey disc).
 pub fn icon_stroke(accent: u16) -> u16 {
-    let (h, s, _) = hsl(accent);
-    if s < 26 {
-        return accent;
-    }
-    from_hsl(h, 214, 196)
+    icon_pair(accent).1
 }
 
 /// An app's Hugeicons icon (fw/icons/mine) in place of the colors of a decoded picture (RGB565 and alpha); its
@@ -523,41 +638,114 @@ pub fn paint_accent(px: &mut [u8], icon: &[u8], accent: u16) {
         }
         rgb888(ink_at(far.0))
     };
-    let (disc, stroke) = (rgb888(icon_disc(accent)), rgb888(icon_stroke(accent)));
-    let mut table = [0u16; 16];
-    for (i, slot) in table.iter_mut().enumerate() {
-        if i == 0 {
-            *slot = icon_disc(accent);
-            continue;
-        }
+    let (disc_565, stroke_565) = icon_pair(accent);
+    let (disc, stroke) = (rgb888(disc_565), rgb888(stroke_565));
+    let mut table = [[0u8; 2]; 16];
+    table[0] = disc_565.to_le_bytes();
+    for (i, slot) in table.iter_mut().enumerate().skip(1) {
         let c = rgb888(ink_at(i));
         // c sits on the grey->ink line: its share of ink by the widest channel, then disc->stroke at that share
-        let share = (0..3)
-            .map(|k| (c[k] - grey[k]).clamp(0, 255))
-            .zip((0..3).map(|k| (ink[k] - grey[k]).clamp(0, 255)))
-            .filter(|&(_, d)| d > 0)
-            .map(|(n, d)| n * 255 / d)
-            .max()
-            .unwrap_or(0);
-        *slot = rgb565([0, 1, 2].map(|k| (disc[k] * (255 - share) + stroke[k] * share) / 255));
+        let mut share = 0i32;
+        for k in 0..3 {
+            let d = (ink[k] - grey[k]).clamp(0, 255);
+            if d > 0 {
+                let n = (c[k] - grey[k]).clamp(0, 255);
+                share = share.max(n * 255 / d);
+            }
+        }
+        let rgb = rgb565([0, 1, 2].map(|k| (disc[k] * (255 - share) + stroke[k] * share) / 255));
+        *slot = rgb.to_le_bytes();
     }
-    for (p, c) in px.chunks_exact_mut(3).zip(runs(icon)) {
-        p[..2].copy_from_slice(&table[usize::from(c)].to_le_bytes());
+    let mut at = 0usize;
+    let total = px.len() / 3;
+    for &run in icon {
+        let color = table[usize::from(run >> 4)];
+        let count = (usize::from(run & 15) + 1).min(total - at);
+        for _ in 0..count {
+            let off = at * 3;
+            px[off] = color[0];
+            px[off + 1] = color[1];
+            at += 1;
+        }
+        if at == total {
+            break;
+        }
     }
+}
+
+/// Applies an anti-aliased Material 3 Expressive squircle (L4 superellipse) alpha mask to a `side`x`side`
+/// RGB565+alpha picture in place, leaving its RGB colors intact. Delegates to `shapes::mask`.
+pub fn mask_squircle(px: &mut [u8], side: usize) {
+    crate::shapes::mask(px, side, crate::shapes::Shape::Squircle);
 }
 
 /// A one-color icon in `color` in place of a decoded picture (RGB565 and alpha).
 pub fn stencil(px: &mut [u8], color: u16, icon: &[u8]) {
-    for (p, a) in px.chunks_exact_mut(3).zip(runs(icon)) {
-        p[..2].copy_from_slice(&color.to_le_bytes());
-        p[2] = a * 17;
+    let bytes = color.to_le_bytes();
+    let mut at = 0usize;
+    let total = px.len() / 3;
+    for &run in icon {
+        let a = (run >> 4) * 17;
+        let count = (usize::from(run & 15) + 1).min(total - at);
+        for _ in 0..count {
+            let off = at * 3;
+            px[off] = bytes[0];
+            px[off + 1] = bytes[1];
+            px[off + 2] = a;
+            at += 1;
+        }
+        if at == total {
+            break;
+        }
     }
 }
 
-/// `from` to `to` after `gone` of `time` ms, on a cubic that starts fast and lands softly.
+/// `from` to `to` after `gone` of `time` ms, on a Material 3 Emphasized Decelerate curve (`1 - (1 - t)^4`):
+/// snappy launch, smooth landing, zero extra divisions.
 pub fn ease_out(from: i32, to: i32, gone: i32, time: i32) -> i32 {
-    let left = 256 - gone.clamp(0, time) * 256 / time.max(1);
-    to - (to - from) * (left * left * left >> 16) / 256
+    if gone <= 0 || time <= 0 {
+        return from;
+    }
+    if gone >= time {
+        return to;
+    }
+    let left = 256 - gone * 256 / time;
+    let l2 = (left * left) >> 8;
+    let l4 = (l2 * l2) >> 8;
+    to - ((to - from) * l4 >> 8)
+}
+
+/// Integer Bhaskara I cosine approximation in Q8 (`256 = 1.0`) for `deg` in `0..=360` (accurate to ~0.16%).
+const fn cos_deg_q8(deg: i32) -> i32 {
+    let d = deg.rem_euclid(360);
+    let (a, sign) = if d <= 90 {
+        (d, 1)
+    } else if d <= 180 {
+        (180 - d, -1)
+    } else if d <= 270 {
+        (d - 180, -1)
+    } else {
+        (360 - d, 1)
+    };
+    let a2 = a * a;
+    sign * ((32400 - 4 * a2) * 256) / (32400 + a2)
+}
+
+/// Material 3 Expressive spatial spring (`MotionScheme.expressive()`): snappy launch with a playful ~12% overshoot
+/// and smooth settle (`1 - (1 - t)^2 * cos(235° * t)`). Integer-only, exact endpoints `from` and `to`.
+pub fn spring_out(from: i32, to: i32, gone: i32, time: i32) -> i32 {
+    if gone <= 0 || time <= 0 {
+        return from;
+    }
+    if gone >= time {
+        return to;
+    }
+    let u = gone * 256 / time;
+    let left = 256 - u;
+    let damp = (left * left) >> 8;
+    let deg = u * 235 / 256;
+    let prog = 256 - ((damp * cos_deg_q8(deg)) >> 8);
+    from + (((to - from) * prog) >> 8)
 }
 
 #[cfg(test)]
@@ -570,6 +758,18 @@ mod tests {
         assert_eq!((at(0), at(250), at(999)), (23, 116, 116));
         assert!((0..250).all(|t| at(t) <= at(t + 1)) && at(80) > 80);
         assert_eq!(ease_out(116, 23, 250, 250), 23);
+    }
+
+    #[test]
+    fn spring_out_overshoots_and_settles() {
+        let at = |t| spring_out(0, 100, t, 360);
+        assert_eq!((at(-20), at(0), at(360), at(500)), (0, 0, 100, 100));
+        let peak = (0..=360).map(at).max().unwrap();
+        assert!((108..=118).contains(&peak), "expressive overshoot peak={peak}");
+        // Negative direction overshoots past -100 then settles cleanly
+        let neg = |t| spring_out(0, -100, t, 360);
+        assert_eq!((neg(0), neg(360)), (0, -100));
+        assert!((0..=360).map(neg).min().unwrap() <= -108);
     }
 
     #[test]
@@ -921,5 +1121,55 @@ mod tests {
         assert!(valid(OP_SET, u16::from(CUSTOM)) && !valid(OP_SET, u16::from(CUSTOM) + 1));
         assert!(valid(OP_CUSTOM, 0) && valid(OP_CUSTOM, 0xFFFF));
         assert!(!valid(5, 0));
+    }
+
+    #[test]
+    fn div255_is_exact() {
+        for v in 0..=65025u32 {
+            assert_eq!(div255(v), v / 255, "{v}");
+            assert_eq!(div255_round(v), (v + 127) / 255, "{v}");
+        }
+    }
+
+    #[test]
+    fn m3_palette_has_tonal_hierarchy() {
+        for &(_, rgb) in &COLORS {
+            let p = m3_palette(soft(rgb));
+            assert_ne!(p.surface_low, p.surface);
+            assert_ne!(p.surface, p.surface_high);
+            assert_ne!(p.primary_container, p.on_primary_container);
+            assert_ne!(p.tertiary_container, p.primary_container);
+            // surface stays dark yet visibly hue-tinted in RGB565
+            let [r, g, b] = rgb888(p.surface);
+            let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
+            assert!(lo >= 36 && hi <= 86 && hi - lo >= 16, "{rgb:#x}: {r} {g} {b}");
+            assert!(contrast_on_black(p.on_primary_container) >= 9.0);
+            assert!(contrast_on_black(p.on_tertiary_container) >= 9.0);
+        }
+        // achromatic falls back to neutral surfaces
+        let neutral = m3_palette((0xFFFF, 0x0000));
+        assert_eq!(neutral.surface, 0x3186);
+    }
+
+    #[test]
+    fn squircle_mask_is_symmetric_and_smooth() {
+        let side = 96;
+        let mut px = vec![0xAAu8; side * side * 3];
+        mask_squircle(&mut px, side);
+        let alpha = |x: usize, y: usize| px[(y * side + x) * 3 + 2];
+        // corners transparent, center opaque, diagonal fuller than a circle of radius 46.5
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(side / 2, side / 2), 255);
+        // point (12, 12) is outside a 46.5 px circle (dist ~50.9) yet inside the L4 squircle (L4 norm ~42.8)
+        assert_eq!(alpha(12, 12), 255);
+        // 4-way symmetry and RGB channels untouched
+        for y in 0..side {
+            for x in 0..side {
+                let off = (y * side + x) * 3;
+                assert_eq!((px[off], px[off + 1]), (0xAA, 0xAA));
+                assert_eq!(alpha(x, y), alpha(side - 1 - x, y));
+                assert_eq!(alpha(x, y), alpha(x, side - 1 - y));
+            }
+        }
     }
 }

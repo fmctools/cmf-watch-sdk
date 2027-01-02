@@ -52,8 +52,6 @@ pub(crate) const ICON: usize = 96;
 // The emulator's GPU model reads 3-byte pixels only behind this header (cmf-watch-utils acts_vg_resource_packed);
 // the firmware programs the GPU the same way for stock icons and ours.
 pub(crate) const HEAD: usize = 64;
-const CIRCLE: u16 = 0x2966;
-const GLYPH: u16 = 0xF79E;
 
 type Obj = *mut u8;
 
@@ -110,7 +108,7 @@ unsafe fn add_row(data: *mut u8) {
     let Some((block, dsc)) = icon_block() else { return };
     // The row stays the last child: the stock fisheye walks children 0..24 and must keep seeing the stock rows.
     let Some(row) = new_row(cont, data, block, dsc, &LABEL, clicked, core::ptr::null_mut()) else { return };
-    chain(cont, row, &[]);
+    chain(cont, row, &[], false);
 }
 
 /// A row like the stock ones, last child of `cont`, its image showing `dsc` from `block` (freed with the image),
@@ -142,17 +140,36 @@ fn new_row(cont: Obj, data: *mut u8, block: *mut u8, dsc: *const ImgDsc, text: *
     Some(row)
 }
 
+/// Material 3 Expressive tonal pill card styling for every visible App List row (cooperates with the stock fisheye).
+fn style_m3_row(row: Obj, p: wp2_core::accent::M3Palette) {
+    use crate::shade::{style, PRESSED};
+    use crate::stock::{LV_STYLE_BG_COLOR, LV_STYLE_BG_OPA, LV_STYLE_RADIUS};
+    stock!(OBJ_SET_SIZE, fn(Obj, i32, i32) -> ())(row, 376, ICON as i32);
+    style(row, LV_STYLE_BG_COLOR, p.surface_low.into(), 0);
+    style(row, LV_STYLE_BG_OPA, 255, 0);
+    style(row, LV_STYLE_RADIUS, (ICON as u32) / 2, 0);
+    style(row, LV_STYLE_BG_COLOR, p.surface_high.into(), PRESSED);
+    style(row, LV_STYLE_RADIUS, 24, PRESSED);
+}
+
 /// Lays the list out from the top: `first` (our first row), the rows of ours after it (children 25.. in order),
 /// then every stock row that is not hidden; `hidden` are stock row indices. Then one scroll event runs the fisheye.
-fn chain(cont: Obj, first: Obj, hidden: &[u8]) {
+fn chain(cont: Obj, first: Obj, hidden: &[u8], m3_pills: bool) {
     let get_child = stock!(OBJ_GET_CHILD, fn(Obj, i32) -> Obj);
     let align_to = stock!(OBJ_ALIGN_TO, fn(Obj, Obj, u32, i32, i32) -> ());
+    let pal = if m3_pills { Some(crate::shade::palette()) } else { None };
+    if let Some(p) = pal {
+        style_m3_row(first, p);
+    }
     stock!(OBJ_ALIGN, fn(Obj, u32, i32, i32) -> ())(first, ALIGN_TOP_LEFT, 0x10, 0x50);
     let mut prev = first;
     let count = stock!(OBJ_GET_CHILD_CNT, fn(Obj) -> u32)(cont) as i32;
     let ours = (ROWS as i32..count).map(|i| get_child(cont, i)).filter(|&r| r != first);
     let stock_rows = (0..ROWS).filter(|i| !hidden.contains(i)).map(|i| get_child(cont, i.into()));
     for r in ours.chain(stock_rows) {
+        if let Some(p) = pal {
+            style_m3_row(r, p);
+        }
         align_to(r, prev, OUT_BOTTOM_LEFT, 0, 8);
         prev = r;
     }
@@ -197,7 +214,7 @@ pub fn app_rows(data: *mut u8, keep: &[u8]) {
         hidden[n] = top;
         n += 1;
     }
-    chain(cont, first, &hidden[..n]);
+    chain(cont, first, &hidden[..n], true);
 }
 
 // the name after the image block's descriptor: TextRec, then the NUL-terminated name
@@ -506,23 +523,37 @@ extern "C" fn clicked(_e: *mut u8) {
     stock!(OPEN_VIEW, fn(u32, u32) -> i32)(LOADER_VIEW, 0);
 }
 
-// Own artwork: a filled circle with a 2x2 grid of rounded squares, antialiased; distances in 1/16 px.
+// Own artwork: Material 3 rounded circular icon in primaryContainer with a 2x2 grid of rounded squares
+// in onPrimaryContainer, antialiased with 4-way symmetry.
 fn draw_icon(out: &mut [u8]) {
     const C: i32 = ICON as i32 * 8;
-    const SQ: i32 = 17 * 16;
+    const SQ: i32 = 16 * 16;
     const GAP: i32 = 6 * 16;
     const R: i32 = 5 * 16;
-    for y in 0..ICON {
-        for x in 0..ICON {
-            let (px, py) = (x as i32 * 16 + 8 - C, y as i32 * 16 + 8 - C);
-            let circle = cover(isqrt(px * px + py * py) - C);
-            // each square's centre is (SQ + GAP) / 2 from the icon centre on both axes
-            let (qx, qy) = (px.abs() - (SQ + GAP) / 2, py.abs() - (SQ + GAP) / 2);
-            let (qx, qy) = (qx.abs() - (SQ / 2 - R), qy.abs() - (SQ / 2 - R));
-            let glyph = cover(isqrt(qx.max(0).pow(2) + qy.max(0).pow(2)) + qx.max(qy).min(0) - R);
-            let c = mix(CIRCLE, GLYPH, glyph);
-            let i = (y * ICON + x) * 3;
-            out[i..i + 3].copy_from_slice(&[c as u8, (c >> 8) as u8, (circle * 255 / 16) as u8]);
+    const HALF: usize = ICON / 2;
+    let p = crate::shade::palette();
+    let (bg, fg) = (p.primary_container, p.on_primary_container);
+    wp2_core::shapes::fill(out, ICON, ICON, wp2_core::shapes::Shape::Circle, bg);
+    for y in 0..HALF {
+        let py16 = C - (y as i32 * 16 + 8);
+        let qy = (py16 - (SQ + GAP) / 2).abs() - (SQ / 2 - R);
+        let row_top = y * ICON;
+        let row_bot = (ICON - 1 - y) * ICON;
+        for x in 0..HALF {
+            let px16 = C - (x as i32 * 16 + 8);
+            let qx = (px16 - (SQ + GAP) / 2).abs() - (SQ / 2 - R);
+            let d = (qx.max(0).pow(2) + qy.max(0).pow(2)) as u32;
+            let glyph = cover(d.isqrt() as i32 + qx.max(qy).min(0) - R);
+            if glyph == 0 {
+                continue;
+            }
+            let c = mix(bg, fg, glyph).to_le_bytes();
+            let rx = ICON - 1 - x;
+            for idx in [row_top + x, row_top + rx, row_bot + x, row_bot + rx] {
+                let i = idx * 3;
+                out[i] = c[0];
+                out[i + 1] = c[1];
+            }
         }
     }
 }
@@ -538,23 +569,4 @@ fn mix(a: u16, b: u16, t: i32) -> u16 {
         (((ca * (16 - t) + cb * t + 8) / 16) as u16) << shift
     };
     ch(11, 31) | ch(5, 63) | ch(0, 31)
-}
-
-fn isqrt(n: i32) -> i32 {
-    let mut x = n as u32;
-    let mut r = 0u32;
-    let mut bit = 1u32 << 30;
-    while bit > x {
-        bit >>= 2;
-    }
-    while bit != 0 {
-        if x >= r + bit {
-            x -= r + bit;
-            r = (r >> 1) + bit;
-        } else {
-            r >>= 1;
-        }
-        bit >>= 2;
-    }
-    r as i32
 }

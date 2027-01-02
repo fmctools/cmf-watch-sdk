@@ -270,6 +270,13 @@ pub const ICONS_PATH: &[u8] = b"/NAND:/wp2apps/icons.cfg\0";
 // stub 62: continuous tracking (fw/wp2-stub/src/ppg.rs), one byte, 1 = on, no file = off
 pub const TRACK_PATH: &[u8] = b"/NAND:/wp2apps/track.cfg\0";
 
+// Ember quick settings style (fw/wp2-stub/src/shade.rs), one byte in StubRam.shade_style and this file; no file = 0:
+// 0 = Expressive (Material 3 Expressive), 1 = Classic (original Ember 2x3 tiles), 2 = Stock (factory control centre)
+pub const SHADE_EXPRESSIVE: u8 = 0;
+pub const SHADE_CLASSIC: u8 = 1;
+pub const SHADE_STOCK: u8 = 2;
+pub const SHADE_PATH: &[u8] = b"/NAND:/wp2apps/shade.cfg\0";
+
 /// The name Settings shows for an icon type; anything past ICONS_STOCK reads as the default (ICONS_FMC).
 pub fn icon_type_name(t: u8) -> &'static [u8] {
     match t {
@@ -479,6 +486,8 @@ pub struct StubRam {
     // stub 37: nand2.rs State. VOLUME_MOUNTED: /NAND2: holds every app slot's files (DIR2); the loader reads it only
     // from a stub that has it (has_volume), here since 37
     pub volume: u8,
+    // Ember quick settings style (SHADE_EXPRESSIVE / SHADE_CLASSIC / SHADE_STOCK); sits in volume's alignment padding
+    pub shade_style: u8,
     // stub 38 (fw/wp2-stub/src/update.rs): the upgrade screen is up; millis() | 1 of the host's last frame, 0 = closed
     pub update_at: u32,
     // stub 44: screen transitions (fw/wp2-stub/src/fx.rs, Cinder and Ember); the loader reads fx.api. They replaced
