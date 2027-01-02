@@ -15,7 +15,7 @@ pub const ANY_SLOT: u8 = 0xFF;
 pub const PING: u16 = 0x90A7;
 // stub 8, host -> stub: an app's widget record or start blob while it does not run (docs/widget-push.md)
 pub const PUSH: u16 = 0x90A8;
-// stub 63, host -> stub: [index]; reply [status, count, length, app id] (notice::seen_reply). 0x90A9 is the Watch 3
+// stub 67, host -> stub: [index]; reply [status, count, length, app id] (notice::seen_reply). 0x90A9 is the Watch 3
 // Pro's DATA
 pub const SEEN: u16 = 0x90AA;
 pub const PUSH_WIDGET: u8 = 0;
@@ -92,7 +92,7 @@ fn slot(raw: u8, slots: u8) -> Result<u8, Status> {
     if raw < slots || raw == LOADER_SLOT { Ok(raw) } else { Err(Status::BadRequest) }
 }
 
-// stub 63: BEGIN and DELETE also take the notification icon pack's slot; INFO does not (it has no package header)
+// stub 67: BEGIN and DELETE also take the notification icon pack's slot; INFO does not (it has no package header)
 fn install_slot(raw: u8, slots: u8) -> Result<u8, Status> {
     if raw == ICON_SLOT { Ok(raw) } else { slot(raw, slots) }
 }

@@ -6,7 +6,7 @@
 //! Version 5 adds goal buzz (goal.rs): type 5's create and destroy in the widget type table, and its tap handler.
 //! Version 6 clears the crown's leftover vertical scroll sum, so a crown click back after a finger scroll is not lost
 //! (crown.rs).
-//! Version 7 (stub 63) adds the notification hooks (notice.rs): the ANCS Notification Source and Data Source calls,
+//! Version 7 (stub 67) adds the notification hooks (notice.rs): the ANCS Notification Source and Data Source calls,
 //! the attribute request and the message popup's proc word, then the message list's card builder and detail page
 //! ends, its delete calls and Clear All.
 
@@ -22,7 +22,7 @@ struct Fmc {
     goal_click: extern "C" fn(*mut u8),
     /// version 6: replaces `strd r2, r1, [r4, #0x34]` in the indev proc's vertical crown branch (crown.rs)
     crown: unsafe extern "C" fn(),
-    /// version 7 (stub 63, notice.rs): the Notification Source and Data Source calls, the attribute request and the
+    /// version 7 (stub 67, notice.rs): the Notification Source and Data Source calls, the attribute request and the
     /// message popup's proc
     notice_ns: extern "C" fn(u32, *const u8) -> u32,
     notice_request: extern "C" fn(u32, u32),

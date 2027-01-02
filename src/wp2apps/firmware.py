@@ -238,7 +238,7 @@ WP3_STUB_HEADER_V4 = struct.Struct("<4sI12I")
 WP3_STUB_HEADER_V5 = struct.Struct("<4sI15I")
 # version 6 adds the crown hook (firmwares/fmc/wp3-stub crown.rs)
 WP3_STUB_HEADER_V6 = struct.Struct("<4sI16I")
-# version 7 adds the notification hooks (stub 63, firmwares/fmc/wp3-stub notice.rs, docs/notifications.md): the ANCS
+# version 7 adds the notification hooks (stub 67, firmwares/fmc/wp3-stub notice.rs, docs/notifications.md): the ANCS
 # Notification Source and Data Source calls, the attribute request call and the message popup's proc word, then the
 # message list: the `bl FOCUS` ending its card builder and its detail page, the three `bl DELETE` and `bl CLEAR_ALL`
 WP3_STUB_HEADER_V7 = struct.Struct("<4sI25I")

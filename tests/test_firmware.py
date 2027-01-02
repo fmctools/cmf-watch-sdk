@@ -206,7 +206,7 @@ WP3_NOTICE_LIST_CLOSE_HOOK = 0x102BD311
 
 
 def wp3_stub_v7(crown=0x102BD2E9):
-    """v5's fields and entry plus the crown hook (v6) and the nine notification hooks (stub 63, notice.rs); the
+    """v5's fields and entry plus the crown hook (v6) and the nine notification hooks (stub 67, notice.rs); the
     header now reaches past 0x60, so the entry sits at 0x80."""
     widget = 0x102BD280 + 0x80
     hook = 0x102BD2E5

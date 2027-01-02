@@ -669,7 +669,7 @@ def parser():
     where.add_argument("--hci-port", type=int, help="netsimd H4 TCP port (emulator)")
     where.add_argument("--address", help="BLE address (CoreBluetooth UUID on macOS) of a real watch")
     vol.set_defaults(handler=cmd_volume)
-    icons_cmd = commands.add_parser("icons", help="Notification icon pack (stub 63, Watch 3 Pro, docs/notifications.md)")
+    icons_cmd = commands.add_parser("icons", help="Notification icon pack (stub 67, Watch 3 Pro, docs/notifications.md)")
     actions = icons_cmd.add_subparsers(dest="action", required=True)
     sub = actions.add_parser("pack", help="Build a pack from <app id>.png files (names from names.txt)")
     sub.add_argument("folder", type=Path)

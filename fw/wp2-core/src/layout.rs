@@ -531,7 +531,7 @@ pub struct Wp3Ram {
     pub goal_timer: u32,
     pub goal_start: u32,
     pub goal_sent: u8,
-    // notifications (stub 63, notice.rs): their state block in ResFbHeap, 0 until the first ANCS request
+    // notifications (stub 67, notice.rs): their state block in ResFbHeap, 0 until the first ANCS request
     pub notice: u32,
 }
 
