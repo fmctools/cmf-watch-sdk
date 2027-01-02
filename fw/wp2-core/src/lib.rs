@@ -6,6 +6,7 @@ pub mod alarm;
 pub mod bundled;
 pub mod cards;
 pub mod chan;
+pub mod crown;
 pub mod dashes;
 pub mod dots;
 pub mod emoji;
