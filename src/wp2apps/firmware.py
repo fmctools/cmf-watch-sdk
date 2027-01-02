@@ -18,7 +18,7 @@ APP_VBASE = 0x10000000
 NOR_APP_OFFSET = 0x24000
 NOR_APP_SIZE = 0x34B000
 # own budget, the NOR app partition has ~964 KiB after app.bin (docs/recon.md); Ember's font is 0x27000 of it
-STUB_MAX = 0x39000
+STUB_MAX = 0x3D000
 STUB_HEADER = struct.Struct("<4sIIIIIII")
 # header version 2 adds the watch face guard's hooks (fw/wp2-stub/src/wfguard.rs)
 STUB_HEADER_V2 = struct.Struct("<4sIIIIIII5I")
