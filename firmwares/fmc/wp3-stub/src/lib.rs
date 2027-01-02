@@ -6,6 +6,7 @@
 // (StubRam in the top 4 KiB of the ResFbHeap, which the patch shrinks by that much) and the install channel (ble.rs).
 // Version 4 (stub 32) adds the app widget (card.rs): the patch puts it into a copy of the widget registry and adds the
 // app page views `page_view_base + slot` with the same view proc as the menu view.
+mod als;
 pub mod applist;
 mod ble;
 mod card;
@@ -40,13 +41,16 @@ pub struct Header {
     pub ble: unsafe extern "C" fn(),
     /// version 4: the app widget's registry entry, id `model::WP3.wgt_free_id` (card.rs)
     pub widget: &'static card::WgtReg,
+    /// version 5: anti-sleeve 7-second peak-hold auto-brightness hooks (als.rs)
+    pub als_cb: Option<extern "C" fn(u32, *const u32)>,
+    pub als_suspend: Option<extern "C" fn() -> i32>,
 }
 
 unsafe impl Sync for Header {}
 
 pub const HEADER: Header = Header {
     magic: *b"WP3S",
-    version: 4,
+    version: 5,
     wf_boot: wp3_wf_boot,
     wf_saved: wp3_wf_saved,
     power_down: wp3_power_down,
@@ -59,6 +63,8 @@ pub const HEADER: Header = Header {
     boot: wp3_boot,
     ble: ble::wp3_ble_default,
     widget: &card::WIDGET,
+    als_cb: Some(als::wp3_als_cb),
+    als_suspend: Some(als::wp3_als_suspend),
 };
 
 const HEAP_INIT_LO: u32 = model::WP3.stock_heap_init & 0xFFFF;
@@ -93,6 +99,7 @@ extern "C" fn wp3_boot_c() {
     ram.version_magic = VERSION_MAGIC;
     ram.kick = ble::wp3_kick as *const () as usize as u32;
     ram.kick_magic = wp2_core::layout::KICK_MAGIC;
+    als::init_ram();
 }
 
 // ResFbHeap blocks through the stock UI allocator (type 2), as the stock app list allocates its icons. Never the
