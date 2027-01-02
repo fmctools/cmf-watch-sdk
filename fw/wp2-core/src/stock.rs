@@ -25,6 +25,8 @@ pub const FS_CLOSEDIR: u32 = 0x10107AE9;
 
 pub const OS_THREAD_CREATE: u32 = 0x101BE1A3;
 pub const OS_SLEEP: u32 = 0x101BE1ED;
+pub const OS_SEM_TAKE: u32 = 0x101BE203;
+pub const K_SEM_GIVE: u32 = 0x10199F89;
 // z_thread_entry calls it with k_current_get() after the entry returns
 pub const K_THREAD_ABORT: u32 = 0x10105C91;
 // u64 ticks, CONFIG_SYS_CLOCK_TICKS_PER_SEC 1000 (os_sleep passes ms to k_sleep unscaled)

@@ -275,7 +275,7 @@ extern "C" fn on_click(e: *mut c_void) {
             set_playing(!s.playing);
         }
     }
-    app::QUEUE.push(Event { kind: LV, x: s.h as i16, y: CLICKED as i16, delta: b, ..Event::default() });
+    app::push_event(Event { kind: LV, x: s.h as i16, y: CLICKED as i16, delta: b, ..Event::default() });
 }
 
 // ux2sys 0x50 as the stock reads it (0x10078230): (max, current), current 0 without a max

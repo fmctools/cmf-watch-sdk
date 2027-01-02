@@ -6,7 +6,7 @@ use crate::plat::popup_covers; use wp2_core::events::{Api, Event, Queue, BUTTON,
 use crate::plat::heap::{self, RES};
 use crate::plat::stub_ram;
 use crate::plat::load;
-use crate::plat::stock::{K_THREAD_ABORT, OS_SLEEP, OS_THREAD_CREATE, SYS_CLOCK_TICK_GET};
+use crate::plat::stock::{K_SEM_GIVE, K_THREAD_ABORT, OS_SEM_TAKE, OS_SLEEP, OS_THREAD_CREATE, SYS_CLOCK_TICK_GET};
 
 // bits 0/1: a stock popup is open, ids at +2 / +4 (set_popup_msgbox / set_close_msgbox, docs/recon.md)
 use crate::plat::obj::POPUP_FLAGS;
@@ -22,6 +22,11 @@ struct ThreadBuf([u8; 0x118 + 0x2000]);
 
 // k_thread (0x118) + stack; in the loader's .bss, so inside the loader block
 static mut THREAD_BUF: ThreadBuf = ThreadBuf([0; 0x118 + 0x2000]);
+// Zephyr k_sem (24 bytes, identical layout on WP2 and WP3): wait_q {head, tail}, count, limit, poll_events {head, tail}
+#[repr(C, align(4))]
+struct KSem([u32; 6]);
+static mut EVENT_SEM: KSem = KSem([0; 6]);
+static SEM_READY: AtomicBool = AtomicBool::new(false);
 pub static QUEUE: Queue = Queue::new();
 static EXITED: AtomicBool = AtomicBool::new(false);
 static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
@@ -113,6 +118,7 @@ pub fn launch(slot: u8) -> Result<(), i32> {
     ui::PENDING.store(gfx::EMPTY, Ordering::Relaxed);
     ui::PUBLISHED.store(gfx::FULL, Ordering::Release);
     let buf = unsafe { &mut *addr_of_mut!(THREAD_BUF) };
+    init_event_sem();
     let entry = (block as u32 + h.entry) | 1;
     // os_thread_create(buf, size, entry, p1, p2, p3, prio, options, delay_ms)
     // the app (prio 14) does not run before this UI-thread pass ends, so running_slot is set after the create
@@ -121,6 +127,7 @@ pub fn launch(slot: u8) -> Result<(), i32> {
         buf.0.as_mut_ptr(), buf.0.len() as u32, app_thread, entry, &API, 0, APP_PRIO, 0, 0,
     );
     if tid == 0 {
+        SEM_READY.store(false, Ordering::Release);
         crate::crash::release();
         svc::stop();
         unsafe { heap::free(RES, block) };
@@ -139,6 +146,7 @@ pub fn stop_app() {
     }
     // abort first: the app thread cannot start the motor again
     stock!(K_THREAD_ABORT, fn(*mut u8))(addr_of_mut!(THREAD_BUF) as *mut u8);
+    SEM_READY.store(false, Ordering::Release);
     crate::crash::release();
     crate::display::stop();
     motor::off();
@@ -195,12 +203,12 @@ fn update_pause_events(paused: bool) {
         QUEUE.clear();
         // a TOUCH_MOVE the clear dropped: the next move may queue again
         MOVE.store(MOVE_NONE, Ordering::Release);
-        QUEUE.push(Event { kind: PAUSE, ..Event::default() });
+        push_event(Event { kind: PAUSE, ..Event::default() });
     } else {
         let resume = Event { kind: RESUME, ..Event::default() };
-        if !QUEUE.push(resume) && crate::display::active() {
+        if !push_event(resume) && crate::display::active() {
             QUEUE.clear();
-            QUEUE.push(resume);
+            push_event(resume);
         }
         ui::invalidate();
     }
@@ -232,6 +240,36 @@ fn park(code: i32) -> ! {
     loop {
         sleep(1000);
     }
+}
+
+fn init_event_sem() {
+    let p = addr_of_mut!(EVENT_SEM) as *mut u32;
+    let base = p as u32;
+    let poll = unsafe { p.add(4) } as u32;
+    unsafe {
+        p.write(base);
+        p.add(1).write(base);
+        p.add(2).write(0);
+        p.add(3).write(1);
+        p.add(4).write(poll);
+        p.add(5).write(poll);
+    }
+    SEM_READY.store(true, Ordering::Release);
+}
+
+/// Wakes the app thread immediately if it is sleeping in `next_event()`.
+pub fn wake() {
+    if SEM_READY.load(Ordering::Acquire) {
+        stock!(K_SEM_GIVE, fn(*mut u8))(addr_of_mut!(EVENT_SEM) as *mut u8);
+    }
+}
+
+pub fn push_event(e: Event) -> bool {
+    let ok = QUEUE.push(e);
+    if ok {
+        wake();
+    }
+    ok
 }
 
 fn sleep(ms: u32) {
@@ -298,7 +336,6 @@ extern "C" fn next_event(ev: *mut Event, timeout_ms: u32) -> bool {
             if e.kind == BUTTON {
                 CONSUMED.store(true, Ordering::Release);
             }
-            #[cfg(not(feature = "wp3"))]
             if e.kind == wp2_core::events::ALARM {
                 crate::alarm::taken();
             }
@@ -321,10 +358,29 @@ extern "C" fn next_event(ev: *mut Event, timeout_ms: u32) -> bool {
             }
             return true;
         }
-        if timeout_ms != u32::MAX && millis().wrapping_sub(start) >= timeout_ms {
-            return false;
-        }
-        sleep(5);
+        let rem = if timeout_ms == u32::MAX {
+            u32::MAX
+        } else {
+            let elapsed = millis().wrapping_sub(start);
+            if elapsed >= timeout_ms {
+                return false;
+            }
+            timeout_ms - elapsed
+        };
+        let sensors = hr::active() || gps::active() || crate::motion::active();
+        let wait = if (paused() || event_paused()) && !sensors && rem == u32::MAX {
+            -1i32 // K_FOREVER: zero wakeups overnight while paused
+        } else {
+            let max_wait = if (paused() || event_paused()) && !sensors {
+                5_000
+            } else if sensors {
+                5
+            } else {
+                10
+            };
+            rem.min(max_wait) as i32
+        };
+        stock!(OS_SEM_TAKE, fn(*mut u8, i32) -> i32)(addr_of_mut!(EVENT_SEM) as *mut u8, wait);
     }
 }
 

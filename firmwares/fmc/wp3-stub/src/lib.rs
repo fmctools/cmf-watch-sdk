@@ -7,6 +7,7 @@
 // Version 4 (stub 32) adds the app widget (card.rs): the patch puts it into a copy of the widget registry and adds the
 // app page views `page_view_base + slot` with the same view proc as the menu view.
 pub mod applist;
+mod alarm;
 mod ble;
 mod card;
 mod fs;
@@ -93,6 +94,8 @@ extern "C" fn wp3_boot_c() {
     ram.version_magic = VERSION_MAGIC;
     ram.kick = ble::wp3_kick as *const () as usize as u32;
     ram.kick_magic = wp2_core::layout::KICK_MAGIC;
+    ram.alarm = alarm::wp3_alarm as *const () as usize as u32;
+    alarm::init_ram();
 }
 
 // ResFbHeap blocks through the stock UI allocator (type 2), as the stock app list allocates its icons. Never the
@@ -112,6 +115,7 @@ pub(crate) fn free(block: *mut u8) {
 #[unsafe(no_mangle)]
 pub extern "C" fn wp3_wf_boot(para: *mut u8) -> i32 {
     wp2_core::bundled::install(&model::WP3);
+    alarm::boot();
     unsafe { wfguard::boot(&WP3, para, TIMERS) }
 }
 

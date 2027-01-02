@@ -9,7 +9,7 @@ macro_rules! stock {
 
 #[cfg(target_os = "none")]
 mod app;
-#[cfg(all(target_os = "none", not(feature = "wp3")))]
+#[cfg(target_os = "none")]
 mod alarm;
 #[cfg(target_os = "none")]
 mod crash;
@@ -212,6 +212,14 @@ mod view {
                 if msg == FOCUS && crate::display::suspended() {
                     crate::display::set_suspended(false);
                 }
+                if msg == DEFOCUS && m.page.is_some() && !m.asleep {
+                    app::pause_tick();
+                    ui::set_timer_period(500);
+                } else if msg == FOCUS {
+                    ui::set_timer_period(10);
+                    app::pause_tick();
+                    app::wake();
+                }
                 // an app that ended on its page starts again when the page comes back
                 if let (FOCUS, Some(slot), false) = (msg, m.page, app::running()) {
                     launch_page(m, slot);
@@ -394,7 +402,7 @@ mod view {
 
     // dropped while paused or on a full queue
     fn to_app(e: Event) -> bool {
-        app::running() && !app::paused() && app::QUEUE.push(e)
+        app::running() && !app::paused() && app::push_event(e)
     }
 
     // the image or the LVGL root (ABI 1.2): only shown while an app runs
@@ -492,7 +500,6 @@ mod view {
         !app::running() || app::READY.load(Ordering::Acquire) || crate::display::active()
     }
 
-    #[cfg(not(feature = "wp3"))]
     fn entry_name(m: &Menu, slot: u8) -> Option<([u8; 24], u8)> {
         m.entries.iter().flatten().find(|e| e.slot == slot).map(|e| (e.name, e.len))
     }
@@ -524,7 +531,7 @@ mod view {
             Ok(()) => {
                 show_app(true);
                 if shortcut {
-                    app::QUEUE.push(Event { kind: SHORTCUT, ..Event::default() });
+                    app::push_event(Event { kind: SHORTCUT, ..Event::default() });
                 }
             }
             Err(code) => fail(row, code),
@@ -729,7 +736,6 @@ mod view {
         fs::unlink(&layout::data_path(entry.slot, true));
         fs::unlink(&layout::widget_path(entry.slot));
         fs::unlink(&layout::blob_path(entry.slot));
-        #[cfg(not(feature = "wp3"))]
         crate::alarm::set(entry.slot, 0);
         #[cfg(not(feature = "wp3"))]
         wp2_core::hidden::set(entry.hide_bit(), false);
@@ -797,6 +803,9 @@ mod view {
         crate::display::tick();
         motor::watchdog();
         svc::tick(app::running(), app::paused());
+        if app::running() && svc::pending_msg() {
+            app::wake();
+        }
         crate::hr::tick(app::running(), app::paused());
         crate::gps::tick(app::running(), app::paused());
         crate::motion::tick(app::running(), app::paused());
@@ -805,7 +814,6 @@ mod view {
         crate::audio::tick(app::running(), app::paused());
         crate::mic::tick(app::running(), app::paused());
         crate::music::tick();
-        #[cfg(not(feature = "wp3"))]
         if let Some(slot) = crate::alarm::tick(|slot| entry_name(m, slot)).filter(|_| m.page.is_none()) {
             crate::plat::stub_ram().launch = slot + 1;
             launch_widget(m);

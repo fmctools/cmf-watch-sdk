@@ -86,6 +86,20 @@ fn wake(on: bool) {
     }
 }
 
+/// True if the BLE inbox holds a message not yet announced to the running app.
+pub fn pending_msg() -> bool {
+    if !channel() {
+        return false;
+    }
+    let r = inbox();
+    let (head, tail) = (r.head(), r.tail());
+    let mut a = ANNOUNCED.load(Ordering::Relaxed);
+    if tail.wrapping_sub(a) > tail.wrapping_sub(head) {
+        a = head;
+    }
+    r.peek(a.wrapping_sub(head)).is_some()
+}
+
 // app thread (next_event): a MESSAGE event for the oldest inbox message not announced yet
 pub fn announce() -> Option<Event> {
     if !channel() {
@@ -327,6 +341,10 @@ pub extern "C" fn battery() -> i32 {
 
 pub extern "C" fn keep_screen_on(on: bool) -> i32 {
     KEEP_ON.store(on, Ordering::Relaxed);
+    if on && crate::app::running() && !crate::app::paused() {
+        // Wake a dark panel immediately (the UI tick is stopped while screen is off).
+        wake(true);
+    }
     0
 }
 

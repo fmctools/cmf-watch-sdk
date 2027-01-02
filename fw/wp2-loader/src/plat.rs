@@ -99,8 +99,13 @@ mod wp3 {
 
     /// wp2_core::stock's names with the Watch 3 Pro values (fw/wp2-core model.rs)
     pub mod stock {
-        use super::{opt, M};
+        use super::{opt, req, M};
         pub use wp2_core::stock::{LV_STYLE_ANIM_SPEED, LV_STYLE_BG_COLOR, LV_STYLE_BG_IMG_SRC, LV_STYLE_BG_OPA, LV_STYLE_PAD_BOTTOM, LV_STYLE_PAD_LEFT, LV_STYLE_RADIUS, LV_STYLE_TEXT_ALIGN, LV_STYLE_TEXT_COLOR, LV_STYLE_TEXT_FONT, LV_STYLE_TEXT_OPA, LV_STYLE_TRANSLATE_X, LV_STYLE_WIDTH};
+        pub const MESSAGE_TIME: u32 = req(M.utc_now);
+        pub const MESSAGE_STORE: u32 = 0x100B_7FD5;
+        pub const MSGBOX_POPUP: u32 = 0x101D_6EBB;
+        pub const MESSAGE_EVENT: u32 = 0x101F_8A29;
+        pub const MESSAGE_BOX: u32 = 0x128;
         pub const AUDIO_CFG: u32 = opt(M.audio_cfg);
         pub const AUDIO_TRACK_CREATE: u32 = opt(M.audio_track_create);
         pub const AUDIO_TRACK_DESTROY: u32 = opt(M.audio_track_destroy);
@@ -131,6 +136,8 @@ mod wp3 {
         pub const JX_SCROLL_BAR_SET_SCROLL_OBJ: u32 = M.jx_scroll_bar_set_scroll_obj;
         pub const KEY_BACK: u32 = opt(M.key_back);
         pub const K_THREAD_ABORT: u32 = M.k_thread_abort;
+        pub const K_SEM_GIVE: u32 = 0x101B_15B1;
+        pub const OS_SEM_TAKE: u32 = 0x101D_BA69;
         pub const LVGL_BITMAP_FONT_CLOSE: u32 = M.lvgl_bitmap_font_close;
         pub const LVGL_BITMAP_FONT_OPEN: u32 = M.lvgl_bitmap_font_open;
         pub const LV_ARC_CREATE: u32 = M.lv_arc_create;
